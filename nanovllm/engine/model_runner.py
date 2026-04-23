@@ -7,9 +7,15 @@ from multiprocessing.shared_memory import SharedMemory
 from nanovllm.config import Config
 from nanovllm.engine.sequence import Sequence
 from nanovllm.models.qwen3 import Qwen3ForCausalLM
+from nanovllm.models.llama import LlamaForCausalLM
 from nanovllm.layers.sampler import Sampler
 from nanovllm.utils.context import set_context, get_context, reset_context
 from nanovllm.utils.loader import load_model
+
+MODEL_REGISTRY = {
+    "qwen3": Qwen3ForCausalLM,
+    "llama": LlamaForCausalLM,
+}
 
 
 class ModelRunner:
@@ -28,7 +34,10 @@ class ModelRunner:
         default_dtype = torch.get_default_dtype()
         torch.set_default_dtype(hf_config.torch_dtype)
         torch.set_default_device("cuda")
-        self.model = Qwen3ForCausalLM(hf_config)
+        model_type = hf_config.model_type
+        if model_type not in MODEL_REGISTRY:
+            raise ValueError(f"Unsupported model_type: {model_type}. Supported: {list(MODEL_REGISTRY.keys())}")
+        self.model = MODEL_REGISTRY[model_type](hf_config)
         load_model(self.model, config.model)
         self.sampler = Sampler()
         self.warmup_model()
@@ -102,6 +111,7 @@ class ModelRunner:
         hf_config = config.hf_config
         free, total = torch.cuda.mem_get_info()
         used = total - free
+        print(f"weight cost: {used/2**30:.2f} GB")
         peak = torch.cuda.memory_stats()["allocated_bytes.all.peak"]
         current = torch.cuda.memory_stats()["allocated_bytes.all.current"]
         num_kv_heads = hf_config.num_key_value_heads // self.world_size
