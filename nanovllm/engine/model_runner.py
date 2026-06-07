@@ -103,7 +103,7 @@ class ModelRunner:
         max_num_batched_tokens, max_model_len = self.config.max_num_batched_tokens, self.config.max_model_len
         num_seqs = min(max_num_batched_tokens // max_model_len, self.config.max_num_seqs)
         seqs = [Sequence([0] * max_model_len) for _ in range(num_seqs)]
-        self.run(seqs, True)
+        self.run(seqs, [])
         torch.cuda.empty_cache()
 
     def allocate_kv_cache(self):
@@ -159,7 +159,7 @@ class ModelRunner:
                 if i != seq.num_blocks - 1:
                     end = start + self.block_size
                 else:
-                    end = start + seq.last_block_num_tokens 
+                    end = start + seq.last_block_num_tokens
                 slot_mapping.extend(list(range(start, end)))
         if cu_seqlens_k[-1] > cu_seqlens_q[-1]:    # prefix cache
             block_tables = self.prepare_block_tables(seqs)
@@ -189,6 +189,61 @@ class ModelRunner:
         set_context(False, slot_mapping=slot_mapping, context_lens=context_lens, block_tables=block_tables)
         return input_ids, positions
 
+    def prepare_mixed(self, prefill_seqs: list[Sequence], decode_seqs: list[Sequence]):
+        input_ids = []
+        positions = []
+        cu_seqlens_q = [0]
+        cu_seqlens_k = [0]
+        max_seqlen_q = 0
+        max_seqlen_k = 0
+        slot_mapping = []
+
+        for seq in prefill_seqs:
+            seqlen = len(seq)
+            input_ids.extend(seq[seq.num_cached_tokens:])
+            positions.extend(list(range(seq.num_cached_tokens, seqlen)))
+            seqlen_q = seqlen - seq.num_cached_tokens
+            seqlen_k = seqlen
+            cu_seqlens_q.append(cu_seqlens_q[-1] + seqlen_q)
+            cu_seqlens_k.append(cu_seqlens_k[-1] + seqlen_k)
+            max_seqlen_q = max(seqlen_q, max_seqlen_q)
+            max_seqlen_k = max(seqlen_k, max_seqlen_k)
+            for i in range(seq.num_cached_blocks, seq.num_blocks):
+                start = seq.block_table[i] * self.block_size
+                if i != seq.num_blocks - 1:
+                    end = start + self.block_size
+                else:
+                    end = start + seq.last_block_num_tokens
+                slot_mapping.extend(list(range(start, end)))
+
+        num_prefill_tokens = len(input_ids)
+        context_lens = []
+
+        for seq in decode_seqs:
+            input_ids.append(seq.last_token)
+            positions.append(len(seq) - 1)
+            context_lens.append(len(seq))
+            slot_mapping.append(seq.block_table[-1] * self.block_size + seq.last_block_num_tokens - 1)
+
+        input_ids = torch.tensor(input_ids, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
+        positions = torch.tensor(positions, dtype=torch.int64, pin_memory=True).cuda(non_blocking=True)
+        slot_mapping = torch.tensor(slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        cu_seqlens_q = torch.tensor(cu_seqlens_q, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        cu_seqlens_k = torch.tensor(cu_seqlens_k, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+        context_lens = torch.tensor(context_lens, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
+
+        prefill_block_tables = None
+        if cu_seqlens_k[-1] > cu_seqlens_q[-1]:    # prefix cache
+            prefill_block_tables = self.prepare_block_tables(prefill_seqs)
+        decode_block_tables = self.prepare_block_tables(decode_seqs)
+
+        set_context(False, cu_seqlens_q=cu_seqlens_q, cu_seqlens_k=cu_seqlens_k,
+                    max_seqlen_q=max_seqlen_q, max_seqlen_k=max_seqlen_k,
+                    slot_mapping=slot_mapping, context_lens=context_lens,
+                    block_tables=decode_block_tables, num_prefill_tokens=num_prefill_tokens,
+                    prefill_block_tables=prefill_block_tables)
+        return input_ids, positions
+
     def prepare_sample(self, seqs: list[Sequence]):
         temperatures = []
         for seq in seqs:
@@ -198,11 +253,18 @@ class ModelRunner:
 
     @torch.inference_mode()
     def run_model(self, input_ids: torch.Tensor, positions: torch.Tensor, is_prefill: bool):
+        context = get_context()
         if is_prefill or self.enforce_eager or input_ids.size(0) > 512:
-            return self.model.compute_logits(self.model(input_ids, positions))
+            hidden_states = self.model(input_ids, positions)
+            # Mixed batch: select correct hidden states before compute_logits
+            # ParallelLMHead only handles is_prefill=True selection, not mixed
+            if not is_prefill and context.num_prefill_tokens > 0:
+                prefill_last_indices = (context.cu_seqlens_q[1:] - 1).tolist()
+                decode_indices = list(range(context.num_prefill_tokens, hidden_states.size(0)))
+                hidden_states = hidden_states[prefill_last_indices + decode_indices]
+            return self.model.compute_logits(hidden_states)
         else:
             bs = input_ids.size(0)
-            context = get_context()
             graph = self.graphs[next(x for x in self.graph_bs if x >= bs)]
             graph_vars = self.graph_vars
             graph_vars["input_ids"][:bs] = input_ids
@@ -215,9 +277,21 @@ class ModelRunner:
             graph.replay()
             return self.model.compute_logits(graph_vars["outputs"][:bs])
 
-    def run(self, seqs: list[Sequence], is_prefill: bool) -> list[int]:
-        input_ids, positions = self.prepare_prefill(seqs) if is_prefill else self.prepare_decode(seqs)
-        temperatures = self.prepare_sample(seqs) if self.rank == 0 else None
+    def run(self, prefill_seqs: list[Sequence], decode_seqs: list[Sequence]) -> list[int]:
+        num_prefill_seqs = len(prefill_seqs)
+        all_seqs = prefill_seqs + decode_seqs
+
+        if num_prefill_seqs > 0 and decode_seqs:
+            input_ids, positions = self.prepare_mixed(prefill_seqs, decode_seqs)
+            is_prefill = False
+        elif num_prefill_seqs > 0:
+            input_ids, positions = self.prepare_prefill(prefill_seqs)
+            is_prefill = True
+        else:
+            input_ids, positions = self.prepare_decode(decode_seqs)
+            is_prefill = False
+
+        temperatures = self.prepare_sample(all_seqs) if self.rank == 0 else None
         logits = self.run_model(input_ids, positions, is_prefill)
         token_ids = self.sampler(logits, temperatures).tolist() if self.rank == 0 else None
         reset_context()

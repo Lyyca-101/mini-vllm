@@ -68,8 +68,22 @@ class Attention(nn.Module):
                                        max_seqlen_q=context.max_seqlen_q, cu_seqlens_q=context.cu_seqlens_q,
                                        max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k,
                                        softmax_scale=self.scale, causal=True, block_table=context.block_tables)
+        elif context.num_prefill_tokens > 0:    # mixed batch
+            P = context.num_prefill_tokens
+            q_p, k_p, v_p = q[:P], k[:P], v[:P]
+            if context.prefill_block_tables is not None:
+                k_p, v_p = k_cache, v_cache
+            o_p = flash_attn_varlen_func(q_p, k_p, v_p,
+                                         max_seqlen_q=context.max_seqlen_q, cu_seqlens_q=context.cu_seqlens_q,
+                                         max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k,
+                                         softmax_scale=self.scale, causal=True, block_table=context.prefill_block_tables)
+            q_d = q[P:]
+            o_d = flash_attn_with_kvcache(q_d.unsqueeze(1), k_cache, v_cache,
+                                           cache_seqlens=context.context_lens, block_table=context.block_tables,
+                                           softmax_scale=self.scale, causal=True)
+            o = torch.cat([o_p, o_d.squeeze(1)])
         else:    # decode
             o = flash_attn_with_kvcache(q.unsqueeze(1), k_cache, v_cache,
-                                        cache_seqlens=context.context_lens, block_table=context.block_tables, 
+                                        cache_seqlens=context.context_lens, block_table=context.block_tables,
                                         softmax_scale=self.scale, causal=True)
         return o

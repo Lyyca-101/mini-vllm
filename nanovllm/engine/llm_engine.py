@@ -46,11 +46,12 @@ class LLMEngine:
         self.scheduler.add(seq)
 
     def step(self):
-        seqs, is_prefill = self.scheduler.schedule()
-        token_ids = self.model_runner.call("run", seqs, is_prefill)
-        self.scheduler.postprocess(seqs, token_ids)
-        outputs = [(seq.seq_id, seq.completion_token_ids) for seq in seqs if seq.is_finished]
-        num_tokens = sum(len(seq) for seq in seqs) if is_prefill else -len(seqs)
+        prefill_seqs, decode_seqs = self.scheduler.schedule()
+        all_seqs = prefill_seqs + decode_seqs
+        token_ids = self.model_runner.call("run", prefill_seqs, decode_seqs)
+        self.scheduler.postprocess(all_seqs, token_ids)
+        outputs = [(seq.seq_id, seq.completion_token_ids) for seq in all_seqs if seq.is_finished]
+        num_tokens = sum(len(seq) for seq in prefill_seqs) if prefill_seqs else -len(decode_seqs)
         return outputs, num_tokens
 
     def is_finished(self):
@@ -91,3 +92,35 @@ class LLMEngine:
         if use_tqdm:
             pbar.close()
         return outputs
+
+    def generate_stream(
+        self,
+        prompts: list[str] | list[list[int]],
+        sampling_params: SamplingParams | list[SamplingParams],
+    ):
+        """Generator that yields partial results after each decode step."""
+        if not isinstance(sampling_params, list):
+            sampling_params = [sampling_params] * len(prompts)
+        for prompt, sp in zip(prompts, sampling_params):
+            self.add_request(prompt, sp)
+
+        yielded_text = {}  # seq_id -> text already yielded
+
+        while not self.is_finished():
+            prefill_seqs, decode_seqs = self.scheduler.schedule()
+            all_seqs = prefill_seqs + decode_seqs
+            token_ids = self.model_runner.call("run", prefill_seqs, decode_seqs)
+            self.scheduler.postprocess(all_seqs, token_ids)
+
+            for seq in all_seqs:
+                prev_text = yielded_text.get(seq.seq_id, "")
+                full_text = self.tokenizer.decode(seq.completion_token_ids)
+                new_text = full_text[len(prev_text):]
+                if not new_text and not seq.is_finished:
+                    continue
+                yielded_text[seq.seq_id] = full_text
+                yield {
+                    "request_id": seq.seq_id,
+                    "text": new_text,
+                    "finished": seq.is_finished,
+                }
