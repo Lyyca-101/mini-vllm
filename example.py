@@ -8,10 +8,10 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(path)
     llm = LLM(path, enforce_eager=True, tensor_parallel_size=1)
 
-    sampling_params = SamplingParams(temperature=0.6, max_tokens=256)
+    sampling_params = SamplingParams(temperature=0.6, max_tokens=1024)
     prompts = [
-        "introduce yourself",
-        "list all prime numbers within 100",
+        "简单介绍你自己",
+        "简单介绍埃氏筛法的流程",
     ]
     prompts = [
         tokenizer.apply_chat_template(
