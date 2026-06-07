@@ -193,3 +193,26 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+
+
+.github/
+
+# Code analysis artifacts
+docs/dependency_graph.*
+
+# Profiling artifacts
+*.nsys-rep
+*.qdstrm
+*.sqlite
+
+# Binary packages
+*.whl
+
+# Backup files
+*.bak
+
+# PDF files
+*.pdf
+
+# Claude Code local settings
+.claude/settings.local.jsondocs/vllm-bilingual/.claude/

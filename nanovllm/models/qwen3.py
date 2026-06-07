@@ -106,10 +106,13 @@ class Qwen3MLP(nn.Module):
             hidden_size,
             bias=False,
         )
+        # only support silu for now
+        # since qwen3 only uses silu
         assert hidden_act == "silu"
         self.act_fn = SiluAndMul()
 
     def forward(self, x):
+        # gate_up shape: [batch_size, seq_len, intermediate_size * 2]
         gate_up = self.gate_up_proj(x)
         x = self.act_fn(gate_up)
         x = self.down_proj(x)

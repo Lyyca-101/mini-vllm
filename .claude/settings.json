@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader)",
+      "Read(//home/lee-101/huggingface/Qwen3-0.6B/**)",
+      "Bash(/usr/bin/python3 -c \"import torch; print\\('torch OK'\\)\")",
+      "Bash(/usr/bin/python3 -c \"from nanovllm import LLM; print\\('nanovllm OK'\\)\")",
+      "Bash(/usr/bin/python3 example.py)",
+      "Bash(CUDA_LAUNCH_BLOCKING=1 /usr/bin/python3 example.py)",
+      "Bash(CUDA_LAUNCH_BLOCKING=1 /usr/bin/python3 -c ' *)",
+      "Bash(/usr/bin/python3 -c ' *)",
+      "Bash(/usr/bin/python3 bench_mixed.py)",
+      "Bash(git stash *)",
+      "Bash(git checkout *)",
+      "Bash(git apply *)",
+      "mcp__zread__get_repo_structure",
+      "mcp__zread__search_doc",
+      "mcp__zread__read_file"
+    ]
+  }
+}

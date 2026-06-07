@@ -8,9 +8,13 @@ from nanovllm.engine.sequence import Sequence
 class Block:
 
     def __init__(self, block_id):
+        # pyhsical block ID
         self.block_id = block_id
+        # reference count(memory sharing)
         self.ref_count = 0
+        # content hash(prefix cache)
         self.hash = -1
+        # token IDs storaged in block
         self.token_ids = []
 
     def update(self, hash: int, token_ids: list[int]):
@@ -26,10 +30,15 @@ class Block:
 class BlockManager:
 
     def __init__(self, num_blocks: int, block_size: int):
+        # the unit is token
         self.block_size = block_size
+        # block table, mapping block ID to block content
         self.blocks: list[Block] = [Block(i) for i in range(num_blocks)]
+        # hash table, mapping block content hash to block ID
         self.hash_to_block_id: dict[int, int] = dict()
+        # free block ID queue
         self.free_block_ids: deque[int] = deque(range(num_blocks))
+        # used block ID set
         self.used_block_ids: set[int] = set()
 
     @classmethod
@@ -57,8 +66,20 @@ class BlockManager:
         return len(self.free_block_ids) >= seq.num_blocks
 
     def allocate(self, seq: Sequence):
+        '''
+        Allocate blocks for the sequence and update the block table of the sequence.
+        The block content will be cached if the block is full and hit in the hash table,
+        otherwise it will be allocated without caching.
+        '''
+
+        # The block table of the sequence should be empty before allocation
+        # otherwise it means the sequence is not deallocated properly.
         assert not seq.block_table
+        # initialize the hash value of the previous block to -1
+        # which means no prefix cache
         h = -1
+        # whether there is a cache miss in the current sequence
+        # which means all the following blocks will be allocated without caching
         cache_miss = False
         for i in range(seq.num_blocks):
             token_ids = seq.block(i)

@@ -5,12 +5,17 @@ from transformers import AutoConfig
 
 @dataclass
 class Config:
+    # The path to the model directory
+    # which should contain the model files and the config.json file
+    # and tokenizer files if using the tokenizer for preprocessing
     model: str
     max_num_batched_tokens: int = 16384
     max_num_seqs: int = 512
     max_model_len: int = 4096
     gpu_memory_utilization: float = 0.9
     tensor_parallel_size: int = 1
+    # enforce_eager is used to enforce eager execution for the model
+    # which can be useful for debugging and profiling
     enforce_eager: bool = False
     hf_config: AutoConfig | None = None
     eos: int = -1

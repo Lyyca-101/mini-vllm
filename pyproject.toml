@@ -19,9 +19,18 @@ dependencies = [
     "xxhash",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "radon>=6.0",
+]
+
 [project.urls]
 Homepage="https://github.com/GeeeekExplorer/nano-vllm"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["nanovllm*"]
+
+[tool.radon]
+cc_min = "A"
+mi_min = 20

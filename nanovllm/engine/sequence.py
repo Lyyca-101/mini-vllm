@@ -12,15 +12,23 @@ class SequenceStatus(Enum):
 
 
 class Sequence:
+    # 256 tokens per block
     block_size = 256
+    # Sequnce ID generator
+    # start from 0, increment by 1 for each new sequence
     counter = count()
 
     def __init__(self, token_ids: list[int], sampling_params = SamplingParams()):
         self.seq_id = next(Sequence.counter)
         self.status = SequenceStatus.WAITING
+        # keep a copy of the token ids
+        # token id is an integer referencing a token in the vocabulary
+        # example: [101, 1102, 302, 552]
         self.token_ids = copy(token_ids)
         self.last_token = token_ids[-1]
+        # number of tokens in the sequence, including prompt and completion tokens
         self.num_tokens = len(self.token_ids)
+        # only record the number of prompt tokens
         self.num_prompt_tokens = len(token_ids)
         self.num_cached_tokens = 0
         self.block_table = []
@@ -32,6 +40,7 @@ class Sequence:
         return self.num_tokens
 
     def __getitem__(self, key):
+        # used to get the token id at the given index
         return self.token_ids[key]
 
     @property
@@ -56,6 +65,9 @@ class Sequence:
 
     @property
     def num_blocks(self):
+        # upper bound of the number of blocks
+        # if the last block is not full
+        # it still counts as a block
         return (self.num_tokens + self.block_size - 1) // self.block_size
 
     @property
