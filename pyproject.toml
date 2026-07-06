@@ -23,6 +23,9 @@ dependencies = [
 dev = [
     "radon>=6.0",
 ]
+server = [
+    "sanic>=25.12.0",
+]
 
 [project.urls]
 Homepage="https://github.com/GeeeekExplorer/nano-vllm"
