@@ -1,31 +1,472 @@
+import argparse
+import atexit
+import json
+import math
 import os
+import random
 import time
-from random import randint, seed
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import torch
 from nanovllm import LLM, SamplingParams
-# from vllm import LLM, SamplingParams
+
+
+DEFAULT_MODEL = "~/huggingface/Qwen3-0.6B/"
+IGNORE_EOS = True
+
+
+@dataclass
+class BenchmarkConfig:
+    model: str = DEFAULT_MODEL
+    num_seqs: int = 20
+    min_input_len: int = 100
+    max_input_len: int = 1024
+    min_output_len: int = 100
+    max_output_len: int = 1024
+    input_len: int | None = None
+    output_len: int | None = None
+    seed: int = 0
+    max_model_len: int = 4096
+    enforce_eager: bool = False
+    mixed_batch: bool = True
+    json_out: str | None = None
+    warmup: bool = True
+    sync_step_timing: bool = True
+
+
+def percentile(values: list[float], p: float) -> float | None:
+    if not values:
+        return None
+    sorted_values = sorted(values)
+    idx = math.ceil(p / 100 * len(sorted_values)) - 1
+    idx = max(0, min(idx, len(sorted_values) - 1))
+    return sorted_values[idx]
+
+
+def avg(values: list[float]) -> float | None:
+    if not values:
+        return None
+    return sum(values) / len(values)
+
+
+def expand_model_path(path: str) -> str:
+    return os.path.expanduser(path)
+
+
+def effective_range(fixed: int | None, min_value: int, max_value: int) -> tuple[int, int]:
+    if fixed is not None:
+        return fixed, fixed
+    return min_value, max_value
+
+
+def make_config_echo(config: BenchmarkConfig) -> dict[str, Any]:
+    min_input, max_input = effective_range(config.input_len, config.min_input_len, config.max_input_len)
+    min_output, max_output = effective_range(config.output_len, config.min_output_len, config.max_output_len)
+    return {
+        "model": expand_model_path(config.model),
+        "num_seqs": config.num_seqs,
+        "min_input_len": min_input,
+        "max_input_len": max_input,
+        "min_output_len": min_output,
+        "max_output_len": max_output,
+        "seed": config.seed,
+        "max_model_len": config.max_model_len,
+        "mixed_batch": config.mixed_batch,
+        "enforce_eager": config.enforce_eager,
+        "ignore_eos": IGNORE_EOS,
+        "warmup": config.warmup,
+        "sync_step_timing": config.sync_step_timing,
+    }
+
+
+def sample_token_id(rng: random.Random, vocab_size: int, special_ids: set[int]) -> int:
+    for _ in range(100):
+        token_id = rng.randrange(vocab_size)
+        if token_id not in special_ids:
+            return token_id
+    return rng.randrange(vocab_size)
+
+
+def make_workload(
+    config: BenchmarkConfig,
+    vocab_size: int,
+    special_ids: set[int],
+) -> list[tuple[list[int], int]]:
+    min_input, max_input = effective_range(config.input_len, config.min_input_len, config.max_input_len)
+    min_output, max_output = effective_range(config.output_len, config.min_output_len, config.max_output_len)
+    if min_input <= 0 or max_input < min_input:
+        raise ValueError("input length range must be positive and ordered")
+    if min_output <= 0 or max_output < min_output:
+        raise ValueError("output length range must be positive and ordered")
+    if vocab_size <= 0:
+        raise ValueError("vocab_size must be positive")
+
+    rng = random.Random(config.seed)
+    workload = []
+    for _ in range(config.num_seqs):
+        input_len = rng.randint(min_input, max_input)
+        output_len = rng.randint(min_output, max_output)
+        prompt = [sample_token_id(rng, vocab_size, special_ids) for _ in range(input_len)]
+        workload.append((prompt, output_len))
+    return workload
+
+
+def sync_cuda_if_needed(enabled: bool):
+    if enabled and torch.cuda.is_available():
+        torch.cuda.synchronize()
+
+
+def get_memory_stats() -> dict[str, int | None]:
+    if not torch.cuda.is_available():
+        return {
+            "cuda_max_allocated_bytes": None,
+            "cuda_max_reserved_bytes": None,
+        }
+    try:
+        return {
+            "cuda_max_allocated_bytes": torch.cuda.max_memory_allocated(),
+            "cuda_max_reserved_bytes": torch.cuda.max_memory_reserved(),
+        }
+    except Exception:
+        return {
+            "cuda_max_allocated_bytes": None,
+            "cuda_max_reserved_bytes": None,
+        }
+
+
+def reset_memory_stats():
+    if not torch.cuda.is_available():
+        return
+    try:
+        torch.cuda.reset_peak_memory_stats()
+    except Exception:
+        pass
+
+
+def summarize_distribution(values: list[float], prefix: str) -> dict[str, float | None]:
+    return {
+        f"{prefix}_avg_s": avg(values),
+        f"{prefix}_p50_s": percentile(values, 50),
+        f"{prefix}_p90_s": percentile(values, 90),
+        f"{prefix}_p99_s": percentile(values, 99),
+    }
+
+
+def step_type(prefill_count: int, decode_count: int) -> str:
+    if prefill_count > 0 and decode_count > 0:
+        return "mixed"
+    if prefill_count > 0:
+        return "prefill"
+    if decode_count > 0:
+        return "decode"
+    return "empty"
+
+
+def finish_reason(seq, eos_token_id: int | None, planned_output_tokens: int) -> str:
+    actual_output_tokens = len(seq.completion_token_ids)
+    if actual_output_tokens >= planned_output_tokens:
+        return "length"
+    if eos_token_id is not None and actual_output_tokens > 0 and seq.completion_token_ids[-1] == eos_token_id:
+        return "eos"
+    return "unknown"
+
+
+def validate_result(result: dict[str, Any]):
+    requests = result["requests"]
+    steps = result["steps"]
+    workload = result["workload"]
+
+    input_total = sum(r["prompt_tokens"] for r in requests)
+    output_total = sum(r["actual_output_tokens"] for r in requests)
+    if input_total != workload["input_tokens_total"]:
+        raise AssertionError("input token total invariant failed")
+    if output_total != workload["output_tokens_total"]:
+        raise AssertionError("output token total invariant failed")
+
+    for req in requests:
+        if not (req["finish_time_s"] >= req["first_token_time_s"] >= req["submit_time_s"]):
+            raise AssertionError(f"request {req['request_id']} time ordering invariant failed")
+        if req["latency_s"] < 0 or req["ttft_s"] < 0 or req["service_ttft_s"] < 0:
+            raise AssertionError(f"request {req['request_id']} negative timing invariant failed")
+        if req["service_latency_s"] < 0 or req["queue_time_s"] < 0:
+            raise AssertionError(f"request {req['request_id']} negative service timing invariant failed")
+        expected_null_tpot = req["actual_output_tokens"] <= 1
+        if (req["tpot_s"] is None) != expected_null_tpot:
+            raise AssertionError(f"request {req['request_id']} TPOT null invariant failed")
+        if req["tpot_s"] is not None and req["tpot_s"] < 0:
+            raise AssertionError(f"request {req['request_id']} negative TPOT invariant failed")
+
+    for step in steps:
+        if step["step_time_s"] < 0:
+            raise AssertionError(f"step {step['step_index']} negative step time invariant failed")
+
+
+def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, Any]:
+    owns_llm = llm is None
+    if llm is None:
+        model_path = expand_model_path(config.model)
+        llm = LLM(model_path, enforce_eager=config.enforce_eager, max_model_len=config.max_model_len)
+    try:
+        if not hasattr(llm.scheduler, "mixed_batch"):
+            raise RuntimeError("Scheduler does not expose mixed_batch; cannot honor --mixed-batch/--no-mixed-batch")
+        llm.scheduler.mixed_batch = config.mixed_batch
+
+        vocab_size = getattr(llm.tokenizer, "vocab_size", None) or getattr(llm.model_runner.config.hf_config, "vocab_size", None)
+        special_ids = set(getattr(llm.tokenizer, "all_special_ids", []) or [])
+        workload = make_workload(config, int(vocab_size), special_ids)
+
+        if config.warmup:
+            warmup_prompt = workload[0][0][: min(16, len(workload[0][0]))] if workload else [0]
+            llm.generate([warmup_prompt], SamplingParams(ignore_eos=True, max_tokens=1), use_tqdm=False)
+
+        reset_memory_stats()
+        sync_cuda_if_needed(config.sync_step_timing)
+
+        request_records: dict[int, dict[str, Any]] = {}
+        steps: list[dict[str, Any]] = []
+        benchmark_start = time.perf_counter()
+
+        for prompt, planned_output_tokens in workload:
+            submit_time_s = time.perf_counter() - benchmark_start
+            llm.add_request(prompt, SamplingParams(temperature=0.6, ignore_eos=IGNORE_EOS, max_tokens=planned_output_tokens))
+            seq = llm.scheduler.waiting[-1]
+            request_records[seq.seq_id] = {
+                "request_id": seq.seq_id,
+                "submit_time_s": submit_time_s,
+                "first_scheduled_time_s": None,
+                "first_token_time_s": None,
+                "finish_time_s": None,
+                "prompt_tokens": len(prompt),
+                "planned_output_tokens": planned_output_tokens,
+                "actual_output_tokens": None,
+                "finish_reason": None,
+                "latency_s": None,
+                "queue_time_s": None,
+                "service_latency_s": None,
+                "ttft_s": None,
+                "service_ttft_s": None,
+                "tpot_s": None,
+            }
+
+        step_index = 0
+        while not llm.is_finished():
+            sync_cuda_if_needed(config.sync_step_timing)
+            start_perf = time.perf_counter()
+            start_time_s = start_perf - benchmark_start
+            prefill_seqs, decode_seqs = llm.scheduler.schedule()
+            scheduled_time_s = time.perf_counter() - benchmark_start
+            all_seqs = prefill_seqs + decode_seqs
+            for seq in all_seqs:
+                record = request_records[seq.seq_id]
+                if record["first_scheduled_time_s"] is None:
+                    record["first_scheduled_time_s"] = scheduled_time_s
+
+            prefill_token_count = sum(len(seq) - seq.num_cached_tokens for seq in prefill_seqs)
+            decode_token_count = len(decode_seqs)
+            token_ids = llm.model_runner.call("run", prefill_seqs, decode_seqs)
+            llm.scheduler.postprocess(all_seqs, token_ids)
+            sync_cuda_if_needed(config.sync_step_timing)
+            end_perf = time.perf_counter()
+            end_time_s = end_perf - benchmark_start
+
+            for seq in all_seqs:
+                record = request_records[seq.seq_id]
+                actual_output_tokens = len(seq.completion_token_ids)
+                if actual_output_tokens > 0 and record["first_token_time_s"] is None:
+                    record["first_token_time_s"] = end_time_s
+                if seq.is_finished and record["finish_time_s"] is None:
+                    record["finish_time_s"] = end_time_s
+                    record["actual_output_tokens"] = actual_output_tokens
+                    record["finish_reason"] = finish_reason(
+                        seq,
+                        getattr(llm.tokenizer, "eos_token_id", None),
+                        record["planned_output_tokens"],
+                    )
+
+            steps.append({
+                "step_index": step_index,
+                "step_type": step_type(len(prefill_seqs), len(decode_seqs)),
+                "start_time_s": start_time_s,
+                "end_time_s": end_time_s,
+                "step_time_s": end_perf - start_perf,
+                "prefill_seq_count": len(prefill_seqs),
+                "decode_seq_count": len(decode_seqs),
+                "prefill_token_count": prefill_token_count,
+                "decode_token_count": decode_token_count,
+                "running_request_count": len(llm.scheduler.running),
+            })
+            step_index += 1
+
+        total_time_s = time.perf_counter() - benchmark_start
+
+        requests = []
+        for record in request_records.values():
+            if record["first_scheduled_time_s"] is None:
+                record["first_scheduled_time_s"] = record["submit_time_s"]
+            if record["first_token_time_s"] is None:
+                record["first_token_time_s"] = record["finish_time_s"]
+            record["latency_s"] = record["finish_time_s"] - record["submit_time_s"]
+            record["queue_time_s"] = record["first_scheduled_time_s"] - record["submit_time_s"]
+            record["service_latency_s"] = record["finish_time_s"] - record["first_scheduled_time_s"]
+            record["ttft_s"] = record["first_token_time_s"] - record["submit_time_s"]
+            record["service_ttft_s"] = record["first_token_time_s"] - record["first_scheduled_time_s"]
+            if record["actual_output_tokens"] <= 1:
+                record["tpot_s"] = None
+            else:
+                record["tpot_s"] = (
+                    record["finish_time_s"] - record["first_token_time_s"]
+                ) / (record["actual_output_tokens"] - 1)
+            requests.append(record)
+        requests.sort(key=lambda r: r["request_id"])
+
+        input_tokens_total = sum(r["prompt_tokens"] for r in requests)
+        output_tokens_total = sum(r["actual_output_tokens"] for r in requests)
+        total_tokens = input_tokens_total + output_tokens_total
+        request_count = len(requests)
+
+        latencies = [r["latency_s"] for r in requests]
+        ttfts = [r["ttft_s"] for r in requests]
+        service_ttfts = [r["service_ttft_s"] for r in requests]
+        tpots = [r["tpot_s"] for r in requests if r["tpot_s"] is not None]
+        step_times = [s["step_time_s"] for s in steps]
+
+        phase_stats = {
+            "prefill_tokens": sum(s["prefill_token_count"] for s in steps),
+            "decode_tokens": sum(s["decode_token_count"] for s in steps),
+            "prefill_only_wall_time_s": sum(s["step_time_s"] for s in steps if s["step_type"] == "prefill"),
+            "decode_only_wall_time_s": sum(s["step_time_s"] for s in steps if s["step_type"] == "decode"),
+            "mixed_wall_time_s": sum(s["step_time_s"] for s in steps if s["step_type"] == "mixed"),
+        }
+
+        result = {
+            "config": make_config_echo(config),
+            "workload": {
+                "request_count": request_count,
+                "input_tokens_total": input_tokens_total,
+                "input_tokens_avg": input_tokens_total / request_count if request_count else None,
+                "output_tokens_total": output_tokens_total,
+                "output_tokens_avg": output_tokens_total / request_count if request_count else None,
+                "total_tokens": total_tokens,
+            },
+            "metrics": {
+                "throughput": {
+                    "requests_per_s": request_count / total_time_s if total_time_s > 0 else None,
+                    "output_tokens_per_s": output_tokens_total / total_time_s if total_time_s > 0 else None,
+                    "total_tokens_per_s": total_tokens / total_time_s if total_time_s > 0 else None,
+                },
+                "latency": summarize_distribution(latencies, "latency"),
+                "ttft": summarize_distribution(ttfts, "ttft"),
+                "service_ttft": summarize_distribution(service_ttfts, "service_ttft"),
+                "tpot": summarize_distribution(tpots, "tpot"),
+                "scheduler": {
+                    "total_steps": len(steps),
+                    "prefill_steps": sum(1 for s in steps if s["step_type"] == "prefill"),
+                    "mixed_steps": sum(1 for s in steps if s["step_type"] == "mixed"),
+                    "decode_steps": sum(1 for s in steps if s["step_type"] == "decode"),
+                    "step_time_avg_s": avg(step_times),
+                    "step_time_p50_s": percentile(step_times, 50),
+                    "step_time_p90_s": percentile(step_times, 90),
+                    "step_time_p99_s": percentile(step_times, 99),
+                },
+                "phase_stats": phase_stats,
+                "memory": get_memory_stats(),
+            },
+            "steps": steps,
+            "requests": requests,
+        }
+        validate_result(result)
+        return result
+    finally:
+        if owns_llm:
+            try:
+                atexit.unregister(llm.exit)
+            except Exception:
+                pass
+            try:
+                llm.exit()
+            except Exception:
+                pass
+
+
+def fmt(value: Any, precision: int = 4) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, float):
+        return f"{value:.{precision}f}"
+    return str(value)
+
+
+def print_section(title: str, rows: list[tuple[str, Any]]):
+    print(title)
+    width = max(len(k) for k, _ in rows) if rows else 0
+    for key, value in rows:
+        print(f"  {key:<{width}} : {fmt(value)}")
+    print()
+
+
+def print_result(result: dict[str, Any]):
+    config = result["config"]
+    workload = result["workload"]
+    metrics = result["metrics"]
+    scheduler = metrics["scheduler"]
+    phase_stats = metrics["phase_stats"]
+    memory = metrics["memory"]
+
+    print_section("Config", list(config.items()))
+    print_section("Workload", list(workload.items()))
+    print_section("Throughput", list(metrics["throughput"].items()))
+    print_section("Latency", list(metrics["latency"].items()))
+    print_section("TTFT", list(metrics["ttft"].items()))
+    print_section("Service TTFT", list(metrics["service_ttft"].items()))
+    print_section("TPOT", list(metrics["tpot"].items()))
+    print_section("Scheduler", list(scheduler.items()))
+    print_section("Phase stats", list(phase_stats.items()))
+    print_section("Memory", list(memory.items()))
+
+
+def write_json(path: str, data: dict[str, Any]):
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Offline benchmark for nano-vLLM.")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--num-seqs", type=int, default=20)
+    parser.add_argument("--min-input-len", type=int, default=100)
+    parser.add_argument("--max-input-len", type=int, default=1024)
+    parser.add_argument("--min-output-len", type=int, default=100)
+    parser.add_argument("--max-output-len", type=int, default=1024)
+    parser.add_argument("--input-len", type=int, default=None)
+    parser.add_argument("--output-len", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--max-model-len", type=int, default=4096)
+    parser.add_argument("--enforce-eager", action="store_true")
+    parser.add_argument("--mixed-batch", dest="mixed_batch", action="store_true", default=True)
+    parser.add_argument("--no-mixed-batch", dest="mixed_batch", action="store_false")
+    parser.add_argument("--json-out", default=None)
+    parser.add_argument("--warmup", dest="warmup", action="store_true", default=True)
+    parser.add_argument("--no-warmup", dest="warmup", action="store_false")
+    parser.add_argument("--sync-step-timing", dest="sync_step_timing", action="store_true", default=True)
+    parser.add_argument("--no-sync-step-timing", dest="sync_step_timing", action="store_false")
+    return parser
+
+
+def config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
+    values = vars(args)
+    return BenchmarkConfig(**values)
 
 
 def main():
-    seed(0)
-    num_seqs = 20
-    max_input_len = 1024
-    max_ouput_len = 1024
-
-    path = os.path.expanduser("~/huggingface/Qwen3-0.6B/")
-    llm = LLM(path, enforce_eager=False, max_model_len=4096)
-
-    prompt_token_ids = [[randint(0, 10000) for _ in range(randint(100, max_input_len))] for _ in range(num_seqs)]
-    sampling_params = [SamplingParams(temperature=0.6, ignore_eos=True, max_tokens=randint(100, max_ouput_len)) for _ in range(num_seqs)]
-    # uncomment the following line for vllm
-    # prompt_token_ids = [dict(prompt_token_ids=p) for p in prompt_token_ids]
-
-    llm.generate(["Benchmark: "], SamplingParams())
-    t = time.time()
-    llm.generate(prompt_token_ids, sampling_params, use_tqdm=False)
-    t = (time.time() - t)
-    total_tokens = sum(sp.max_tokens for sp in sampling_params)
-    throughput = total_tokens / t
-    print(f"Total: {total_tokens}tok, Time: {t:.2f}s, Throughput: {throughput:.2f}tok/s")
+    parser = build_parser()
+    config = config_from_args(parser.parse_args())
+    result = run_benchmark(config)
+    print_result(result)
+    if config.json_out:
+        write_json(config.json_out, result)
 
 
 if __name__ == "__main__":

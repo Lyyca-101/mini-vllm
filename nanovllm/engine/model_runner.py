@@ -254,7 +254,8 @@ class ModelRunner:
     @torch.inference_mode()
     def run_model(self, input_ids: torch.Tensor, positions: torch.Tensor, is_prefill: bool):
         context = get_context()
-        if is_prefill or self.enforce_eager or input_ids.size(0) > 512:
+        # Mixed batches include prefill tokens, so they cannot reuse decode-only CUDA graphs.
+        if is_prefill or self.enforce_eager or input_ids.size(0) > 512 or context.num_prefill_tokens > 0:
             hidden_states = self.model(input_ids, positions)
             # Mixed batch: select correct hidden states before compute_logits
             # ParallelLMHead only handles is_prefill=True selection, not mixed

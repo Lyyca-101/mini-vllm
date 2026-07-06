@@ -1,141 +1,188 @@
-"""Offline Benchmark: Mixed Scheduling vs Disjoint Scheduling
+"""Compare mixed scheduling and disjoint scheduling in separate subprocesses."""
 
-128 requests submitted simultaneously (offline).
-- Mixed: prefill and decode in the same forward pass (continuous batching)
-- Disjoint: prefill-only or decode-only per step (no overlap)
-
-Compares per-request completion latency and total throughput.
-Each mode runs in a fresh subprocess for fair comparison.
-"""
-
+import argparse
 import json
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
+from typing import Any
 
-BENCH_SCRIPT = r"""
-import json, os, sys, time
-from random import randint, seed
-from nanovllm import LLM, SamplingParams
+from bench import DEFAULT_MODEL, fmt
+
+
+def git_commit() -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return result.stdout.strip()
+    except Exception:
+        return None
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Compare mixed and disjoint nano-vLLM offline scheduling.")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--num-seqs", type=int, default=128)
+    parser.add_argument("--min-input-len", type=int, default=500)
+    parser.add_argument("--max-input-len", type=int, default=1000)
+    parser.add_argument("--min-output-len", type=int, default=50)
+    parser.add_argument("--max-output-len", type=int, default=100)
+    parser.add_argument("--input-len", type=int, default=None)
+    parser.add_argument("--output-len", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--max-model-len", type=int, default=4096)
+    parser.add_argument("--enforce-eager", dest="enforce_eager", action="store_true", default=True)
+    parser.add_argument("--no-enforce-eager", dest="enforce_eager", action="store_false")
+    parser.add_argument("--warmup", dest="warmup", action="store_true", default=True)
+    parser.add_argument("--no-warmup", dest="warmup", action="store_false")
+    parser.add_argument("--sync-step-timing", dest="sync_step_timing", action="store_true", default=True)
+    parser.add_argument("--no-sync-step-timing", dest="sync_step_timing", action="store_false")
+    parser.add_argument("--json-out", default=None)
+    return parser
+
+
+def add_common_args(cmd: list[str], args: argparse.Namespace):
+    cmd.extend([
+        "--model", args.model,
+        "--num-seqs", str(args.num_seqs),
+        "--min-input-len", str(args.min_input_len),
+        "--max-input-len", str(args.max_input_len),
+        "--min-output-len", str(args.min_output_len),
+        "--max-output-len", str(args.max_output_len),
+        "--seed", str(args.seed),
+        "--max-model-len", str(args.max_model_len),
+    ])
+    if args.input_len is not None:
+        cmd.extend(["--input-len", str(args.input_len)])
+    if args.output_len is not None:
+        cmd.extend(["--output-len", str(args.output_len)])
+    if args.enforce_eager:
+        cmd.append("--enforce-eager")
+    if not args.warmup:
+        cmd.append("--no-warmup")
+    if not args.sync_step_timing:
+        cmd.append("--no-sync-step-timing")
+
+
+def run_mode(mode: str, args: argparse.Namespace, commit: str | None, out_dir: Path) -> dict[str, Any]:
+    json_path = out_dir / f"{mode}.json"
+    cmd = [sys.executable, "bench.py"]
+    add_common_args(cmd, args)
+    cmd.append("--mixed-batch" if mode == "mixed" else "--no-mixed-batch")
+    cmd.extend(["--json-out", str(json_path)])
+
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    payload: dict[str, Any] | None = None
+    if json_path.exists():
+        try:
+            payload = json.loads(json_path.read_text(encoding="utf-8"))
+        except Exception:
+            payload = None
+
+    return {
+        "mode": mode,
+        "ok": result.returncode == 0 and payload is not None,
+        "command": cmd,
+        "returncode": result.returncode,
+        "git_commit": commit,
+        "stdout_tail": result.stdout[-4000:],
+        "stderr_tail": result.stderr[-4000:],
+        "result": payload,
+    }
+
+
+def get_metric(entry: dict[str, Any], section: str, key: str) -> Any:
+    if not entry.get("ok"):
+        return None
+    return entry["result"]["metrics"][section][key]
+
+
+def get_steps(entry: dict[str, Any], key: str) -> Any:
+    if not entry.get("ok"):
+        return None
+    return entry["result"]["metrics"]["scheduler"][key]
+
+
+def print_comparison(mixed: dict[str, Any], disjoint: dict[str, Any]):
+    headers = [
+        "mode",
+        "output_tokens_per_s",
+        "latency_p50_s",
+        "latency_p99_s",
+        "ttft_p50_s",
+        "ttft_p99_s",
+        "tpot_p50_s",
+        "tpot_p99_s",
+        "steps",
+        "pf/mx/dc",
+        "status",
+    ]
+    print(" | ".join(f"{h:>18}" for h in headers))
+    print("-" * (21 * len(headers)))
+    for entry in [mixed, disjoint]:
+        status = "OK" if entry.get("ok") else "FAILED"
+        pf = get_steps(entry, "prefill_steps")
+        mx = get_steps(entry, "mixed_steps")
+        dc = get_steps(entry, "decode_steps")
+        row = [
+            entry["mode"],
+            get_metric(entry, "throughput", "output_tokens_per_s"),
+            get_metric(entry, "latency", "latency_p50_s"),
+            get_metric(entry, "latency", "latency_p99_s"),
+            get_metric(entry, "ttft", "ttft_p50_s"),
+            get_metric(entry, "ttft", "ttft_p99_s"),
+            get_metric(entry, "tpot", "tpot_p50_s"),
+            get_metric(entry, "tpot", "tpot_p99_s"),
+            get_steps(entry, "total_steps"),
+            f"{pf}/{mx}/{dc}" if pf is not None else "null",
+            status,
+        ]
+        print(" | ".join(f"{fmt(v):>18}" for v in row))
+
+
+def write_json(path: str, data: dict[str, Any]):
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
 
 def main():
-    mixed = sys.argv[1] == "mixed"
-    num_seqs = int(sys.argv[2])
-    seed(0)
-    path = os.path.expanduser("~/huggingface/Qwen3-0.6B/")
-    llm = LLM(path, enforce_eager=True, max_model_len=4096)
-    llm.scheduler.mixed_batch = mixed
+    parser = build_parser()
+    args = parser.parse_args()
+    commit = git_commit()
+    with tempfile.TemporaryDirectory(prefix="nanovllm-mixed-bench-") as tmp:
+        out_dir = Path(tmp)
+        mixed = run_mode("mixed", args, commit, out_dir)
+        disjoint = run_mode("disjoint", args, commit, out_dir)
 
-    # Pre-generate all requests deterministically
-    requests = []
-    for _ in range(num_seqs):
-        prompt = [randint(0, 10000) for _ in range(randint(500, 1000))]
-        max_tokens = randint(50, 100)
-        requests.append((prompt, max_tokens))
-
-    total_decode_tokens = sum(mt for _, mt in requests)
-
-    # Submit all at once (offline)
-    for prompt, mt in requests:
-        llm.add_request(prompt, SamplingParams(temperature=0.6, ignore_eos=True, max_tokens=mt))
-
-    step_log = []
-    completion_times = {}
-    t_start = time.perf_counter()
-
-    while not llm.is_finished():
-        t0 = time.perf_counter()
-        pf, dc = llm.scheduler.schedule()
-        all_seqs = pf + dc
-        ids = llm.model_runner.call("run", pf, dc)
-        llm.scheduler.postprocess(all_seqs, ids)
-        dt = time.perf_counter() - t0
-        stype = "mixed" if pf and dc else ("prefill" if pf else "decode")
-        step_log.append((stype, len(pf), len(dc), dt * 1000))
-
-        t_now = time.perf_counter() - t_start
-        for seq in all_seqs:
-            if seq.is_finished and seq.seq_id not in completion_times:
-                completion_times[seq.seq_id] = t_now
-
-    total_time = time.perf_counter() - t_start
-    latencies = sorted(completion_times.values())
-
-    print(json.dumps({
-        "total_time_ms": total_time * 1000,
-        "total_decode_tokens": total_decode_tokens,
-        "total_steps": len(step_log),
-        "prefill_steps": sum(1 for s in step_log if s[0] == "prefill"),
-        "mixed_steps": sum(1 for s in step_log if s[0] == "mixed"),
-        "decode_steps": sum(1 for s in step_log if s[0] == "decode"),
-        "latencies_ms": [t * 1000 for t in latencies],
-    }))
-
-main()
-"""
-
-
-def pct(sorted_list, p):
-    idx = int(len(sorted_list) * p / 100)
-    return sorted_list[min(idx, len(sorted_list) - 1)]
-
-
-def run_bench(mode, num_seqs):
-    result = subprocess.run(
-        [sys.executable, "-c", BENCH_SCRIPT, mode, str(num_seqs)],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        print(f"Subprocess failed ({mode}):\n{result.stderr}", file=sys.stderr)
-        sys.exit(1)
-    lines = [l for l in result.stdout.strip().split("\n") if l.strip()]
-    return json.loads(lines[-1])
-
-
-def main():
-    num_seqs = 128
-    print(f"Offline Benchmark: {num_seqs} requests, input 500-1000 tok, output 50-100 tok")
-    print(f"max_num_batched_tokens=16384 → prefill takes multiple steps")
-    print()
-
-    data_mixed = run_bench("mixed", num_seqs)
-    data_disjoint = run_bench("static", num_seqs)
-
-    # Side-by-side comparison
-    metrics = []
-    for label, d in [("Mixed", data_mixed), ("Disjoint", data_disjoint)]:
-        lat = d["latencies_ms"]
-        total_ms = d["total_time_ms"]
-        tp = d["total_decode_tokens"] / total_ms * 1000
-        metrics.append({
-            "label": label,
-            "total_ms": total_ms,
-            "throughput": tp,
-            "avg_lat": sum(lat) / len(lat),
-            "p50_lat": pct(lat, 50),
-            "p99_lat": pct(lat, 99),
-            "pf": d["prefill_steps"],
-            "mx": d["mixed_steps"],
-            "dc": d["decode_steps"],
-            "steps": d["total_steps"],
-        })
-
-    print(f"  {'':>20}  {'Mixed':>10}  {'Disjoint':>10}")
-    print(f"  {'-'*46}")
-    print(f"  {'Total time (ms)':>20}  {metrics[0]['total_ms']:>10.0f}  {metrics[1]['total_ms']:>10.0f}")
-    print(f"  {'Throughput (tok/s)':>20}  {metrics[0]['throughput']:>10.0f}  {metrics[1]['throughput']:>10.0f}")
-    print(f"  {'Steps (pf/mx/dc)':>20}  {metrics[0]['pf']:>3}/{metrics[0]['mx']:>2}/{metrics[0]['dc']:>3}  {metrics[1]['pf']:>3}/{metrics[1]['mx']:>2}/{metrics[1]['dc']:>3}")
-    print(f"  {'Total steps':>20}  {metrics[0]['steps']:>10}  {metrics[1]['steps']:>10}")
-    print()
-    print(f"  {'Avg latency (ms)':>20}  {metrics[0]['avg_lat']:>10.0f}  {metrics[1]['avg_lat']:>10.0f}")
-    print(f"  {'P50 latency (ms)':>20}  {metrics[0]['p50_lat']:>10.0f}  {metrics[1]['p50_lat']:>10.0f}")
-    print(f"  {'P99 latency (ms)':>20}  {metrics[0]['p99_lat']:>10.0f}  {metrics[1]['p99_lat']:>10.0f}")
-
-    # Latency improvement
-    lat_m = data_mixed["latencies_ms"]
-    lat_s = data_disjoint["latencies_ms"]
-    earlier = sum(1 for m, s in zip(lat_m, lat_s) if m < s)
-    print()
-    print(f"  {earlier}/{num_seqs} requests completed earlier with mixed batch")
+    output = {
+        "git_commit": commit,
+        "config": {
+            "model": args.model,
+            "num_seqs": args.num_seqs,
+            "min_input_len": args.min_input_len,
+            "max_input_len": args.max_input_len,
+            "min_output_len": args.min_output_len,
+            "max_output_len": args.max_output_len,
+            "input_len": args.input_len,
+            "output_len": args.output_len,
+            "seed": args.seed,
+            "max_model_len": args.max_model_len,
+            "enforce_eager": args.enforce_eager,
+            "warmup": args.warmup,
+            "sync_step_timing": args.sync_step_timing,
+        },
+        "mixed": mixed,
+        "disjoint": disjoint,
+    }
+    print_comparison(mixed, disjoint)
+    if args.json_out:
+        write_json(args.json_out, output)
 
 
 if __name__ == "__main__":
