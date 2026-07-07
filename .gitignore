@@ -206,6 +206,7 @@ docs/dependency_graph.*
 /guidellm
 /guidellm-report/
 guidellm-report-*/
+/autodl-smoke-report/
 
 # Profiling artifacts
 *.nsys-rep
