@@ -200,6 +200,13 @@ cython_debug/
 # Code analysis artifacts
 docs/dependency_graph.*
 
+# Benchmark artifacts
+/benchmarks.json
+/benchmarks.csv
+/guidellm
+/guidellm-report/
+guidellm-report-*/
+
 # Profiling artifacts
 *.nsys-rep
 *.qdstrm
