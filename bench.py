@@ -230,10 +230,9 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
 
         for prompt, planned_output_tokens in workload:
             submit_time_s = time.perf_counter() - benchmark_start
-            llm.add_request(prompt, SamplingParams(temperature=0.6, ignore_eos=IGNORE_EOS, max_tokens=planned_output_tokens))
-            seq = llm.scheduler.waiting[-1]
-            request_records[seq.seq_id] = {
-                "request_id": seq.seq_id,
+            seq_id = llm.add_request(prompt, SamplingParams(temperature=0.6, ignore_eos=IGNORE_EOS, max_tokens=planned_output_tokens))
+            request_records[seq_id] = {
+                "request_id": seq_id,
                 "submit_time_s": submit_time_s,
                 "first_scheduled_time_s": None,
                 "first_token_time_s": None,

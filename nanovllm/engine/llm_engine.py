@@ -39,11 +39,15 @@ class LLMEngine:
         for p in self.ps:
             p.join()
 
-    def add_request(self, prompt: str | list[int], sampling_params: SamplingParams):
+    def add_request(self, prompt: str | list[int], sampling_params: SamplingParams) -> int:
         if isinstance(prompt, str):
             prompt = self.tokenizer.encode(prompt)
         seq = Sequence(prompt, sampling_params)
         self.scheduler.add(seq)
+        return seq.seq_id
+
+    def abort_request(self, seq_id: int) -> bool:
+        return self.scheduler.abort(seq_id)
 
     def step(self):
         prefill_seqs, decode_seqs = self.scheduler.schedule()
@@ -98,7 +102,12 @@ class LLMEngine:
         prompts: list[str] | list[list[int]],
         sampling_params: SamplingParams | list[SamplingParams],
     ):
-        """Generator that yields partial results after each decode step."""
+        """Generator that yields partial results after each decode step.
+
+        这个辅助生成器会自己驱动 scheduler/model_runner，只适合离线实验；
+        HTTP serving 必须使用 serve.py 里的统一 generation_loop，避免多个
+        handler 并发进入 GPU 推理路径，破坏连续批处理语义。
+        """
         if not isinstance(sampling_params, list):
             sampling_params = [sampling_params] * len(prompts)
         for prompt, sp in zip(prompts, sampling_params):

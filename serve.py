@@ -1,6 +1,6 @@
 """nano-vLLM 最小 OpenAI-compatible server。
 
-第一版只实现非 streaming 的 /v1/completions，目标是让 GuideLLM 0.7.1
+实现非 streaming 和 SSE streaming 的 /v1/completions，目标是让 GuideLLM 0.7.1
 可以通过 OpenAI HTTP backend 压测 nano-vLLM 的连续批处理路径。
 
 验证命令示例：
@@ -14,18 +14,14 @@
 
     env -u ALL_PROXY -u HTTPS_PROXY -u HTTP_PROXY -u http_proxy -u https_proxy -u all_proxy \
     guidellm run \
-      --backend kind=openai_http,target=http://127.0.0.1:8000,model=Qwen3-0.6B,request_format=/v1/completions,stream=false \
+      --backend kind=openai_http,target=http://127.0.0.1:8000,model=Qwen3-0.6B,request_format=/v1/completions \
       --tokenizer kind=huggingface_auto,model=/home/lee-101/huggingface/Qwen3-0.6B \
       --profile kind=synchronous \
       --constraint kind=max_requests,count=4 \
       --data kind=synthetic_text,prompt_tokens=128,output_tokens=32
 
-本地 GuideLLM 0.7.1 的 openai_http backend 默认 stream=true；第一版 server
-只支持非 streaming，所以命令里必须显式设置 stream=false。当前环境还需要清除
+本地 GuideLLM 0.7.1 的 openai_http backend 默认 stream=true。当前环境还需要清除
 SOCKS proxy 变量，并显式传本地 tokenizer 路径，避免 HuggingFace 联网下载。
-
-注意：本 server 暂不实现 streaming，因此 GuideLLM 的 TTFT / ITL 不保证精确；
-要测这些指标需要后续补 SSE streaming。非 streaming 下 TPOT 是端到端估算。
 """
 
 from __future__ import annotations
@@ -34,6 +30,7 @@ import argparse
 import asyncio
 import atexit
 import itertools
+import json
 import logging
 import os
 import time
@@ -46,6 +43,7 @@ from sanic import Sanic
 from sanic.exceptions import BadRequest
 from sanic.request import Request
 from sanic.response import HTTPResponse
+from sanic.response import ResponseStream
 from sanic.response import json as sanic_json
 
 from nanovllm import LLM, SamplingParams
@@ -74,6 +72,14 @@ class ServerConfig:
 
 
 @dataclass
+class StreamEvent:
+    event_type: str
+    text: str = ""
+    finish_reason: str | None = None
+    error: str | None = None
+
+
+@dataclass
 class ServerRequestState:
     server_request_id: str
     engine_request_id: int | None
@@ -83,13 +89,18 @@ class ServerRequestState:
     temperature: float
     ignore_eos: bool
     created_unix_s: int
-    future: asyncio.Future
+    future: asyncio.Future | None
+    stream: bool = False
+    stream_queue: asyncio.Queue[StreamEvent] | None = None
+    include_usage: bool = True
     completion_token_ids: list[int] = field(default_factory=list)
+    emitted_text: str = ""
     prompt_tokens: int = 0
     completion_tokens: int = 0
     finish_reason: str | None = None
     error: str | None = None
     cancelled: bool = False
+    terminal_counted: bool = False
     enqueued_monotonic_s: float = field(default_factory=time.perf_counter)
 
 
@@ -127,6 +138,7 @@ class NanoVLLMServer:
         self.pending_queue: asyncio.Queue[ServerRequestState] | None = None
         self.request_event: asyncio.Event | None = None
         self.background_task: asyncio.Task | None = None
+        self.generation_loop_id = f"generation-loop-{id(self):x}"
         self.running: dict[int, ServerRequestState] = {}
         self.completed_requests = 0
         self.failed_requests = 0
@@ -215,7 +227,7 @@ class NanoVLLMServer:
         validation = self.validate_completion_payload(payload)
         if isinstance(validation, HTTPResponse):
             return validation
-        prompt, max_tokens, temperature, ignore_eos = validation
+        prompt, max_tokens, temperature, ignore_eos, stream, include_usage = validation
 
         prompt_token_ids = self.llm.tokenizer.encode(prompt)
         if not prompt_token_ids:
@@ -229,10 +241,46 @@ class NanoVLLMServer:
         if self.pending_queue.full():
             return error_response("request queue is full", 429, code="queue_full")
 
+        state = self.create_request_state(
+            prompt=prompt,
+            prompt_token_ids=prompt_token_ids,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            ignore_eos=ignore_eos,
+            stream=stream,
+            include_usage=include_usage,
+        )
+        self.enqueue_request(state)
+
+        if stream:
+            async def stream_writer(response):
+                await self.write_streaming_response(response, state)
+
+            return ResponseStream(
+                stream_writer,
+                content_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                },
+            )
+        return await self.wait_non_streaming_response(state)
+
+    def create_request_state(
+        self,
+        *,
+        prompt: str,
+        prompt_token_ids: list[int],
+        max_tokens: int,
+        temperature: float,
+        ignore_eos: bool,
+        stream: bool,
+        include_usage: bool,
+    ) -> ServerRequestState:
         request_index = next(self.request_counter)
         server_request_id = f"cmpl-{request_index}"
-        future = asyncio.get_running_loop().create_future()
-        state = ServerRequestState(
+        return ServerRequestState(
             server_request_id=server_request_id,
             engine_request_id=None,
             prompt=prompt,
@@ -241,32 +289,43 @@ class NanoVLLMServer:
             temperature=temperature,
             ignore_eos=ignore_eos,
             created_unix_s=int(time.time()),
-            future=future,
+            future=None if stream else asyncio.get_running_loop().create_future(),
+            stream=stream,
+            stream_queue=asyncio.Queue() if stream else None,
+            include_usage=include_usage,
             prompt_tokens=len(prompt_token_ids),
         )
 
+    def enqueue_request(self, state: ServerRequestState):
+        assert self.pending_queue is not None
+        assert self.request_event is not None
         self.pending_queue.put_nowait(state)
         self.request_event.set()
         if self.config.log_requests:
             logger.info(
-                "request enqueued id=%s prompt_tokens=%s max_tokens=%s pending=%s running=%s",
+                "request enqueued id=%s stream=%s prompt_tokens=%s max_tokens=%s pending=%s running=%s",
                 state.server_request_id,
+                state.stream,
                 state.prompt_tokens,
                 state.max_tokens,
                 self.pending_queue.qsize(),
                 len(self.running),
             )
 
+    async def wait_non_streaming_response(self, state: ServerRequestState):
+        assert state.future is not None
+        assert self.pending_queue is not None
         try:
-            await asyncio.wait_for(asyncio.shield(future), timeout=self.config.request_timeout_s)
+            await asyncio.wait_for(asyncio.shield(state.future), timeout=self.config.request_timeout_s)
         except asyncio.TimeoutError:
             state.cancelled = True
             state.error = "request timed out"
-            self.failed_requests += 1
+            self.wake_generation_loop()
+            self.mark_failed(state)
             logger.warning("request timeout id=%s", state.server_request_id)
             return error_response("request timed out", 504, code="request_timeout")
         except Exception:
-            self.failed_requests += 1
+            self.mark_failed(state)
             logger.exception("request failed id=%s", state.server_request_id)
             return error_response("internal server error", 500, code="internal_error")
 
@@ -306,6 +365,111 @@ class NanoVLLMServer:
             }
         )
 
+    async def write_streaming_response(self, stream_response, state: ServerRequestState):
+        assert state.stream_queue is not None
+        timeout_task = asyncio.create_task(asyncio.sleep(self.config.request_timeout_s))
+        queue_task = asyncio.create_task(state.stream_queue.get())
+        try:
+            while True:
+                done, _pending = await asyncio.wait(
+                    {timeout_task, queue_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if timeout_task in done:
+                    state.cancelled = True
+                    state.error = "request timed out"
+                    self.wake_generation_loop()
+                    self.mark_failed(state)
+                    await self.write_sse_error(stream_response, state, "request timed out")
+                    await stream_response.write("data: [DONE]\n\n")
+                    return
+
+                event = queue_task.result()
+                queue_task = asyncio.create_task(state.stream_queue.get())
+
+                if event.event_type == "token":
+                    await stream_response.write(
+                        sse_data(self.completion_chunk(state, event.text, finish_reason=None))
+                    )
+                elif event.event_type == "done":
+                    await stream_response.write(
+                        sse_data(self.completion_chunk(state, "", finish_reason=event.finish_reason or "length"))
+                    )
+                    if state.include_usage:
+                        await stream_response.write(sse_data(self.usage_chunk(state)))
+                    await stream_response.write("data: [DONE]\n\n")
+                    return
+                elif event.event_type == "error":
+                    await self.write_sse_error(stream_response, state, event.error or "internal generation error")
+                    await stream_response.write("data: [DONE]\n\n")
+                    return
+        except asyncio.CancelledError:
+            state.cancelled = True
+            self.mark_failed(state)
+            self.wake_generation_loop()
+            raise
+        except Exception:
+            state.cancelled = True
+            self.mark_failed(state)
+            self.wake_generation_loop()
+            logger.exception("streaming response failed id=%s", state.server_request_id)
+            raise
+        finally:
+            timeout_task.cancel()
+            queue_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await timeout_task
+            with suppress(asyncio.CancelledError):
+                await queue_task
+
+    def completion_chunk(self, state: ServerRequestState, text: str, finish_reason: str | None):
+        return {
+            "id": state.server_request_id,
+            "object": "text_completion",
+            "created": state.created_unix_s,
+            "model": self.model_id,
+            "choices": [
+                {
+                    "text": text,
+                    "index": 0,
+                    "logprobs": None,
+                    "finish_reason": finish_reason,
+                }
+            ],
+        }
+
+    def usage_chunk(self, state: ServerRequestState):
+        return {
+            "id": state.server_request_id,
+            "object": "text_completion",
+            "created": state.created_unix_s,
+            "model": self.model_id,
+            "choices": [],
+            "usage": {
+                "prompt_tokens": state.prompt_tokens,
+                "completion_tokens": state.completion_tokens,
+                "total_tokens": state.prompt_tokens + state.completion_tokens,
+            },
+        }
+
+    async def write_sse_error(self, stream_response, state: ServerRequestState, message: str):
+        await stream_response.write(
+            sse_data(
+                {
+                    "id": state.server_request_id,
+                    "object": "error",
+                    "created": state.created_unix_s,
+                    "model": self.model_id,
+                    "error": {
+                        "message": message,
+                        "type": "server_error",
+                        "param": None,
+                        "code": "internal_error",
+                    },
+                }
+            )
+        )
+
     def validate_completion_payload(self, payload: dict[str, Any]):
         if "prompt" not in payload:
             return error_response("missing required field: prompt", 400, param="prompt", code="missing_prompt")
@@ -321,12 +485,31 @@ class NanoVLLMServer:
         if not isinstance(prompt, str):
             return error_response("prompt must be a string", 400, param="prompt", code="invalid_prompt")
 
-        if bool(payload.get("stream", False)):
+        stream = payload.get("stream", False)
+        if not isinstance(stream, bool):
             return error_response(
-                "streaming is not implemented; use stream=false",
+                "stream must be a boolean",
                 400,
                 param="stream",
-                code="stream_not_supported",
+                code="invalid_stream",
+            )
+        stream_options = payload.get("stream_options", {})
+        if stream_options is None:
+            stream_options = {}
+        if not isinstance(stream_options, dict):
+            return error_response(
+                "stream_options must be an object",
+                400,
+                param="stream_options",
+                code="invalid_stream_options",
+            )
+        include_usage = stream_options.get("include_usage", True)
+        if not isinstance(include_usage, bool):
+            return error_response(
+                "stream_options.include_usage must be a boolean",
+                400,
+                param="stream_options.include_usage",
+                code="invalid_stream_options",
             )
 
         max_tokens = payload.get("max_tokens", 16)
@@ -355,13 +538,21 @@ class NanoVLLMServer:
                 code="invalid_temperature",
             )
 
-        ignore_eos = bool(payload.get("ignore_eos", True))
-        return prompt, max_tokens, temperature, ignore_eos
+        ignore_eos = payload.get("ignore_eos", True)
+        if not isinstance(ignore_eos, bool):
+            return error_response(
+                "ignore_eos must be a boolean",
+                400,
+                param="ignore_eos",
+                code="invalid_ignore_eos",
+            )
+        return prompt, max_tokens, temperature, ignore_eos, stream, include_usage
 
     async def generation_loop(self):
         assert self.pending_queue is not None
         assert self.request_event is not None
 
+        logger.info("generation loop started id=%s", self.generation_loop_id)
         while not self.shutdown:
             if not self.running and self.pending_queue.empty():
                 self.request_event.clear()
@@ -369,33 +560,56 @@ class NanoVLLMServer:
                 # 给同一事件循环 tick 内到达的并发 HTTP 请求一个合批窗口。
                 await asyncio.sleep(0.001)
 
-            self.drain_pending_requests()
-            if not self.running:
-                continue
-
             try:
-                outputs, _num_tokens = self.llm.step()
+                self.drain_pending_requests()
+                self.abort_cancelled_requests()
+                if not self.running:
+                    continue
+                prefill_seqs, decode_seqs = self.llm.scheduler.schedule()
+                all_seqs = prefill_seqs + decode_seqs
+                before_completion_lens = {
+                    seq.seq_id: len(seq.completion_token_ids)
+                    for seq in all_seqs
+                }
+                token_ids = self.llm.model_runner.call("run", prefill_seqs, decode_seqs)
+                self.llm.scheduler.postprocess(all_seqs, token_ids)
             except Exception as exc:
                 self.engine_failed = True
                 logger.exception("engine step failed")
                 self.fail_active_requests("internal generation error")
                 raise exc
 
-            for engine_request_id, completion_token_ids in outputs:
-                state = self.running.pop(engine_request_id, None)
+            logger.info(
+                "generation step loop_id=%s prefill_seq_count=%s decode_seq_count=%s running=%s pending=%s",
+                self.generation_loop_id,
+                len(prefill_seqs),
+                len(decode_seqs),
+                len(self.running),
+                self.pending_queue.qsize(),
+            )
+
+            for seq in all_seqs:
+                state = self.running.get(seq.seq_id)
                 if state is None:
                     continue
-                state.completion_token_ids = list(completion_token_ids)
+                before_len = before_completion_lens.get(seq.seq_id, len(state.completion_token_ids))
+                full_completion_token_ids = list(seq.completion_token_ids)
+                new_token_ids = full_completion_token_ids[before_len:]
+                state.completion_token_ids = full_completion_token_ids
                 state.completion_tokens = len(state.completion_token_ids)
-                state.finish_reason = (
-                    "length" if state.completion_tokens >= state.max_tokens or state.ignore_eos else "stop"
-                )
-                self.completed_requests += 1
-                if not state.cancelled and not state.future.done():
-                    state.future.set_result(state)
+                if not state.cancelled and new_token_ids:
+                    self.dispatch_new_tokens(state, new_token_ids)
+                if seq.is_finished:
+                    self.finish_request(seq.seq_id, state)
+
+            self.abort_cancelled_requests()
 
             # 让 Sanic 有机会接收下一批 HTTP 请求；真正推理仍然只有这个 loop 调用。
             await asyncio.sleep(0)
+
+    def wake_generation_loop(self):
+        if self.request_event is not None:
+            self.request_event.set()
 
     def drain_pending_requests(self):
         assert self.pending_queue is not None
@@ -408,19 +622,83 @@ class NanoVLLMServer:
                 max_tokens=state.max_tokens,
                 ignore_eos=state.ignore_eos,
             )
-            self.llm.add_request(state.prompt_token_ids, sampling_params)
-            # LLM.add_request 当前不返回 seq_id，因此从 waiting 队列末尾读取刚加入的 Sequence。
-            seq = self.llm.scheduler.waiting[-1]
-            state.engine_request_id = seq.seq_id
-            self.running[seq.seq_id] = state
+            engine_request_id = self.llm.add_request(state.prompt_token_ids, sampling_params)
+            state.engine_request_id = engine_request_id
+            self.running[engine_request_id] = state
+
+    def dispatch_new_tokens(self, state: ServerRequestState, new_token_ids: list[int]):
+        if not state.stream:
+            return
+        assert state.stream_queue is not None
+        full_text = self.llm.tokenizer.decode(state.completion_token_ids)
+        if full_text.startswith(state.emitted_text):
+            text = full_text[len(state.emitted_text):]
+        else:
+            text = self.llm.tokenizer.decode(new_token_ids)
+            logger.warning(
+                "stream text suffix mismatch id=%s emitted_chars=%s full_chars=%s fallback_token_count=%s",
+                state.server_request_id,
+                len(state.emitted_text),
+                len(full_text),
+                len(new_token_ids),
+            )
+        state.emitted_text = full_text
+        if text:
+            state.stream_queue.put_nowait(StreamEvent("token", text=text))
+
+    def finish_request(self, engine_request_id: int, state: ServerRequestState):
+        self.running.pop(engine_request_id, None)
+        state.completion_tokens = len(state.completion_token_ids)
+        state.finish_reason = "length" if state.completion_tokens >= state.max_tokens else "stop"
+        if state.cancelled:
+            return
+        self.mark_completed(state)
+        if state.stream:
+            assert state.stream_queue is not None
+            state.stream_queue.put_nowait(StreamEvent("done", finish_reason=state.finish_reason))
+        elif state.future is not None and not state.future.done():
+            state.future.set_result(state)
+
+    def abort_cancelled_requests(self):
+        for engine_request_id, state in list(self.running.items()):
+            if not state.cancelled:
+                continue
+            aborted = self.llm.abort_request(engine_request_id)
+            self.running.pop(engine_request_id, None)
+            logger.info(
+                "request aborted id=%s engine_request_id=%s aborted=%s",
+                state.server_request_id,
+                engine_request_id,
+                aborted,
+            )
 
     def fail_active_requests(self, message: str):
+        assert self.pending_queue is not None
+        while not self.pending_queue.empty():
+            state = self.pending_queue.get_nowait()
+            self.fail_request_state(state, message)
         for state in list(self.running.values()):
-            state.error = message
-            self.failed_requests += 1
-            if not state.future.done():
-                state.future.set_exception(RuntimeError(message))
+            self.fail_request_state(state, message)
         self.running.clear()
+
+    def fail_request_state(self, state: ServerRequestState, message: str):
+        state.error = message
+        self.mark_failed(state)
+        if state.stream:
+            if state.stream_queue is not None:
+                state.stream_queue.put_nowait(StreamEvent("error", error=message))
+        elif state.future is not None and not state.future.done():
+            state.future.set_exception(RuntimeError(message))
+
+    def mark_failed(self, state: ServerRequestState):
+        if not state.terminal_counted:
+            self.failed_requests += 1
+            state.terminal_counted = True
+
+    def mark_completed(self, state: ServerRequestState):
+        if not state.terminal_counted:
+            self.completed_requests += 1
+            state.terminal_counted = True
 
 
 def parse_json_payload(request: Request):
@@ -452,6 +730,10 @@ def error_response(
         },
         status=status,
     )
+
+
+def sse_data(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
 def parse_args() -> ServerConfig:
