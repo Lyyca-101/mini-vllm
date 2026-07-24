@@ -7,16 +7,17 @@
 ### 目标
 
 - 围绕 LLM inference hot path 做 CUDA/Triton kernel 开发。
-- 用 nano-vLLM/mini-vLLM 产生真实推理形态，包括 decode step、paged KV cache、batching、MoE-like workload。
+- 以真实 `Qwen3-30B-A3B-GPTQ-INT4` checkpoint 为当前整网目标，在 mini-vLLM 中补齐最小 MoE/GPTQ 网络与权重加载路径，并接入官方 vLLM 做对照。
+- 用 nano-vLLM/mini-vLLM 产生真实推理形态，包括 decode step、paged KV cache、batching 和 MoE workload。
 - 每个 kernel 都要有 correctness test、microbenchmark、profiling 记录和端到端解释。
 
 ### 非目标
 
 - 不继续扩展完整 OpenAI API。
 - 不继续投入 GuideLLM HTML 展示层。
-- 不追求完整支持所有模型 loader / quant checkpoint。
+- 不扩展为支持所有模型和所有量化格式；loader 范围收束到当前目标 checkpoint。
 - 不把目标变成维护一个生产级 vLLM clone。
-- 不在没有明确 kernel 目标前盲目接入 Qwen3-30B-A3B 完整模型。
+- 不为了宣称“完整支持”补齐与算子、benchmark、profiling 无关的生产功能。
 
 ### 当前已有基础
 
@@ -106,9 +107,31 @@ git_commit
 
 - 每个阶段在 `docs/kernel_notes/` 写一篇短报告。
 
-## 2. 主线 A: Paged Decode Attention
+### 1.4 Python 环境演进策略
 
-这是最贴近 mini-vLLM 当前推理路径的第一主线。
+当前先使用统一环境完成 kernel 开发和两条接入路径：
+
+```text
+/root/autodl-tmp/venvs/qwen-vllm
+├── vllm                  # 官方 vLLM
+├── nanovllm              # 当前 mini-vLLM 仓库，editable 安装
+├── torch / triton        # reference 与 Triton kernel
+└── CUDA extension tools  # 自研 CUDA kernel
+```
+
+执行约定：
+
+- 先在 `qwen-vllm` 环境中跑通 correctness、microbenchmark、mini-vLLM 接入和官方 vLLM 接入。
+- mini-vLLM 以 editable 方式接入，使源码修改直接生效；`vllm` 与 `nanovllm` 包名不冲突。
+- `flash-attn` 作为 mini-vLLM 当前路径的必需依赖补齐；`tilelang` 等开始 TileLang 实验时再引入。
+- 不为了环境形式提前拆分；只在官方 vLLM 与 mini-vLLM 出现实际依赖冲突，或进入可复现结果冻结阶段时，拆成两个固定环境：
+  - `mini-vllm-kernels`：kernel 开发、mini-vLLM 集成和端到端验证。
+  - `upstream-vllm-integration`：官方 vLLM 接入和对照实验。
+- benchmark 和 profiling note 必须记录实际环境名、Python/PyTorch/Triton/CUDA 版本与 GPU 型号。
+
+## 2. Profiling 候选: Paged Decode Attention
+
+当前先复用 FlashAttention baseline；整网 profiling 证明 attention 是关键瓶颈后，再启动自研 kernel。
 
 ### 2.1 Baseline: decode attention shape 复现
 
@@ -179,9 +202,9 @@ dtype = fp16 / bf16
 - 输出 kernel 版本信息。
 - 端到端结果不只看 tokens/s，还解释 step time 和 TPOT 变化。
 
-## 3. 主线 B: MoE Dispatch and Grouped GEMM
+## 3. 第二算子主线: MoE Dispatch and Grouped GEMM
 
-MoE 方向不先追求完整加载 Qwen3-30B-A3B，而是先做 standalone kernel/microbenchmark。
+MoE 方向先用 standalone kernel/microbenchmark 固定 correctness 与性能边界，再接入目标 Qwen3-30B-A3B 整网。
 
 ### 3.1 Qwen3-MoE shape simulator
 
@@ -252,9 +275,9 @@ num_tokens = 128, 512, 2048, 4096
 - 明确什么时候瓶颈是 dispatch/combine，什么时候是 GEMM。
 - 形成一篇 MoE kernel note。
 
-## 4. 主线 C: W4A16 / INT4 Dequant GEMM
+## 4. 第一算子主线: W4A16 / INT4 Dequant GEMM
 
-量化方向先做 kernel，不先做完整 AWQ/GPTQ loader。
+量化方向先固定真实 GPTQ layout 与 reference，再做 kernel，最后补齐目标 checkpoint 所需的最小 loader。
 
 ### 4.1 INT4 packed weight format
 
@@ -340,10 +363,10 @@ group_size = 64, 128
 - 多模型 server。
 - prefix cache 深入扩展。
 - speculative decoding。
-- 完整 MoE model loader。
-- 完整 quant checkpoint loader。
+- 当前目标以外的 MoE model loader。
+- GPTQ INT4 以外的 AWQ/FP8/其他 quant checkpoint loader。
 
-除非某项功能直接服务于 kernel 输入、benchmark 或 profiling，否则不做。
+Qwen3-30B-A3B-GPTQ-INT4 所需的最小 MoE/GPTQ loader 属于当前主任务；除此之外，除非某项功能直接服务于 kernel 输入、benchmark 或 profiling，否则不做。
 
 ## 6. AutoDL / 硬件实验计划
 
@@ -440,57 +463,64 @@ scripts/run_guidellm_streaming_bench.sh \
 
 ### Week 1
 
-- 建立 `kernels/`、`benchmarks/kernel_bench/`、`docs/kernel_notes/`。
-- 写 kernel benchmark 公共工具。
-- 写 PagedAttention decode reference。
-- 定义 JSON 输出字段。
+- 解析真实 checkpoint 的 config、GPTQ 配置和 SafeTensors header。
+- 固定单个 Qwen3 MoE Decoder Block 的算子图与 tensor shape。
+- 读取代表性 GPTQ tensor 小切片，确认 nibble/zero-point 约定。
+- 实现 INT4 unpack、dequant 和 W4A16 PyTorch reference。
 
 验收：
 
-- 本地能跑 attention reference correctness。
-- benchmark 能输出 JSON。
+- 第 0 层全部 tensor 能映射到具体算子。
+- attention 与 expert 七类 Linear 的 packed shape 验证通过。
+- GPTQ reference 能还原一个代表性 Linear，并有数值对照。
 
 ### Week 2
 
-- 实现第一个 Triton/CUDA decode attention kernel。
-- 支持 GQA + block table。
-- 做 RTX 3050 correctness 与小规模 benchmark。
+- 建立 W4A16 microbenchmark 与结构化输出。
+- 实现第一版 fused unpack/dequant GEMM kernel。
+- 覆盖 attention projection 和 expert projection 的真实 shape。
+- 区分 decode small-M 与 prefill larger-M。
 
 验收：
 
-- 对齐 PyTorch reference。
-- 得到 context_len/batch 扫描结果。
+- correctness 对齐 PyTorch dequant + matmul reference。
+- 输出 max/mean error 与 latency/bandwidth/TFLOPS。
+- 获得 A800 上的 baseline 数据，不预先承诺优化百分比。
 
 ### Week 3
 
-- 上 A100 跑 PagedAttention profiling。
-- 写第一篇 `docs/kernel_notes/paged_decode_attention.md`。
-- 初步接入 `bench.py` 实验路径。
+- 实现 Qwen3 MoE router/top-k 的 PyTorch reference。
+- 实现 naive dispatch、per-expert compute、weighted combine。
+- 接入 W4A16 expert Linear，记录每个 expert 的 `M_e` histogram。
+- 开始 Triton/CUDA dispatch/combine 与 grouped GEMM 实验。
 
 验收：
 
-- 有 Nsight Compute 指标。
-- 能解释瓶颈。
-- 有端到端 TPOT 或 step time 对比。
+- `sum(M_e) = num_tokens * top_k`。
+- router logits、top-k ids/weights 和 block output 分段可验证。
+- 分开报告 dispatch、expert compute、combine 耗时。
 
 ### Week 4
 
-- 开始 MoE dispatch simulator。
-- 实现 naive dispatch/combine。
-- 生成 routing histogram。
+- 在 mini-vLLM 中实现目标 checkpoint 的最小 Qwen3 MoE 模型与 GPTQ loader。
+- 先跑通一个 Decoder Block，再由 Python 串接 48 层。
+- 复用 FlashAttention baseline 完成单请求端到端生成。
+- 将核心算子以实验开关接入 mini-vLLM，并与官方 vLLM 对照。
 
 验收：
 
-- MoE synthetic workload 可复现。
-- naive baseline correctness 通过。
-- 有第一版 dispatch/combine benchmark。
+- checkpoint tensor 无遗漏映射。
+- 单 Block 分段输出可比对，48 层能够完成短 prompt smoke test。
+- 记录显存、首 token 延迟、decode TPOT 和 tokens/s。
+- 根据 profiling 决定是否把自研 Paged Decode Attention 提升为下一主线。
 
 ## 9. 决策记录
 
-- 当前主线：CUDA/Triton kernel 开发。
+- 当前目标模型：`Qwen3-30B-A3B-GPTQ-INT4`。
+- 当前主线：真实 checkpoint 驱动的整网热算子开发与框架接入。
 - 推理系统组件：作为 workload 和 benchmark harness。
-- 首个 kernel：Paged decode attention。
-- 第二 kernel 方向：MoE dispatch/grouped GEMM。
-- 第三 kernel 方向：W4A16 dequant GEMM。
-- 首选大卡：A100-PCIe-40GB。
-- 大模型 Qwen3-30B-A3B：暂时作为 MoE shape 参考，不作为近期完整接入目标。
+- 首个 kernel 方向：W4A16 dequant GEMM。
+- 第二 kernel 方向：MoE dispatch/combine 与 grouped GEMM。
+- Attention：先复用 FlashAttention baseline，自研 Paged Decode Attention 由整网 profiling 结果决定优先级。
+- 当前实验卡：A800-PCIe-80GB。
+- 接入边界：实现能加载目标 checkpoint、运行单 Block/48 层并完成 benchmark 的最小路径，不宣称生产级完整支持。
