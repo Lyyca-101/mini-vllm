@@ -95,7 +95,8 @@ Qwen3-30B-A3B 的关键 shape：
 2. 再读 [02_quantization_basics.md](./02_quantization_basics.md) 与 [03_llm_ptq_methods.md](./03_llm_ptq_methods.md)，理解 W4A16/INT4、PTQ 目标函数和误差来源。
 3. 最后读 [04_quantized_moe_math.md](./04_quantized_moe_math.md)、[05_kernel_math_and_shapes.md](./05_kernel_math_and_shapes.md)、[06_validation_metrics.md](./06_validation_metrics.md)，把 routing、dispatch、grouped GEMM、KV cache 压测和验证指标串起来。
 4. 准备编码时读 [07_implementation_roadmap.md](./07_implementation_roadmap.md)。
-5. 查来源时读 [sources.md](./sources.md)。
+5. 对照本地真实 GPTQ checkpoint 时读 [08_real_checkpoint_block_spec.md](./08_real_checkpoint_block_spec.md)。
+6. 查来源时读 [sources.md](./sources.md)。
 
 ## 实现落点
 
