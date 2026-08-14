@@ -6,6 +6,30 @@
 #include <cmath>
 #include <cstdint>
 
+namespace {
+constexpr int64_t kPartitionSize = 256;
+}
+
+extern "C" void paged_decode_attention_cutlass_split_launch(
+    const void* query_ptr,
+    const void* key_cache_ptr,
+    const void* value_cache_ptr,
+    const int32_t* block_tables_ptr,
+    const int32_t* context_lens_ptr,
+    void* partial_output_ptr,
+    void* partial_max_ptr,
+    void* partial_sum_ptr,
+    void* output_ptr,
+    int64_t batch,
+    int64_t num_q_heads,
+    int64_t num_kv_heads,
+    int64_t num_blocks,
+    int64_t block_size,
+    int64_t max_blocks,
+    int64_t num_partitions,
+    float softmax_scale,
+    void* stream);
+
 extern "C" void paged_decode_attention_cutlass_launch(
     const void* query_ptr,
     const void* key_cache_ptr,
@@ -99,21 +123,56 @@ torch::Tensor paged_decode_attention_cutlass_op(
 
   auto output = torch::empty(query.sizes(), query.options());
   void* stream = static_cast<void*>(c10::cuda::getCurrentCUDAStream().stream());
-  paged_decode_attention_cutlass_launch(
-      query.data_ptr(),
-      key_cache.data_ptr(),
-      value_cache.data_ptr(),
-      block_tables.data_ptr<int32_t>(),
-      context_lens.data_ptr<int32_t>(),
-      output.data_ptr(),
-      batch,
-      num_q_heads,
-      num_kv_heads,
-      num_blocks,
-      block_size,
-      max_blocks,
-      static_cast<float>(softmax_scale),
-      stream);
+  const int64_t max_context = max_blocks * block_size;
+  const int64_t num_partitions =
+      (max_context + kPartitionSize - 1) / kPartitionSize;
+  if (num_partitions == 1) {
+    paged_decode_attention_cutlass_launch(
+        query.data_ptr(),
+        key_cache.data_ptr(),
+        value_cache.data_ptr(),
+        block_tables.data_ptr<int32_t>(),
+        context_lens.data_ptr<int32_t>(),
+        output.data_ptr(),
+        batch,
+        num_q_heads,
+        num_kv_heads,
+        num_blocks,
+        block_size,
+        max_blocks,
+        static_cast<float>(softmax_scale),
+        stream);
+  } else {
+    auto float_options = query.options().dtype(at::kFloat);
+    auto partial_output = torch::empty(
+        {batch, num_q_heads, num_partitions, head_dim},
+        float_options);
+    auto partial_max = torch::empty(
+        {batch, num_q_heads, num_partitions},
+        float_options);
+    auto partial_sum = torch::empty(
+        {batch, num_q_heads, num_partitions},
+        float_options);
+    paged_decode_attention_cutlass_split_launch(
+        query.data_ptr(),
+        key_cache.data_ptr(),
+        value_cache.data_ptr(),
+        block_tables.data_ptr<int32_t>(),
+        context_lens.data_ptr<int32_t>(),
+        partial_output.data_ptr(),
+        partial_max.data_ptr(),
+        partial_sum.data_ptr(),
+        output.data_ptr(),
+        batch,
+        num_q_heads,
+        num_kv_heads,
+        num_blocks,
+        block_size,
+        max_blocks,
+        num_partitions,
+        static_cast<float>(softmax_scale),
+        stream);
+  }
   return output;
 }
 

@@ -27,6 +27,14 @@ def _resolve_cutlass_include() -> str:
     return str(include)
 
 
+def _extension_name() -> str:
+    torch_tag = "".join(
+        character if character.isalnum() else "_"
+        for character in torch.__version__
+    )
+    return f"cutlass_paged_decode_attention_{torch_tag}"
+
+
 def _get_module():
     global _module
     if _module is None:
@@ -38,9 +46,10 @@ def _get_module():
             "CUTLASS_PAGED_ATTN_OPT", _DEFAULT_OPT
         )
         _module = load(
-            name="cutlass_paged_decode_attention",
+            name=_extension_name(),
             sources=[
                 str(src_dir / "cutlass_paged_decode.cu"),
+                str(src_dir / "cutlass_paged_decode_split.cu"),
                 str(src_dir / "cutlass_paged_decode_wrapper.cpp"),
             ],
             extra_include_paths=[_resolve_cutlass_include()],

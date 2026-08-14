@@ -5,7 +5,7 @@
 当前入口：
 
 - paged_decode_attention_reference：PyTorch FP32 correctness oracle。
-- paged_decode_attention_cutlass：CUTLASS/CuTe FP16 CUDA V1a。
+- paged_decode_attention_cutlass：CUTLASS/CuTe FP16 CUDA V1c。
 
 输入契约：
 
@@ -18,11 +18,15 @@ context_lens   [B]
 output         [B, Hq, D]
 ~~~
 
-V1a 固定 head_dim=128，要求 Hq 可被 Hkv 整除，使用 FP32 online softmax 和
-FP32 value accumulation，最终输出 FP16。一个 warp 处理一个 query head，
-每个 lane 持有 4 个 head-dim 元素，并用 warp shuffle 完成 score 规约；循环内
-没有 CTA barrier。它支持随机非连续 block table、共享 prefix block，以及
-block_size 16 和当前引擎使用的 block_size 256，尚未使用 tensor-core MMA。
+V1c 固定 head_dim=128，要求 Hq 可被 Hkv 整除，使用 FP32 online softmax 和
+FP32 value accumulation，最终输出 FP16。最大 context 容量不超过 256 时，
+沿用 V1a 的单 warp/头 kernel；更长 context 按 256 tokens 做 split-KV，并由
+第二个 warp kernel 稳定合并 partial softmax state。Qwen3 的 GQA ratio=8 且
+partition CTA 数足够时，一个 8-warp CTA 同时处理共享 KV head 的 8 个 query
+heads，K/V 通过 shared memory 复用；其他 head ratio 或低并行度 workload
+回退到通用 one-warp partition。它支持随机非连续 block table、共享 prefix
+block，以及 block_size 16 和当前引擎使用的 block_size 256，尚未使用
+tensor-core MMA。
 
 运行 PyTorch reference 测试：
 

@@ -17,6 +17,9 @@ from benchmarks.kernel_bench.bench_paged_decode_attention import (
     selected_cases,
     validate_args,
 )
+from kernels.attention.cutlass_paged_decode_loader import (
+    _extension_name,
+)
 
 
 class PagedDecodeAttentionBenchmarkTest(unittest.TestCase):
@@ -66,6 +69,15 @@ class PagedDecodeAttentionBenchmarkTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     validate_args(parse_args(argv))
 
+    def test_extension_name_isolated_by_torch_version(self):
+        import torch
+
+        expected_tag = "".join(
+            character if character.isalnum() else "_"
+            for character in torch.__version__
+        )
+        self.assertTrue(_extension_name().endswith(expected_tag))
+
     def test_percentile_uses_linear_interpolation(self):
         values = [1.0, 2.0, 3.0]
         self.assertEqual(percentile(values, 0.50), 2.0)
@@ -107,7 +119,7 @@ class PagedDecodeAttentionBenchmarkTest(unittest.TestCase):
         self.assertGreater(result["tflops"], 0.0)
         self.assertEqual(result["max_abs_error"], 0.001)
         self.assertEqual(
-            result["kernel_name"], "cutlass_paged_decode_v1a"
+            result["kernel_name"], "cutlass_paged_decode_v1c_gqa_reuse"
         )
 
     def test_list_cases_does_not_require_cuda(self):

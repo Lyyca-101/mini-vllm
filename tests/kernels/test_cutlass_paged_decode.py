@@ -106,6 +106,19 @@ class CutlassPagedDecodeAttentionTest(unittest.TestCase):
             atol=2e-2,
         )
 
+    def test_non_qwen_gqa_ratio_uses_fallback(self):
+        inputs = make_cuda_case(
+            [512],
+            block_size=256,
+            seed=20260821,
+            num_q_heads=12,
+            num_kv_heads=3,
+        )
+        expected = paged_decode_attention_reference(*inputs)
+        actual = paged_decode_attention_cutlass(*inputs)
+        torch.testing.assert_close(
+            actual.to(torch.float32), expected, rtol=2e-2, atol=2e-2
+        )
     def test_invalid_active_block_is_rejected(self):
         inputs = list(
             make_cuda_case([17], block_size=16, seed=20260820)
