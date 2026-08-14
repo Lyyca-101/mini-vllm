@@ -1,4 +1,4 @@
-"""JIT loader for the CuTe paged GQA decode attention V0."""
+"""JIT loader for the CuTe paged GQA decode attention kernel."""
 
 from __future__ import annotations
 

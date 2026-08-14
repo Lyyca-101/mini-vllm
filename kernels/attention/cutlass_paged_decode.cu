@@ -1,4 +1,4 @@
-// CuTe paged GQA decode attention V0.
+// CuTe paged GQA decode attention V1a.
 //
 // Computes one-token decode attention over a paged KV cache:
 //
@@ -7,9 +7,10 @@
 //   block_table [B, max_blocks]
 //   output      [B, Hq, D]
 //
-// V0 is correctness-first: one CTA handles one (sequence, query-head) pair,
-// one thread owns one D element, and the CTA streams over the logical context
-// with FP32 online softmax. It intentionally does not use tensor-core MMA yet.
+// V1a maps one warp to one (sequence, query-head) pair. Each lane owns four D
+// elements, and warp shuffles replace all per-token CTA barriers while the
+// warp streams over the logical context with FP32 online softmax. It
+// intentionally does not use tensor-core MMA yet.
 
 #include <cute/tensor.hpp>
 
@@ -22,7 +23,22 @@
 namespace {
 
 constexpr int kHeadDim = 128;
-constexpr int kThreads = kHeadDim;
+constexpr int kWarpSize = 32;
+constexpr int kElementsPerThread = kHeadDim / kWarpSize;
+constexpr int kThreads = kWarpSize;
+constexpr unsigned kFullWarpMask = 0xffffffffu;
+
+static_assert(
+    kElementsPerThread * kWarpSize == kHeadDim,
+    "head dim must divide evenly across one warp");
+
+__device__ __forceinline__ float warp_reduce_sum(float value) {
+#pragma unroll
+  for (int offset = kWarpSize / 2; offset > 0; offset >>= 1) {
+    value += __shfl_down_sync(kFullWarpMask, value, offset);
+  }
+  return value;
+}
 
 __global__ void paged_decode_attention_cutlass_kernel(
     const __half* __restrict__ query_ptr,
@@ -42,7 +58,7 @@ __global__ void paged_decode_attention_cutlass_kernel(
 
   const int64_t batch_idx = static_cast<int64_t>(blockIdx.x);
   const int64_t query_head = static_cast<int64_t>(blockIdx.y);
-  const int dim = threadIdx.x;
+  const int lane = threadIdx.x;
   const int64_t group_size = num_q_heads / num_kv_heads;
   const int64_t kv_head = query_head / group_size;
   const int64_t context_len = context_lens_ptr[batch_idx];
@@ -96,64 +112,92 @@ __global__ void paged_decode_attention_cutlass_kernel(
               int64_t(1))));
 
   if (context_len <= 0 || context_len > max_blocks * block_size) {
-    output(batch_idx, query_head, dim) = __float2half(0.0f);
+#pragma unroll
+    for (int element = 0; element < kElementsPerThread; ++element) {
+      const int dim = lane + element * kWarpSize;
+      output(batch_idx, query_head, dim) = __float2half(0.0f);
+    }
     return;
   }
 
-  __shared__ float score_partial[kHeadDim];
-  __shared__ float alpha_shared;
-  __shared__ float beta_shared;
-  __shared__ float denominator_shared;
+  float query_values[kElementsPerThread];
+  float output_accumulators[kElementsPerThread];
+#pragma unroll
+  for (int element = 0; element < kElementsPerThread; ++element) {
+    const int dim = lane + element * kWarpSize;
+    query_values[element] =
+        __half2float(query(batch_idx, query_head, dim));
+    output_accumulators[element] = 0.0f;
+  }
 
-  const float query_value = __half2float(query(batch_idx, query_head, dim));
-  float output_accumulator = 0.0f;
   float running_max = -CUDART_INF_F;
   float running_sum = 0.0f;
+  int64_t logical_block = 0;
+  int64_t block_offset = 0;
 
   for (int64_t token_idx = 0; token_idx < context_len; ++token_idx) {
-    const int64_t logical_block = token_idx / block_size;
-    const int64_t block_offset = token_idx % block_size;
-    const int32_t physical_block = block_tables(batch_idx, logical_block);
+    int32_t physical_block = 0;
+    if (lane == 0) {
+      physical_block = block_tables(batch_idx, logical_block);
+    }
+    physical_block =
+        __shfl_sync(kFullWarpMask, physical_block, 0);
     if (physical_block < 0 || physical_block >= num_blocks) {
-      output(batch_idx, query_head, dim) = __float2half(0.0f);
+#pragma unroll
+      for (int element = 0; element < kElementsPerThread; ++element) {
+        const int dim = lane + element * kWarpSize;
+        output(batch_idx, query_head, dim) = __float2half(0.0f);
+      }
       return;
     }
 
-    const float key_value = __half2float(
-        key_cache(physical_block, block_offset, kv_head, dim));
-    score_partial[dim] = query_value * key_value;
-    __syncthreads();
-
-    for (int stride = kHeadDim / 2; stride > 0; stride >>= 1) {
-      if (dim < stride) {
-        score_partial[dim] += score_partial[dim + stride];
-      }
-      __syncthreads();
+    float score_partial = 0.0f;
+#pragma unroll
+    for (int element = 0; element < kElementsPerThread; ++element) {
+      const int dim = lane + element * kWarpSize;
+      const float key_value = __half2float(
+          key_cache(physical_block, block_offset, kv_head, dim));
+      score_partial += query_values[element] * key_value;
     }
+    const float score =
+        warp_reduce_sum(score_partial) * softmax_scale;
 
-    if (dim == 0) {
-      const float score = score_partial[0] * softmax_scale;
+    float alpha = 0.0f;
+    float beta = 0.0f;
+    if (lane == 0) {
       const float new_max = fmaxf(running_max, score);
-      alpha_shared = expf(running_max - new_max);
-      beta_shared = expf(score - new_max);
-      running_sum = running_sum * alpha_shared + beta_shared;
+      alpha = expf(running_max - new_max);
+      beta = expf(score - new_max);
+      running_sum = running_sum * alpha + beta;
       running_max = new_max;
     }
-    __syncthreads();
+    alpha = __shfl_sync(kFullWarpMask, alpha, 0);
+    beta = __shfl_sync(kFullWarpMask, beta, 0);
 
-    const float value = __half2float(
-        value_cache(physical_block, block_offset, kv_head, dim));
-    output_accumulator =
-        output_accumulator * alpha_shared + beta_shared * value;
+#pragma unroll
+    for (int element = 0; element < kElementsPerThread; ++element) {
+      const int dim = lane + element * kWarpSize;
+      const float value = __half2float(
+          value_cache(physical_block, block_offset, kv_head, dim));
+      output_accumulators[element] =
+          output_accumulators[element] * alpha + beta * value;
+    }
+
+    ++block_offset;
+    if (block_offset == block_size) {
+      block_offset = 0;
+      ++logical_block;
+    }
   }
 
-  if (dim == 0) {
-    denominator_shared = running_sum;
+  const float denominator =
+      __shfl_sync(kFullWarpMask, running_sum, 0);
+#pragma unroll
+  for (int element = 0; element < kElementsPerThread; ++element) {
+    const int dim = lane + element * kWarpSize;
+    output(batch_idx, query_head, dim) =
+        __float2half(output_accumulators[element] / denominator);
   }
-  __syncthreads();
-
-  output(batch_idx, query_head, dim) =
-      __float2half(output_accumulator / denominator_shared);
 }
 
 }  // namespace

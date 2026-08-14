@@ -29,7 +29,7 @@ DTYPE_NAME = "float16"
 
 PHASE_KERNEL_NAMES = {
     "flash": "flash_attn_with_kvcache",
-    "cutlass": "cutlass_paged_decode_v0",
+    "cutlass": "cutlass_paged_decode_v1a",
 }
 
 REQUIRED_RESULT_FIELDS = {
@@ -67,7 +67,7 @@ class PagedDecodeCase:
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Compare FlashAttention and CuTe V0 on Qwen3 paged decode shapes."
+            "Compare FlashAttention and CuTe on Qwen3 paged decode shapes."
         )
     )
     parser.add_argument(

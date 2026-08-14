@@ -1,4 +1,4 @@
-// Torch binding for the CuTe paged GQA decode attention V0.
+// Torch binding for the CuTe paged GQA decode attention kernel.
 
 #include <torch/python.h>
 #include <c10/cuda/CUDAStream.h>
@@ -80,7 +80,7 @@ torch::Tensor paged_decode_attention_cutlass_op(
   TORCH_CHECK(
       num_blocks > 0 && block_size > 0 && max_blocks > 0,
       "cache and block table must be non-empty");
-  TORCH_CHECK(head_dim == 128, "V0 requires head_dim=128");
+  TORCH_CHECK(head_dim == 128, "CuTe kernel requires head_dim=128");
   TORCH_CHECK(
       std::isfinite(softmax_scale) && softmax_scale > 0.0,
       "softmax_scale must be finite and positive");
@@ -121,5 +121,5 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
   module.def(
       "paged_decode_attention_cutlass",
       &paged_decode_attention_cutlass_op,
-      "CuTe paged GQA decode attention V0 (CUDA)");
+      "CuTe paged GQA decode attention (CUDA)");
 }

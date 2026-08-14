@@ -79,7 +79,7 @@ OMP_NUM_THREADS=1 \
 ## Paged decode attention
 
 `bench_paged_decode_attention.py` 比较引擎当前使用的
-`flash_attn_with_kvcache` 和 CuTe V0。默认 workload 固定为 Qwen3 的
+`flash_attn_with_kvcache` 和当前 CuTe kernel。默认 workload 固定为 Qwen3 的
 `Hq=32`、`Hkv=4`、`D=128`、FP16，并覆盖：
 
 - batch：1、4、8、16、32
@@ -87,7 +87,7 @@ OMP_NUM_THREADS=1 \
 - block size：256
 
 每个 case 使用随机非连续 block table；计时前先比较两个 kernel 的输出。
-CuTe 的 CUDA Event 区间只包含已验证 kernel launch，不包含公开接口的输入
+CuTe 的 CUDA Event 区间只包含已验证的 kernel launch，不包含公开接口的输入
 检查、dtype 转换或同步。
 
 ```bash
