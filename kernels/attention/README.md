@@ -41,3 +41,19 @@ OMP_NUM_THREADS=1 \
 /root/autodl-tmp/venvs/qwen-vllm/bin/python -B \
   -m unittest tests.kernels.test_cutlass_paged_decode -v
 ~~~
+
+运行 FlashAttention 与 CuTe V0 的独立 microbenchmark：
+
+~~~bash
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
+OMP_NUM_THREADS=1 \
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_paged_decode_attention.py \
+  --batch 1 4 8 16 32 \
+  --context-len 128 512 2048 4096 8192 \
+  --block-size 256 \
+  --warmup-iters 20 \
+  --bench-iters 100 \
+  --json-out /tmp/paged_decode_attention.json
+~~~

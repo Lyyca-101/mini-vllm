@@ -1,4 +1,6 @@
-# W4A16 Kernel Microbenchmark
+# Kernel Microbenchmarks
+
+## W4A16
 
 该目录保存 W4A16 / GPTQ kernel 的独立 CUDA microbenchmark。当前脚本支持
 PyTorch baseline、Triton fused kernel 和 CuTe fused kernel，并让它们复用
@@ -68,6 +70,37 @@ OMP_NUM_THREADS=1 \
   --bench-iters 100 \
   --json-out /tmp/w4a16_fused.json
 
+```
+
 脚本要求 CUDA；无 GPU 时会以非零状态退出，不会生成伪造的性能数据。
 `bandwidth_gb_per_s` 当前输出 `null`，因为尚未为每个阶段定义可复查的实际流量
 模型。
+
+## Paged decode attention
+
+`bench_paged_decode_attention.py` 比较引擎当前使用的
+`flash_attn_with_kvcache` 和 CuTe V0。默认 workload 固定为 Qwen3 的
+`Hq=32`、`Hkv=4`、`D=128`、FP16，并覆盖：
+
+- batch：1、4、8、16、32
+- context length：128、512、2048、4096、8192
+- block size：256
+
+每个 case 使用随机非连续 block table；计时前先比较两个 kernel 的输出。
+CuTe 的 CUDA Event 区间只包含已验证 kernel launch，不包含公开接口的输入
+检查、dtype 转换或同步。
+
+```bash
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
+OMP_NUM_THREADS=1 \
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_paged_decode_attention.py \
+  --warmup-iters 20 \
+  --bench-iters 100 \
+  --json-out /tmp/paged_decode_attention.json
+```
+
+`bandwidth_gb_per_s` 输出 `null`；当前不对 paged KV cache 的实际 DRAM
+流量作未经 profiling 验证的假设。脚本会记录近似 attention TFLOPS 和
+batch token throughput。

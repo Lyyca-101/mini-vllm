@@ -51,6 +51,31 @@ def _get_module():
     return _module
 
 
+def _launch_paged_decode_attention_cutlass(
+    query: torch.Tensor,
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    block_tables: torch.Tensor,
+    context_lens: torch.Tensor,
+    softmax_scale: float,
+) -> torch.Tensor:
+    """Launch the kernel after the caller has validated the input contract.
+
+    This deliberately skips Python-side checks and dtype conversions so CUDA
+    event timing can cover only the attention launch. Keep it private: normal
+    callers should use :func:`paged_decode_attention_cutlass`.
+    """
+    with torch.cuda.device(query.device):
+        return _get_module().paged_decode_attention_cutlass(
+            query,
+            key_cache,
+            value_cache,
+            block_tables,
+            context_lens,
+            softmax_scale,
+        )
+
+
 def paged_decode_attention_cutlass(
     query: torch.Tensor,
     key_cache: torch.Tensor,
@@ -158,15 +183,14 @@ def paged_decode_attention_cutlass(
     if not math.isfinite(scale) or scale <= 0.0:
         raise ValueError("softmax_scale must be finite and positive")
 
-    with torch.cuda.device(query.device):
-        return _get_module().paged_decode_attention_cutlass(
-            query,
-            key_cache,
-            value_cache,
-            block_tables,
-            context_lens,
-            scale,
-        )
+    return _launch_paged_decode_attention_cutlass(
+        query,
+        key_cache,
+        value_cache,
+        block_tables,
+        context_lens,
+        scale,
+    )
 
 
 __all__ = ["paged_decode_attention_cutlass"]
