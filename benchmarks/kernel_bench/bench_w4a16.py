@@ -15,6 +15,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from kernels.quant_gemm import dequantize_gptq_reference
+from kernels.quant_gemm.cutlass_loader import w4a16_gptq_cutlass
+from kernels.quant_gemm.triton_w4a16 import w4a16_gptq_triton
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,8 @@ PHASE_KERNEL_NAMES = {
     "dequant": "torch_dequant_to_a16",
     "matmul": "torch_matmul_a16",
     "end_to_end": "torch_dequant_cast_matmul",
+    "triton": "triton_w4a16_gptq",
+    "cutlass": "w4a16_cutlass_gptq",
 }
 
 REQUIRED_RESULT_FIELDS = {
@@ -64,7 +68,7 @@ REQUIRED_RESULT_FIELDS = {
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="CUDA microbenchmark for the PyTorch W4A16 baseline."
+        description="CUDA microbenchmark for PyTorch, Triton, and CuTe W4A16 kernels."
     )
     parser.add_argument(
         "--case",
@@ -91,7 +95,7 @@ def parse_args(argv=None):
         dest="phases",
         nargs="+",
         choices=tuple(PHASE_KERNEL_NAMES),
-        default=list(PHASE_KERNEL_NAMES),
+        default=["dequant", "matmul", "end_to_end"],
     )
     parser.add_argument("--group-size", type=int, default=128)
     parser.add_argument("--warmup-iters", type=int, default=10)
@@ -118,6 +122,10 @@ def validate_args(args):
         raise ValueError("--bench-iters must be positive")
     if args.device_index < 0:
         raise ValueError("--device-index must be non-negative")
+    if ("triton" in args.phases or "cutlass" in args.phases) and any(
+        dtype_name != "float16" for dtype_name in args.dtype
+    ):
+        raise ValueError("the Triton and CuTe kernels support only float16")
 
     selected_cases = CASES.values() if "all" in args.cases else (
         CASES[name] for name in args.cases
@@ -174,7 +182,7 @@ def build_result(
     git_dirty,
 ):
     latency_avg_ms = statistics.fmean(latencies_ms)
-    is_gemm_phase = phase in ("matmul", "end_to_end")
+    is_gemm_phase = phase in ("matmul", "end_to_end", "triton", "cutlass")
     throughput = M * 1000.0 / latency_avg_ms if is_gemm_phase else None
     tflops = (
         2.0 * M * case.N * case.K / (latency_avg_ms * 1e-3) / 1e12
@@ -316,12 +324,14 @@ def run_benchmarks(args):
                         seed,
                     )
                     x, qweight, qzeros, scales, g_idx = inputs
-                    weight_a16 = dequantize_gptq_reference(
-                        qweight,
-                        qzeros,
-                        scales,
-                        g_idx,
-                    ).to(dtype)
+                    weight_a16 = None
+                    if "matmul" in args.phases:
+                        weight_a16 = dequantize_gptq_reference(
+                            qweight,
+                            qzeros,
+                            scales,
+                            g_idx,
+                        ).to(dtype)
                     torch.cuda.synchronize()
 
                     functions = {
@@ -339,6 +349,20 @@ def run_benchmarks(args):
                             scales,
                             g_idx,
                         ).to(dtype),
+                        "triton": lambda: w4a16_gptq_triton(
+                            x,
+                            qweight,
+                            qzeros,
+                            scales,
+                            g_idx,
+                        ),
+                        "cutlass": lambda: w4a16_gptq_cutlass(
+                            x,
+                            qweight,
+                            qzeros,
+                            scales,
+                            g_idx,
+                        ),
                     }
                     for phase in args.phases:
                         latencies_ms = measure_cuda(
