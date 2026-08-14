@@ -29,7 +29,7 @@ DTYPE_NAME = "float16"
 
 PHASE_KERNEL_NAMES = {
     "flash": "flash_attn_with_kvcache",
-    "cutlass": "cutlass_paged_decode_v1d_token_tile",
+    "cutlass": "cutlass_paged_decode_v1e_cp_async",
 }
 
 REQUIRED_RESULT_FIELDS = {

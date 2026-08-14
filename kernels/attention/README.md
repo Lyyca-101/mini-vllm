@@ -5,7 +5,7 @@
 当前入口：
 
 - paged_decode_attention_reference：PyTorch FP32 correctness oracle。
-- paged_decode_attention_cutlass：CUTLASS/CuTe FP16 CUDA V1d。
+- paged_decode_attention_cutlass：CUTLASS/CuTe FP16 CUDA V1e。
 
 输入契约：
 
@@ -18,15 +18,16 @@ context_lens   [B]
 output         [B, Hq, D]
 ~~~
 
-V1d 固定 head_dim=128，要求 Hq 可被 Hkv 整除，使用 FP32 online softmax 和
+V1e 固定 head_dim=128，要求 Hq 可被 Hkv 整除，使用 FP32 online softmax 和
 FP32 value accumulation，最终输出 FP16。最大 context 容量不超过 256 时，
 沿用 V1a 的单 warp/头 kernel；更长 context 按 256 tokens 做 split-KV，并由
 第二个 warp kernel 稳定合并 partial softmax state。Qwen3 的 GQA ratio=8 且
 partition CTA 数足够时，一个 8-warp CTA 同时处理共享 KV head 的 8 个 query
-heads。K/V 按 32-token tile 搬入 shared memory，paged block metadata 每 tile
-只计算一次；其他 head ratio 或低并行度 workload 回退到通用 one-warp
-partition。它支持随机非连续 block table、共享 prefix block，以及 block_size
-16 和当前引擎使用的 block_size 256，尚未使用 cp.async 或 tensor-core MMA。
+heads。K/V 按 32-token tile 通过 128-bit CuTe cp.async 搬入 shared memory，
+paged block metadata 每 tile 只计算一次；其他 head ratio 或低并行度
+workload 回退到通用 one-warp partition。它支持随机非连续 block table、
+共享 prefix block，以及 block_size 16 和当前引擎使用的 block_size 256。当前 cp.async 是单级流水，尚未将下一
+tile 的拷贝与当前 tile 计算重叠，也尚未使用 tensor-core MMA。
 
 运行 PyTorch reference 测试：
 

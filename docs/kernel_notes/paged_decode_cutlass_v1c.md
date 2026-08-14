@@ -1,8 +1,8 @@
-# Paged decode attention CuTe V1b/V1c/V1d
+# Paged decode attention CuTe V1b/V1c/V1d/V1e
 
 ## 优化范围
 
-本轮在已提交的 V1a warp-local kernel 上增加三个长 context 优化。
+本轮在已提交的 V1a warp-local kernel 上增加四个长 context 优化。
 
 V1b split-KV：
 
@@ -34,8 +34,20 @@ V1d token tile：
   barrier，加上每个 tile 的 metadata、K/V load 和 tile-reuse 三次 barrier。
 - 保持 V1c 的 FP32 online-softmax 更新顺序、split merge 和通用 fallback。
 
-当前实现仍固定 D=128、partition size=256，尚未使用 tensor-core MMA 或
-cp.async。
+V1e cp.async vector copy：
+
+- grouped kernel 将 V1d 的标量 K/V global-to-shared copy 改为 128-bit CuTe
+  SM80 cp.async，每个向量覆盖 8 个 FP16 元素。
+- K 和 V shared tile 均按 16 bytes 对齐；SASS 确认生成
+  `LDGSTS.E.BYPASS.LTC128B.128`、`LDGDEPBAR` 和 `DEPBAR`。
+- 当前是单级流水：每个 tile 发出 cp.async 后立即 commit/wait，再进入计算。
+  因此本版收益来自向量化的 global-to-shared 路径和更少的 copy 指令，尚无
+  copy/compute overlap。
+- 保持 V1d 的 32-token tile、paged metadata 复用、online-softmax 数值顺序和
+  fallback 路径。
+
+当前实现仍固定 D=128、partition size=256，尚未使用 tensor-core MMA，
+cp.async 也尚未使用双缓冲来重叠 copy 与 compute。
 
 ## 环境与测量方法
 
@@ -53,7 +65,9 @@ cp.async。
 - samples：100 CUDA Event measurements
 - V1d benchmark commit base：f32c61b96cb27d8830eb3da9ec6f8d3b4ff54c0d
 - V1d benchmark worktree：dirty（V1d kernel、note 与结果尚未提交）
-- V1a、V1b、V1c、V1d 使用相同 workload grid、seed、硬件和测量方法，分别运行
+- V1e benchmark commit base：086b4d192fe4ee16a812d164279bea0274fe0eb0
+- V1e benchmark worktree：dirty（V1e kernel、label、note 与结果尚未提交）
+- V1a、V1b、V1c、V1d、V1e 使用相同 workload grid、seed、硬件和测量方法，分别运行
 - V1c 最终结果在 GPU 空闲时独占重复运行，以排除首轮 FlashAttention
   B1/context2048 的异常 P50
 - raw results：
@@ -61,6 +75,7 @@ cp.async。
   - V1b：docs/kernel_notes/results/paged_decode_cutlass_v1b_a800.json
   - V1c：docs/kernel_notes/results/paged_decode_cutlass_v1c_a800.json
   - V1d：docs/kernel_notes/results/paged_decode_cutlass_v1d_a800.json
+  - V1e：docs/kernel_notes/results/paged_decode_cutlass_v1e_a800.json
 
 CUDA Event 覆盖扩展调用中排入当前 stream 的 partition 与 merge kernels。
 wrapper 当前每次调用都会创建 output 和 FP32 partial tensors；这与当前实际
@@ -81,7 +96,7 @@ OMP_NUM_THREADS=1 \
   --block-size 256 \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/paged_decode_cutlass_v1d_a800.json
+  --json-out docs/kernel_notes/results/paged_decode_cutlass_v1e_a800.json
 ~~~
 
 ## 正确性与安全性
@@ -90,6 +105,7 @@ OMP_NUM_THREADS=1 \
 - 新增 ratio=4、Hq=12、Hkv=3 case，确认非 Qwen GQA 使用通用 fallback
 - 完整 V1c benchmark：25/25 case 通过 FlashAttention 对照
 - 完整 V1d benchmark：25/25 case 通过 FlashAttention 对照
+- 完整 V1e benchmark：25/25 case 通过 FlashAttention 对照
 - 全局最大绝对误差：0.00048828125
 - tolerance：rtol=2e-2、atol=2e-2
 - 无效 active block 在 public Python API 中仍被同步检查并明确拒绝
@@ -147,6 +163,33 @@ FlashAttention 的差距收窄为 3.03x–5.81x。
 最终 grouped kernel 静态资源为 48 registers/thread 和 16644 B shared
 memory/CTA；按 SM80 资源上限估算最多 5 CTAs/SM，即 40 resident warps、
 62.5% theoretical occupancy。实际 achieved occupancy 仍需 NCU counters。
+
+## V1e cp.async 结果
+
+下表报告 P50，Speedup 为 V1d / V1e。这里只列代表形状，完整 25-case 数据保存在
+raw JSON 中。
+
+| B | Context | V1d (ms) | V1e (ms) | Speedup | Flash (ms) | V1e / Flash |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 2048 | 0.119808 | 0.097280 | 1.23x | 0.033792 | 2.88x |
+| 1 | 4096 | 0.123904 | 0.101376 | 1.22x | 0.040960 | 2.48x |
+| 1 | 8192 | 0.149504 | 0.124928 | 1.20x | 0.045056 | 2.77x |
+| 4 | 512 | 0.117760 | 0.095232 | 1.24x | 0.033792 | 2.82x |
+| 4 | 8192 | 0.276480 | 0.245760 | 1.13x | 0.073728 | 3.33x |
+| 8 | 8192 | 0.514048 | 0.411648 | 1.25x | 0.110592 | 3.72x |
+| 16 | 8192 | 0.908288 | 0.727040 | 1.25x | 0.185856 | 3.91x |
+| 32 | 2048 | 0.497664 | 0.396288 | 1.26x | 0.115712 | 3.42x |
+| 32 | 8192 | 1.739776 | 1.396736 | 1.25x | 0.337920 | 4.13x |
+
+19 个实际进入 grouped 路径的 case 全部提升 1.125x–1.377x，P50 加速几何
+平均为 1.242x。context128 direct 路径与 B1/context512 fallback 没有被修改，
+其约 1% 内变化视为测量噪声。V1e 相对同轮 FlashAttention 在 grouped case
+仍慢 2.475x–4.133x。
+
+V1e grouped kernel 静态资源为 50 registers/thread 和 16644 B shared
+memory/CTA；仍可按 SM80 资源上限驻留 5 CTAs/SM，即 40 resident warps、
+62.5% theoretical occupancy，与 V1d 的 CTA residency 相同。寄存器从 48
+小幅增至 50，没有跨过下一驻留档位。
 
 ## 解释
 
@@ -221,13 +264,15 @@ PyTorch profiler 的 CUDA timeline；每个 case 预热 5 次、采样 10 或 20
 | one-warp partition fallback | 32 | 48 | 0 B |
 | grouped partition V1c | 256 | 36 | 512 B |
 | grouped partition V1d | 256 | 48 | 16644 B |
+| grouped partition V1e | 256 | 50 | 16644 B |
 | merge | 32 | 33 | 0 B |
 
 按 SM80 每 SM 65536 registers 和 2048 threads 静态估算，V1c grouped kernel
 最多 7 CTAs/SM、56 resident warps、87.5% theoretical occupancy；V1d 因
 register 增加而最多 5 CTAs/SM、40 resident warps、62.5% theoretical
 occupancy。V1d 的实际延迟仍全面下降，说明减少 barrier 和重复地址计算的收益
-超过静态 occupancy 损失；实际 achieved occupancy 仍需 NCU 验证。
+超过静态 occupancy 损失；实际 achieved occupancy 仍需 NCU 验证。V1e 虽增加到
+50 registers/thread，但仍保持 5 CTAs/SM 的静态驻留上限。
 
 这些数据确认：
 
@@ -235,6 +280,8 @@ occupancy。V1d 的实际延迟仍全面下降，说明减少 barrier 和重复�
    消除，理论收益也只有约 1.6%。
 2. V1d 将 256-token partition 的 CTA barrier 从 512 次降至 25 次，在所有
    进入 grouped 路径的 case 上获得 1.28x–1.58x 加速。
+   V1e 的 128-bit cp.async copy 在同一 grouped case 集合上进一步获得
+   1.125x–1.377x 加速。
 3. B32/context128 仍走 one-warp V1a。它没有复用同一 KV head 的 K/V，且静态
    occupancy 上限较低；应单独评估无需 partial workspace/merge 的 grouped
    direct short-context kernel。
@@ -243,15 +290,16 @@ occupancy。V1d 的实际延迟仍全面下降，说明减少 barrier 和重复�
 
 ## 下一步
 
-1. 在当前 32-token layout 上引入 CuTe TiledCopy/cp.async 双缓冲，尝试重叠
-   下一 tile 的 global-to-shared copy 与当前 tile 的 online-softmax 计算。
+1. 在保持 5 CTAs/SM 驻留的前提下评估 16/32-token tile 双缓冲，尝试重叠
+   下一 tile 的 cp.async copy 与当前 tile 的 online-softmax 计算；若 shared
+   memory 翻倍导致回退到 4 CTAs/SM，则保留当前单级版本。
 2. 将 query-head × token tile 组织成小矩阵，评估 CuTe TiledMma：QK 使用
    8×128 乘 128×token-tile，PV 使用 softmax tile 乘 V tile。
 3. 为 context<=256 增加 grouped direct 路径，避免 partial workspace 和
    merge，同时复用 GQA K/V。
 4. 把 partial workspace 变为可复用的显式 workspace，避免每次 decode
    分配 FP32 tensors，并为 CUDA graph/engine integration 做准备。
-5. 若后续平台开放权限，再用 Nsight Compute 对 V1c/V1d/下一版本采集
+5. 若后续平台开放权限，再用 Nsight Compute 对 V1c/V1d/V1e/下一版本采集
    achieved occupancy、DRAM throughput、L2 hit rate 和 warp stall reasons。
 6. 完成上述 microbenchmark 后，再决定 experimental engine switch。
 

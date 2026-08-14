@@ -3,9 +3,11 @@
 // Long contexts are partitioned into fixed-size token ranges. The Qwen GQA path
 // groups eight query-head warps per KV head and reuses 32-token K/V tiles from
 // shared memory. A fallback warp handles other head ratios, then a second warp
-// kernel merges partition (max, sum, weighted-output) states.
+// kernel merges partition (max, sum, weighted-output) states. The grouped path
+// uses 128-bit SM80 cp.async copies for each 32-token K/V tile.
 
 #include <cute/tensor.hpp>
+#include <cute/arch/copy_sm80.hpp>
 
 #include <cuda_fp16.h>
 #include <math_constants.h>
@@ -23,6 +25,9 @@ constexpr int kQueryHeadsPerKv = 8;
 constexpr int kGroupedThreads = kQueryHeadsPerKv * kWarpSize;
 constexpr int kPartitionSize = 256;
 constexpr int kTokensPerTile = 32;
+constexpr int kAsyncCopyBytes = 16;
+constexpr int kAsyncCopyElements = kAsyncCopyBytes / sizeof(__half);
+constexpr int kAsyncCopiesPerToken = kHeadDim / kAsyncCopyElements;
 constexpr unsigned kFullWarpMask = 0xffffffffu;
 
 static_assert(
@@ -31,6 +36,9 @@ static_assert(
 static_assert(
     kPartitionSize % kTokensPerTile == 0,
     "partition size must divide evenly into token tiles");
+static_assert(
+    kHeadDim % kAsyncCopyElements == 0,
+    "head dim must divide evenly into async copy vectors");
 
 __device__ __forceinline__ float warp_reduce_sum(float value) {
 #pragma unroll
@@ -339,8 +347,8 @@ __global__ void paged_decode_attention_grouped_partition_kernel(
               num_partitions,
               int64_t(1))));
 
-  __shared__ __half key_shared[kTokensPerTile][kHeadDim];
-  __shared__ __half value_shared[kTokensPerTile][kHeadDim];
+  __shared__ __align__(16) __half key_shared[kTokensPerTile][kHeadDim];
+  __shared__ __align__(16) __half value_shared[kTokensPerTile][kHeadDim];
   __shared__ int32_t physical_blocks[kTokensPerTile];
   __shared__ int32_t block_offsets[kTokensPerTile];
   __shared__ int invalid_block;
@@ -367,7 +375,8 @@ __global__ void paged_decode_attention_grouped_partition_kernel(
        tile_begin += kTokensPerTile) {
     const int tile_tokens = static_cast<int>(
         min(int64_t(kTokensPerTile), token_end - tile_begin));
-    const int tile_elements = tile_tokens * kHeadDim;
+    const int tile_copy_vectors =
+        tile_tokens * kAsyncCopiesPerToken;
 
     if (threadIdx.x < tile_tokens) {
       const int64_t token_idx = tile_begin + threadIdx.x;
@@ -399,18 +408,30 @@ __global__ void paged_decode_attention_grouped_partition_kernel(
       return;
     }
 
-    for (int linear_idx = threadIdx.x;
-         linear_idx < tile_elements;
-         linear_idx += kGroupedThreads) {
-      const int token_offset = linear_idx / kHeadDim;
-      const int dim = linear_idx % kHeadDim;
+    for (int vector_idx = threadIdx.x;
+         vector_idx < tile_copy_vectors;
+         vector_idx += kGroupedThreads) {
+      const int token_offset = vector_idx / kAsyncCopiesPerToken;
+      const int vector_in_token = vector_idx % kAsyncCopiesPerToken;
+      const int dim = vector_in_token * kAsyncCopyElements;
       const int32_t physical_block = physical_blocks[token_offset];
       const int32_t block_offset = block_offsets[token_offset];
-      key_shared[token_offset][dim] =
-          key_cache(physical_block, block_offset, kv_head, dim);
-      value_shared[token_offset][dim] =
-          value_cache(physical_block, block_offset, kv_head, dim);
+      const int64_t cache_offset =
+          (((int64_t(physical_block) * block_size + block_offset) *
+            num_kv_heads + kv_head) * kHeadDim + dim);
+      cute::SM80_CP_ASYNC_CACHEGLOBAL<cute::uint128_t>::copy(
+          *reinterpret_cast<const cute::uint128_t*>(
+              key_cache_ptr + cache_offset),
+          *reinterpret_cast<cute::uint128_t*>(
+              &key_shared[token_offset][dim]));
+      cute::SM80_CP_ASYNC_CACHEGLOBAL<cute::uint128_t>::copy(
+          *reinterpret_cast<const cute::uint128_t*>(
+              value_cache_ptr + cache_offset),
+          *reinterpret_cast<cute::uint128_t*>(
+              &value_shared[token_offset][dim]));
     }
+    cute::cp_async_fence();
+    cute::cp_async_wait<0>();
     __syncthreads();
 
 #pragma unroll 1
