@@ -119,7 +119,7 @@ class PagedDecodeAttentionBenchmarkTest(unittest.TestCase):
         self.assertGreater(result["tflops"], 0.0)
         self.assertEqual(result["max_abs_error"], 0.001)
         self.assertEqual(
-            result["kernel_name"], "cutlass_paged_decode_v1c_gqa_reuse"
+            result["kernel_name"], "cutlass_paged_decode_v1d_token_tile"
         )
 
     def test_list_cases_does_not_require_cuda(self):

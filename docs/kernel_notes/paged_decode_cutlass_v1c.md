@@ -1,8 +1,8 @@
-# Paged decode attention CuTe V1b/V1c
+# Paged decode attention CuTe V1b/V1c/V1d
 
 ## 优化范围
 
-本轮在已提交的 V1a warp-local kernel 上增加两个长 context 优化。
+本轮在已提交的 V1a warp-local kernel 上增加三个长 context 优化。
 
 V1b split-KV：
 
@@ -25,6 +25,15 @@ V1c GQA KV reuse：
   保持通用 GQA 契约并避免小 workload 并行度下降。
 - partial merge 与 V1b 相同。
 
+V1d token tile：
+
+- grouped kernel 每次把同一 KV head 的 32 个 K/V tokens 搬入 shared memory。
+- 32 个 token 的 paged physical block 和 block offset 只由前 32 个线程计算
+  一次，避免所有 K/V loader 重复执行 64-bit 地址计算。
+- 256-token partition 的 CTA barriers 从 V1c 的 512 次降到 25 次：一次初始
+  barrier，加上每个 tile 的 metadata、K/V load 和 tile-reuse 三次 barrier。
+- 保持 V1c 的 FP32 online-softmax 更新顺序、split merge 和通用 fallback。
+
 当前实现仍固定 D=128、partition size=256，尚未使用 tensor-core MMA 或
 cp.async。
 
@@ -42,15 +51,16 @@ cp.async。
 - context：128、512、2048、4096、8192
 - warmup：20 iterations
 - samples：100 CUDA Event measurements
-- benchmark commit base：1f2680327cc4ddc91975d072eb34bedcf4dce7e8
-- benchmark worktree：dirty（V1b/V1c kernel、note 与结果尚未提交）
-- V1a、V1b、V1c 使用相同 workload grid、seed、硬件和测量方法，分别运行
+- V1d benchmark commit base：f32c61b96cb27d8830eb3da9ec6f8d3b4ff54c0d
+- V1d benchmark worktree：dirty（V1d kernel、note 与结果尚未提交）
+- V1a、V1b、V1c、V1d 使用相同 workload grid、seed、硬件和测量方法，分别运行
 - V1c 最终结果在 GPU 空闲时独占重复运行，以排除首轮 FlashAttention
   B1/context2048 的异常 P50
 - raw results：
   - V1a：docs/kernel_notes/results/paged_decode_cutlass_v1a_a800.json
   - V1b：docs/kernel_notes/results/paged_decode_cutlass_v1b_a800.json
   - V1c：docs/kernel_notes/results/paged_decode_cutlass_v1c_a800.json
+  - V1d：docs/kernel_notes/results/paged_decode_cutlass_v1d_a800.json
 
 CUDA Event 覆盖扩展调用中排入当前 stream 的 partition 与 merge kernels。
 wrapper 当前每次调用都会创建 output 和 FP32 partial tensors；这与当前实际
@@ -71,7 +81,7 @@ OMP_NUM_THREADS=1 \
   --block-size 256 \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/paged_decode_cutlass_v1c_a800.json
+  --json-out docs/kernel_notes/results/paged_decode_cutlass_v1d_a800.json
 ~~~
 
 ## 正确性与安全性
@@ -79,6 +89,7 @@ OMP_NUM_THREADS=1 \
 - CuTe GPU correctness tests：8/8
 - 新增 ratio=4、Hq=12、Hkv=3 case，确认非 Qwen GQA 使用通用 fallback
 - 完整 V1c benchmark：25/25 case 通过 FlashAttention 对照
+- 完整 V1d benchmark：25/25 case 通过 FlashAttention 对照
 - 全局最大绝对误差：0.00048828125
 - tolerance：rtol=2e-2、atol=2e-2
 - 无效 active block 在 public Python API 中仍被同步检查并明确拒绝
@@ -112,6 +123,31 @@ OMP_NUM_THREADS=1 \
 - V1c estimated throughput 在 B32/context8192 约为 1.92 TFLOPS；
   FlashAttention 同 case 约为 12.8 TFLOPS
 
+## V1d token-tile 结果
+
+下表报告最终独占运行的 P50，Speedup 为 V1c / V1d。
+
+| B | Context | V1c (ms) | V1d (ms) | Speedup | Flash (ms) | V1d / Flash |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 2048 | 0.188416 | 0.119808 | 1.57x | 0.032768 | 3.66x |
+| 1 | 4096 | 0.192512 | 0.123904 | 1.55x | 0.039936 | 3.10x |
+| 1 | 8192 | 0.215040 | 0.149504 | 1.44x | 0.045056 | 3.32x |
+| 4 | 512 | 0.186368 | 0.117760 | 1.58x | 0.032768 | 3.59x |
+| 4 | 8192 | 0.363520 | 0.276480 | 1.31x | 0.073728 | 3.75x |
+| 8 | 8192 | 0.667648 | 0.514048 | 1.30x | 0.110592 | 4.65x |
+| 16 | 8192 | 1.217536 | 0.908288 | 1.34x | 0.184320 | 4.93x |
+| 32 | 2048 | 0.650240 | 0.497664 | 1.31x | 0.114688 | 4.34x |
+| 32 | 8192 | 2.233344 | 1.739776 | 1.28x | 0.335872 | 5.18x |
+
+完整 25-case 结果中，19 个实际进入 grouped token-tile 路径的 case 全部提升
+1.28x–1.58x。B1/context512 因 grouped CTA 数不足继续走 V1b fallback，
+context128 继续走 V1a direct kernel，两类路径均基本不变。V1d 相对
+FlashAttention 的差距收窄为 3.03x–5.81x。
+
+最终 grouped kernel 静态资源为 48 registers/thread 和 16644 B shared
+memory/CTA；按 SM80 资源上限估算最多 5 CTAs/SM，即 40 resident warps、
+62.5% theoretical occupancy。实际 achieved occupancy 仍需 NCU counters。
+
 ## 解释
 
 1. split-KV 是长 context 的主要收益来源。B1/context8192 将串行 8192-token
@@ -123,21 +159,106 @@ OMP_NUM_THREADS=1 \
 4. V1c 仍比 FlashAttention 慢 3–7 倍，单纯继续增加 partitions 或 KV reuse
    不足以消除差距。
 
+## NCU 尝试与 kernel 时间拆分
+
+在 commit `f32c61b96cb27d8830eb3da9ec6f8d3b4ff54c0d` 上使用 Nsight
+Compute 2024.1.1 尝试采集 `LaunchStats`、`Occupancy`、
+`SpeedOfLight`、`MemoryWorkloadAnalysis` 和 `WarpStateStats`。即使只保留
+`LaunchStats`，NCU 仍在任何 kernel 数据产生前退出：
+
+~~~text
+ERR_NVGPUCTRPERM - The user does not have permission to access NVIDIA GPU
+Performance Counters on the target device 0.
+~~~
+
+平台诊断结果为：
+
+- `/proc/driver/nvidia/params`：`RmProfilingAdminOnly: 1`
+- 当前容器 capability bounding set 不包含 `CAP_SYS_ADMIN`
+- 因此容器内的 root 也不能访问 GPU performance counters
+
+该限制需要由平台以 `CAP_SYS_ADMIN` 启动容器，或由宿主机管理员调整 NVIDIA
+profiling 权限；本次没有修改宿主机驱动参数或重载驱动。以下命令可在权限开放
+后复现 B32/context8192 的主 kernel 采集：
+
+~~~bash
+/usr/local/cuda/bin/ncu \
+  --section LaunchStats \
+  --section Occupancy \
+  --section SpeedOfLight \
+  --section MemoryWorkloadAnalysis \
+  --section WarpStateStats \
+  --kernel-name 'regex:paged_decode_attention_grouped_partition_kernel' \
+  --kernel-name-base function \
+  --launch-skip 1 \
+  --launch-count 1 \
+  /root/miniconda3/bin/python -B \
+    benchmarks/kernel_bench/bench_paged_decode_attention.py \
+    --batch 32 \
+    --context-len 8192 \
+    --phase cutlass \
+    --warmup-iters 0 \
+    --bench-iters 1
+~~~
+
+为了在不读取硬件 counters 的情况下确定 component-level 优先级，补充使用
+PyTorch profiler 的 CUDA timeline；每个 case 预热 5 次、采样 10 或 20 次。
+这不是 NCU counter 结果，不能提供 DRAM、L2 或 warp-stall 分类。
+
+| Case | CUDA kernel | GPU time / invocation | 占两个 split kernels |
+|---|---|---:|---:|
+| B1/context8192 | grouped partition | 185.359 us | 92.1% |
+| B1/context8192 | merge | 15.901 us | 7.9% |
+| B32/context8192 | grouped partition | 2184.284 us | 98.4% |
+| B32/context8192 | merge | 34.573 us | 1.6% |
+| B32/context128 | direct V1a | 94.604 us | N/A |
+
+`cuobjdump --dump-resource-usage` 的静态编译结果：
+
+| CUDA kernel | Threads/CTA | Registers/thread | Static shared memory |
+|---|---:|---:|---:|
+| direct V1a | 32 | 45 | 0 B |
+| one-warp partition fallback | 32 | 48 | 0 B |
+| grouped partition V1c | 256 | 36 | 512 B |
+| grouped partition V1d | 256 | 48 | 16644 B |
+| merge | 32 | 33 | 0 B |
+
+按 SM80 每 SM 65536 registers 和 2048 threads 静态估算，V1c grouped kernel
+最多 7 CTAs/SM、56 resident warps、87.5% theoretical occupancy；V1d 因
+register 增加而最多 5 CTAs/SM、40 resident warps、62.5% theoretical
+occupancy。V1d 的实际延迟仍全面下降，说明减少 barrier 和重复地址计算的收益
+超过静态 occupancy 损失；实际 achieved occupancy 仍需 NCU 验证。
+
+这些数据确认：
+
+1. B32 长 context 应优先优化 grouped partition 主循环；merge 优化即使完全
+   消除，理论收益也只有约 1.6%。
+2. V1d 将 256-token partition 的 CTA barrier 从 512 次降至 25 次，在所有
+   进入 grouped 路径的 case 上获得 1.28x–1.58x 加速。
+3. B32/context128 仍走 one-warp V1a。它没有复用同一 KV head 的 K/V，且静态
+   occupancy 上限较低；应单独评估无需 partial workspace/merge 的 grouped
+   direct short-context kernel。
+4. workspace 复用对 CUDA graph 和 engine integration 仍然必要，但不是当前
+   B32/context8192 kernel 延迟的第一优化项。
+
 ## 下一步
 
-1. 用 Nsight Compute 采集 V1c 的 occupancy、DRAM throughput、L2 hit rate、
-   register count、shared memory 和 warp stall reasons，确认 grouped kernel
-   的 barrier 与 memory stall 占比。
-2. 将 query-head × token partition 组织成小矩阵，评估 CuTe TiledMma：
-   QK 使用 8×128 乘 128×token-tile，PV 使用 softmax tile 乘 V tile。
-3. 引入 TiledCopy/cp.async 双缓冲 K/V token tiles，替代当前每 token 两次
-   CTA barrier。
+1. 在当前 32-token layout 上引入 CuTe TiledCopy/cp.async 双缓冲，尝试重叠
+   下一 tile 的 global-to-shared copy 与当前 tile 的 online-softmax 计算。
+2. 将 query-head × token tile 组织成小矩阵，评估 CuTe TiledMma：QK 使用
+   8×128 乘 128×token-tile，PV 使用 softmax tile 乘 V tile。
+3. 为 context<=256 增加 grouped direct 路径，避免 partial workspace 和
+   merge，同时复用 GQA K/V。
 4. 把 partial workspace 变为可复用的显式 workspace，避免每次 decode
    分配 FP32 tensors，并为 CUDA graph/engine integration 做准备。
-5. 完成上述 microbenchmark 后，再决定 experimental engine switch。
+5. 若后续平台开放权限，再用 Nsight Compute 对 V1c/V1d/下一版本采集
+   achieved occupancy、DRAM throughput、L2 hit rate 和 warp stall reasons。
+6. 完成上述 microbenchmark 后，再决定 experimental engine switch。
 
 ## bound 分类
 
-> **待 Nsight 数据后正式填写。** 现有 source 与速度变化表明 split 前主要受
-> 长 context 串行依赖限制；grouped 后可能同时受 CTA barrier、shared-memory
-> pipeline 和标量 FP32 math 限制，但没有 profiler 数据前不正式分类。
+> **NCU counter 权限阻塞，暂不填写 memory-bound/compute-bound 的正式分类。**
+> CUDA timeline 已排除 B32 长 context 主要受 merge 或多 kernel launch 支配：
+> grouped partition 占两个 kernels 的 98.4%。现有 source 指向 CTA barrier、
+> shared-memory pipeline 和标量 FP32 math 三个候选原因，但 warp-stall、DRAM
+> 和 L2 数据可用前不从中强行选择一个结论。

@@ -1,8 +1,9 @@
 // Split-KV CuTe paged GQA decode attention.
 //
-// Long contexts are partitioned into fixed-size token ranges. One warp computes
-// a stable online-softmax state for one (sequence, query-head, partition), then
-// a second warp merges partition (max, sum, weighted-output) states.
+// Long contexts are partitioned into fixed-size token ranges. The Qwen GQA path
+// groups eight query-head warps per KV head and reuses 32-token K/V tiles from
+// shared memory. A fallback warp handles other head ratios, then a second warp
+// kernel merges partition (max, sum, weighted-output) states.
 
 #include <cute/tensor.hpp>
 
@@ -21,11 +22,15 @@ constexpr int kThreads = kWarpSize;
 constexpr int kQueryHeadsPerKv = 8;
 constexpr int kGroupedThreads = kQueryHeadsPerKv * kWarpSize;
 constexpr int kPartitionSize = 256;
+constexpr int kTokensPerTile = 32;
 constexpr unsigned kFullWarpMask = 0xffffffffu;
 
 static_assert(
     kElementsPerThread * kWarpSize == kHeadDim,
     "head dim must divide evenly across one warp");
+static_assert(
+    kPartitionSize % kTokensPerTile == 0,
+    "partition size must divide evenly into token tiles");
 
 __device__ __forceinline__ float warp_reduce_sum(float value) {
 #pragma unroll
@@ -334,8 +339,11 @@ __global__ void paged_decode_attention_grouped_partition_kernel(
               num_partitions,
               int64_t(1))));
 
-  __shared__ __half key_shared[kHeadDim];
-  __shared__ __half value_shared[kHeadDim];
+  __shared__ __half key_shared[kTokensPerTile][kHeadDim];
+  __shared__ __half value_shared[kTokensPerTile][kHeadDim];
+  __shared__ int32_t physical_blocks[kTokensPerTile];
+  __shared__ int32_t block_offsets[kTokensPerTile];
+  __shared__ int invalid_block;
 
   float query_values[kElementsPerThread];
   float output_accumulators[kElementsPerThread];
@@ -349,15 +357,34 @@ __global__ void paged_decode_attention_grouped_partition_kernel(
 
   float running_max = -CUDART_INF_F;
   float running_sum = 0.0f;
-  int64_t logical_block = token_begin / block_size;
-  int64_t block_offset = token_begin % block_size;
+  if (threadIdx.x == 0) {
+    invalid_block = 0;
+  }
+  __syncthreads();
 
-  for (int64_t token_idx = token_begin;
-       token_idx < token_end;
-       ++token_idx) {
-    const int32_t physical_block =
-        block_tables(batch_idx, logical_block);
-    if (physical_block < 0 || physical_block >= num_blocks) {
+  for (int64_t tile_begin = token_begin;
+       tile_begin < token_end;
+       tile_begin += kTokensPerTile) {
+    const int tile_tokens = static_cast<int>(
+        min(int64_t(kTokensPerTile), token_end - tile_begin));
+    const int tile_elements = tile_tokens * kHeadDim;
+
+    if (threadIdx.x < tile_tokens) {
+      const int64_t token_idx = tile_begin + threadIdx.x;
+      const int64_t logical_block = token_idx / block_size;
+      const int32_t block_offset = static_cast<int32_t>(
+          token_idx % block_size);
+      const int32_t physical_block =
+          block_tables(batch_idx, logical_block);
+      physical_blocks[threadIdx.x] = physical_block;
+      block_offsets[threadIdx.x] = block_offset;
+      if (physical_block < 0 || physical_block >= num_blocks) {
+        atomicExch(&invalid_block, 1);
+      }
+    }
+    __syncthreads();
+
+    if (invalid_block != 0) {
       if (lane == 0) {
         partial_max(batch_idx, query_head, partition_idx) =
             -CUDART_INF_F;
@@ -372,58 +399,55 @@ __global__ void paged_decode_attention_grouped_partition_kernel(
       return;
     }
 
-    if (threadIdx.x < kHeadDim) {
-      key_shared[threadIdx.x] =
-          key_cache(
-              physical_block,
-              block_offset,
-              kv_head,
-              threadIdx.x);
-      value_shared[threadIdx.x] =
-          value_cache(
-              physical_block,
-              block_offset,
-              kv_head,
-              threadIdx.x);
+    for (int linear_idx = threadIdx.x;
+         linear_idx < tile_elements;
+         linear_idx += kGroupedThreads) {
+      const int token_offset = linear_idx / kHeadDim;
+      const int dim = linear_idx % kHeadDim;
+      const int32_t physical_block = physical_blocks[token_offset];
+      const int32_t block_offset = block_offsets[token_offset];
+      key_shared[token_offset][dim] =
+          key_cache(physical_block, block_offset, kv_head, dim);
+      value_shared[token_offset][dim] =
+          value_cache(physical_block, block_offset, kv_head, dim);
     }
     __syncthreads();
 
-    float score_partial = 0.0f;
+#pragma unroll 1
+    for (int token_offset = 0;
+         token_offset < tile_tokens;
+         ++token_offset) {
+      float score_partial = 0.0f;
 #pragma unroll
-    for (int element = 0; element < kElementsPerThread; ++element) {
-      const int dim = lane + element * kWarpSize;
-      score_partial +=
-          query_values[element] * __half2float(key_shared[dim]);
-    }
-    const float score =
-        warp_reduce_sum(score_partial) * softmax_scale;
+      for (int element = 0; element < kElementsPerThread; ++element) {
+        const int dim = lane + element * kWarpSize;
+        score_partial += query_values[element] *
+            __half2float(key_shared[token_offset][dim]);
+      }
+      const float score =
+          warp_reduce_sum(score_partial) * softmax_scale;
 
-    float alpha = 0.0f;
-    float beta = 0.0f;
-    if (lane == 0) {
-      const float new_max = fmaxf(running_max, score);
-      alpha = expf(running_max - new_max);
-      beta = expf(score - new_max);
-      running_sum = running_sum * alpha + beta;
-      running_max = new_max;
-    }
-    alpha = __shfl_sync(kFullWarpMask, alpha, 0);
-    beta = __shfl_sync(kFullWarpMask, beta, 0);
+      float alpha = 0.0f;
+      float beta = 0.0f;
+      if (lane == 0) {
+        const float new_max = fmaxf(running_max, score);
+        alpha = expf(running_max - new_max);
+        beta = expf(score - new_max);
+        running_sum = running_sum * alpha + beta;
+        running_max = new_max;
+      }
+      alpha = __shfl_sync(kFullWarpMask, alpha, 0);
+      beta = __shfl_sync(kFullWarpMask, beta, 0);
 
 #pragma unroll
-    for (int element = 0; element < kElementsPerThread; ++element) {
-      const int dim = lane + element * kWarpSize;
-      output_accumulators[element] =
-          output_accumulators[element] * alpha +
-          beta * __half2float(value_shared[dim]);
+      for (int element = 0; element < kElementsPerThread; ++element) {
+        const int dim = lane + element * kWarpSize;
+        output_accumulators[element] =
+            output_accumulators[element] * alpha +
+            beta * __half2float(value_shared[token_offset][dim]);
+      }
     }
     __syncthreads();
-
-    ++block_offset;
-    if (block_offset == block_size) {
-      block_offset = 0;
-      ++logical_block;
-    }
   }
 
   if (lane == 0) {
