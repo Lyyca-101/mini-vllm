@@ -9,9 +9,19 @@ kernel 必须与这里的输出对齐。
   FP32 `[K, N]`。
 - `w4a16_linear_reference`：计算 FP16/BF16 activation 与反量化权重的
   FP32 Linear oracle。
+- `w4a16_gptq_triton`：首个 correctness-first Triton kernel，在一个
+  kernel 内完成 INT4 解包、group-wise 反量化和 GEMM，不物化完整权重。
 
 reference 会完整物化 FP32 权重，只用于正确性验证，不代表 fused W4A16
 kernel 的性能。
+
+运行 Triton CUDA 正确性测试：
+
+```bash
+OMP_NUM_THREADS=1 \
+/root/autodl-tmp/venvs/qwen-vllm/bin/python -B \
+  -m unittest tests.kernels.test_triton_w4a16 -v
+```
 
 运行 CPU 单元测试：
 
