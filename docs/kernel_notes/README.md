@@ -1,0 +1,4 @@
+# Kernel Notes
+
+该目录记录 kernel baseline、正确性结果、硬件/软件环境、复现命令和
+profiling 结论。性能数字只有在输入 shape、GPU 和测量方法完整记录时才可引用。
