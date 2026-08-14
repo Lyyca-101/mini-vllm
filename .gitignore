@@ -224,3 +224,6 @@ guidellm-report-*/
 
 # Claude Code local settings
 .claude/settings.local.jsondocs/vllm-bilingual/.claude/
+
+# Zcode local plans
+/.zcode/
