@@ -12,6 +12,9 @@ kernel 必须与这里的输出对齐。
 - `w4a16_gptq_triton`：首个 correctness-first Triton kernel，在一个
   kernel 内完成 INT4 解包、group-wise 反量化和 GEMM，不物化完整权重。
 
+- `w4a16_gptq_cutlass`：使用 CUTLASS/CuTe layout 的 correctness-first CUDA
+  kernel；V0 支持 FP16、`K % 128 == 0` 和 `N % 64 == 0`，尚未使用
+  tensor-core MMA。
 reference 会完整物化 FP32 权重，只用于正确性验证，不代表 fused W4A16
 kernel 的性能。
 
@@ -20,6 +23,15 @@ kernel 的性能。
 ```bash
 OMP_NUM_THREADS=1 \
 /root/autodl-tmp/venvs/qwen-vllm/bin/python -B \
+
+运行 CuTe CUDA 正确性测试：
+
+```bash
+CUTLASS_HOME=/root/CUTLASS \
+OMP_NUM_THREADS=1 \
+/root/autodl-tmp/venvs/qwen-vllm/bin/python -B \
+  -m unittest tests.kernels.test_cutlass_w4a16 -v
+```
   -m unittest tests.kernels.test_triton_w4a16 -v
 ```
 
