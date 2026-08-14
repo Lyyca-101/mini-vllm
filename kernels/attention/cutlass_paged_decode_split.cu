@@ -23,7 +23,6 @@ constexpr int kElementsPerThread = kHeadDim / kWarpSize;
 constexpr int kThreads = kWarpSize;
 constexpr int kQueryHeadsPerKv = 8;
 constexpr int kGroupedThreads = kQueryHeadsPerKv * kWarpSize;
-constexpr int kPartitionSize = 256;
 constexpr int kTokensPerTile = 32;
 constexpr int kAsyncCopyBytes = 16;
 constexpr int kAsyncCopyElements = kAsyncCopyBytes / sizeof(__half);
@@ -33,9 +32,6 @@ constexpr unsigned kFullWarpMask = 0xffffffffu;
 static_assert(
     kElementsPerThread * kWarpSize == kHeadDim,
     "head dim must divide evenly across one warp");
-static_assert(
-    kPartitionSize % kTokensPerTile == 0,
-    "partition size must divide evenly into token tiles");
 static_assert(
     kHeadDim % kAsyncCopyElements == 0,
     "head dim must divide evenly into async copy vectors");
@@ -64,6 +60,7 @@ __global__ void paged_decode_attention_partition_kernel(
     int64_t block_size,
     int64_t max_blocks,
     int64_t num_partitions,
+    int64_t partition_size,
     float softmax_scale) {
   using namespace cute;
 
@@ -74,14 +71,14 @@ __global__ void paged_decode_attention_partition_kernel(
   const int64_t group_size = num_q_heads / num_kv_heads;
   const int64_t kv_head = query_head / group_size;
   const int64_t context_len = context_lens_ptr[batch_idx];
-  const int64_t token_begin = partition_idx * kPartitionSize;
+  const int64_t token_begin = partition_idx * partition_size;
 
   if (context_len <= 0 || context_len > max_blocks * block_size ||
       token_begin >= context_len) {
     return;
   }
   const int64_t token_end =
-      min(context_len, token_begin + int64_t(kPartitionSize));
+      min(context_len, token_begin + partition_size);
 
   auto query = make_tensor(
       make_gmem_ptr(query_ptr),
@@ -258,6 +255,7 @@ __global__ void paged_decode_attention_grouped_partition_kernel(
     int64_t block_size,
     int64_t max_blocks,
     int64_t num_partitions,
+    int64_t partition_size,
     float softmax_scale) {
   using namespace cute;
 
@@ -269,14 +267,14 @@ __global__ void paged_decode_attention_grouped_partition_kernel(
   const int64_t query_head =
       kv_head * int64_t(kQueryHeadsPerKv) + warp;
   const int64_t context_len = context_lens_ptr[batch_idx];
-  const int64_t token_begin = partition_idx * kPartitionSize;
+  const int64_t token_begin = partition_idx * partition_size;
 
   if (context_len <= 0 || context_len > max_blocks * block_size ||
       token_begin >= context_len) {
     return;
   }
   const int64_t token_end =
-      min(context_len, token_begin + int64_t(kPartitionSize));
+      min(context_len, token_begin + partition_size);
 
   auto query = make_tensor(
       make_gmem_ptr(query_ptr),
@@ -492,7 +490,8 @@ __global__ void paged_decode_attention_merge_kernel(
     int64_t batch,
     int64_t num_q_heads,
     int64_t max_context,
-    int64_t num_partitions) {
+    int64_t num_partitions,
+    int64_t partition_size) {
   using namespace cute;
 
   const int64_t batch_idx = static_cast<int64_t>(blockIdx.x);
@@ -548,7 +547,7 @@ __global__ void paged_decode_attention_merge_kernel(
   }
 
   const int64_t active_partitions =
-      (context_len + kPartitionSize - 1) / kPartitionSize;
+      (context_len + partition_size - 1) / partition_size;
   float global_max = -CUDART_INF_F;
   int invalid_partition = 0;
   if (lane == 0) {
@@ -633,6 +632,7 @@ extern "C" void paged_decode_attention_cutlass_split_launch(
     int64_t block_size,
     int64_t max_blocks,
     int64_t num_partitions,
+    int64_t partition_size,
     float softmax_scale,
     void* stream) {
   const cudaStream_t cuda_stream = static_cast<cudaStream_t>(stream);
@@ -662,6 +662,7 @@ extern "C" void paged_decode_attention_cutlass_split_launch(
         block_size,
         max_blocks,
         num_partitions,
+        partition_size,
         softmax_scale);
   } else {
     dim3 partition_grid(
@@ -686,6 +687,7 @@ extern "C" void paged_decode_attention_cutlass_split_launch(
         block_size,
         max_blocks,
         num_partitions,
+        partition_size,
         softmax_scale);
   }
 
@@ -704,5 +706,6 @@ extern "C" void paged_decode_attention_cutlass_split_launch(
       batch,
       num_q_heads,
       max_blocks * block_size,
-      num_partitions);
+      num_partitions,
+      partition_size);
 }

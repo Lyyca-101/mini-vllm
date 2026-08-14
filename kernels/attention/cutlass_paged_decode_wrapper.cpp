@@ -7,7 +7,15 @@
 #include <cstdint>
 
 namespace {
-constexpr int64_t kPartitionSize = 256;
+constexpr int64_t kSmallPartitionSize = 128;
+constexpr int64_t kDefaultPartitionSize = 256;
+constexpr int64_t kQueryHeadsPerKv = 8;
+constexpr int64_t kMediumContextLimit = 4096;
+constexpr int64_t kMediumContextCtaThreshold = 2048;
+constexpr int64_t kLongContextCtaThreshold = 512;
+
+static_assert(kSmallPartitionSize % 32 == 0);
+static_assert(kDefaultPartitionSize % 32 == 0);
 }
 
 extern "C" void paged_decode_attention_cutlass_split_launch(
@@ -27,6 +35,7 @@ extern "C" void paged_decode_attention_cutlass_split_launch(
     int64_t block_size,
     int64_t max_blocks,
     int64_t num_partitions,
+    int64_t partition_size,
     float softmax_scale,
     void* stream);
 
@@ -124,9 +133,7 @@ torch::Tensor paged_decode_attention_cutlass_op(
   auto output = torch::empty(query.sizes(), query.options());
   void* stream = static_cast<void*>(c10::cuda::getCurrentCUDAStream().stream());
   const int64_t max_context = max_blocks * block_size;
-  const int64_t num_partitions =
-      (max_context + kPartitionSize - 1) / kPartitionSize;
-  if (num_partitions == 1) {
+  if (max_context <= kDefaultPartitionSize) {
     paged_decode_attention_cutlass_launch(
         query.data_ptr(),
         key_cache.data_ptr(),
@@ -143,6 +150,26 @@ torch::Tensor paged_decode_attention_cutlass_op(
         static_cast<float>(softmax_scale),
         stream);
   } else {
+    const int64_t default_num_partitions =
+        (max_context + kDefaultPartitionSize - 1) /
+        kDefaultPartitionSize;
+    const int64_t adaptive_cta_threshold =
+        max_context <= kMediumContextLimit
+            ? kMediumContextCtaThreshold
+            : kLongContextCtaThreshold;
+    // P128 improves low-CTA Qwen3 GQA workloads by exposing more partition
+    // parallelism. Keep P256 once the measured A800 workload is sufficiently
+    // wide, and retain the conservative P256 path for other GQA ratios.
+    const bool use_small_partition =
+        num_q_heads == num_kv_heads * kQueryHeadsPerKv &&
+        batch * num_kv_heads * default_num_partitions <
+            adaptive_cta_threshold;
+    const int64_t partition_size = use_small_partition
+        ? kSmallPartitionSize
+        : kDefaultPartitionSize;
+    const int64_t num_partitions =
+        (max_context + partition_size - 1) / partition_size;
+
     auto float_options = query.options().dtype(at::kFloat);
     auto partial_output = torch::empty(
         {batch, num_q_heads, num_partitions, head_dim},
@@ -170,6 +197,7 @@ torch::Tensor paged_decode_attention_cutlass_op(
         block_size,
         max_blocks,
         num_partitions,
+        partition_size,
         static_cast<float>(softmax_scale),
         stream);
   }
