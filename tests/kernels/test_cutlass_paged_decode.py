@@ -119,6 +119,10 @@ class CutlassPagedDecodeAttentionTest(unittest.TestCase):
         torch.testing.assert_close(
             actual.to(torch.float32), expected, rtol=2e-2, atol=2e-2
         )
+
+    def test_grouped_direct_minimum_ctas(self):
+        self._run_case([128], block_size=256, seed=20260822)
+
     def test_invalid_active_block_is_rejected(self):
         inputs = list(
             make_cuda_case([17], block_size=16, seed=20260820)

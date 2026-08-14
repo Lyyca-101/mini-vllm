@@ -1,8 +1,9 @@
-# Paged decode attention CuTe V1b/V1c/V1d/V1e
+# Paged decode attention CuTe V1b/V1c/V1d/V1e/V1f
 
 ## 优化范围
 
-本轮在已提交的 V1a warp-local kernel 上增加四个长 context 优化。
+本轮在已提交的 V1a warp-local kernel 上增加四个长 context 优化和一个短
+context 优化。
 
 V1b split-KV：
 
@@ -46,6 +47,15 @@ V1e cp.async vector copy：
 - 保持 V1d 的 32-token tile、paged metadata 复用、online-softmax 数值顺序和
   fallback 路径。
 
+V1f grouped direct：
+
+- 最大 context 容量不超过 256、Hq/Hkv=8 且 B * Hkv >= 4 时，一个 8-warp
+  CTA 直接生成同一 KV head 的 8 个 query-head outputs。
+- 使用与 V1e grouped partition 相同的 32-token shared K/V tile 和 128-bit
+  cp.async，但直接归一化写出 FP16，不创建 partial workspace，也不启动 merge。
+- CTA 数少于 4 或非 Qwen GQA ratio 继续走 V1a one-warp direct kernel。
+- 长 context dispatch 和 V1e grouped partition kernel 不变。
+
 当前实现仍固定 D=128、partition size=256，尚未使用 tensor-core MMA，
 cp.async 也尚未使用双缓冲来重叠 copy 与 compute。
 
@@ -67,7 +77,9 @@ cp.async 也尚未使用双缓冲来重叠 copy 与 compute。
 - V1d benchmark worktree：dirty（V1d kernel、note 与结果尚未提交）
 - V1e benchmark commit base：086b4d192fe4ee16a812d164279bea0274fe0eb0
 - V1e benchmark worktree：dirty（V1e kernel、label、note 与结果尚未提交）
-- V1a、V1b、V1c、V1d、V1e 使用相同 workload grid、seed、硬件和测量方法，分别运行
+- V1f benchmark commit base：05cb5cb359227db8c7de733b2421c2d503bbe040
+- V1f benchmark worktree：dirty（V1f kernel、tests、note 与结果尚未提交）
+- V1a、V1b、V1c、V1d、V1e、V1f 使用相同 workload grid、seed、硬件和测量方法，分别运行
 - V1c 最终结果在 GPU 空闲时独占重复运行，以排除首轮 FlashAttention
   B1/context2048 的异常 P50
 - raw results：
@@ -76,6 +88,7 @@ cp.async 也尚未使用双缓冲来重叠 copy 与 compute。
   - V1c：docs/kernel_notes/results/paged_decode_cutlass_v1c_a800.json
   - V1d：docs/kernel_notes/results/paged_decode_cutlass_v1d_a800.json
   - V1e：docs/kernel_notes/results/paged_decode_cutlass_v1e_a800.json
+  - V1f：docs/kernel_notes/results/paged_decode_cutlass_v1f_a800.json
 
 CUDA Event 覆盖扩展调用中排入当前 stream 的 partition 与 merge kernels。
 wrapper 当前每次调用都会创建 output 和 FP32 partial tensors；这与当前实际
@@ -96,16 +109,17 @@ OMP_NUM_THREADS=1 \
   --block-size 256 \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/paged_decode_cutlass_v1e_a800.json
+  --json-out docs/kernel_notes/results/paged_decode_cutlass_v1f_a800.json
 ~~~
 
 ## 正确性与安全性
 
-- CuTe GPU correctness tests：8/8
+- CuTe GPU correctness tests：9/9
 - 新增 ratio=4、Hq=12、Hkv=3 case，确认非 Qwen GQA 使用通用 fallback
 - 完整 V1c benchmark：25/25 case 通过 FlashAttention 对照
 - 完整 V1d benchmark：25/25 case 通过 FlashAttention 对照
 - 完整 V1e benchmark：25/25 case 通过 FlashAttention 对照
+- 完整 V1f benchmark：25/25 case 通过 FlashAttention 对照
 - 全局最大绝对误差：0.00048828125
 - tolerance：rtol=2e-2、atol=2e-2
 - 无效 active block 在 public Python API 中仍被同步检查并明确拒绝
@@ -191,6 +205,42 @@ memory/CTA；仍可按 SM80 资源上限驻留 5 CTAs/SM，即 40 resident warps
 62.5% theoretical occupancy，与 V1d 的 CTA residency 相同。寄存器从 48
 小幅增至 50，没有跨过下一驻留档位。
 
+## V1f grouped-direct 结果
+
+下表报告 context128 的 P50，Speedup 为 V1e / V1f。
+
+| B | V1e (ms) | V1f (ms) | Speedup | V1f / Flash |
+|---:|---:|---:|---:|---:|
+| 1 | 0.100352 | 0.048128 | 2.09x | 1.47x |
+| 4 | 0.100352 | 0.048128 | 2.09x | 1.47x |
+| 8 | 0.102400 | 0.048128 | 2.13x | 1.47x |
+| 16 | 0.102400 | 0.049152 | 2.08x | 1.45x |
+| 32 | 0.104448 | 0.057344 | 1.82x | 2.07x |
+
+5 个 context128 case 全部进入 grouped-direct 路径并提升 1.821x–2.128x，
+P50 加速几何平均为 2.037x。补充对 B1/B4/B8/B16/B32、context64/128/256
+共 15 个形状做了强制 V1a fallback A/B，全部提升 1.657x–2.465x，几何平均
+为 2.031x，因此最终 dispatch 阈值从 32 下调为 4。其余 20 个长 context
+case 的 V1e/V1f 比值为 0.993x–1.008x，没有可测量回归。
+
+grouped-direct kernel 静态资源为 46 registers/thread 和 16644 B shared
+memory/CTA；按 SM80 上限估算可驻留 5 CTAs/SM，即 40 resident warps、
+62.5% theoretical occupancy。V1a one-warp direct kernel 虽无 shared memory，
+但受每 SM 最多 32 CTAs 限制，理论最多 32 resident warps、50% occupancy。
+V1f 同时减少 8 倍重复 K/V global loads，并提高静态 resident warps。
+
+### 双缓冲实验
+
+V1e 之后还测试了两个未保留的候选：
+
+- 16-token 双缓冲保持 16644 B shared memory 和 5 CTAs/SM，但 256-token
+  partition 的 tile/barrier 数增加；8 个代表 grouped case 全部慢约 1%–7%。
+- 32-token 双缓冲把 shared memory 增至 33284 B，驻留降到 4 CTAs/SM。
+  低 CTA 数 case 最多提升约 3.3%，但 B32 代表 case 慢约 3.5%–4.5%。
+
+因此统一的双缓冲替换没有进入 V1f。缺少 NCU counter 时，这些结论仅基于
+CUDA Event P50 和静态资源，不宣称具体 warp-stall 原因。
+
 ## 解释
 
 1. split-KV 是长 context 的主要收益来源。B1/context8192 将串行 8192-token
@@ -261,6 +311,7 @@ PyTorch profiler 的 CUDA timeline；每个 case 预热 5 次、采样 10 或 20
 | CUDA kernel | Threads/CTA | Registers/thread | Static shared memory |
 |---|---:|---:|---:|
 | direct V1a | 32 | 45 | 0 B |
+| grouped direct V1f | 256 | 46 | 16644 B |
 | one-warp partition fallback | 32 | 48 | 0 B |
 | grouped partition V1c | 256 | 36 | 512 B |
 | grouped partition V1d | 256 | 48 | 16644 B |
@@ -282,24 +333,22 @@ occupancy。V1d 的实际延迟仍全面下降，说明减少 barrier 和重复�
    进入 grouped 路径的 case 上获得 1.28x–1.58x 加速。
    V1e 的 128-bit cp.async copy 在同一 grouped case 集合上进一步获得
    1.125x–1.377x 加速。
-3. B32/context128 仍走 one-warp V1a。它没有复用同一 KV head 的 K/V，且静态
-   occupancy 上限较低；应单独评估无需 partial workspace/merge 的 grouped
-   direct short-context kernel。
+3. V1f 的 grouped direct 使 B1–B32/context128 提升 1.82x–2.13x，
+   并在 context64/256 的补充 A/B 中保持收益；短 context 的主要差距已从
+   重复 K/V loads 转向 grouped kernel 内部计算。
 4. workspace 复用对 CUDA graph 和 engine integration 仍然必要，但不是当前
    B32/context8192 kernel 延迟的第一优化项。
 
 ## 下一步
 
-1. 在保持 5 CTAs/SM 驻留的前提下评估 16/32-token tile 双缓冲，尝试重叠
-   下一 tile 的 cp.async copy 与当前 tile 的 online-softmax 计算；若 shared
-   memory 翻倍导致回退到 4 CTAs/SM，则保留当前单级版本。
-2. 将 query-head × token tile 组织成小矩阵，评估 CuTe TiledMma：QK 使用
+1. 将 query-head × token tile 组织成小矩阵，评估 CuTe TiledMma：QK 使用
    8×128 乘 128×token-tile，PV 使用 softmax tile 乘 V tile。
-3. 为 context<=256 增加 grouped direct 路径，避免 partial workspace 和
-   merge，同时复用 GQA K/V。
-4. 把 partial workspace 变为可复用的显式 workspace，避免每次 decode
+2. 将 context64/256 加入短 context 的常规 benchmark 回归，持续约束
+   grouped-direct dispatch。
+3. 把 partial workspace 变为可复用的显式 workspace，避免每次 decode
    分配 FP32 tensors，并为 CUDA graph/engine integration 做准备。
-5. 若后续平台开放权限，再用 Nsight Compute 对 V1c/V1d/V1e/下一版本采集
+4. 补充 BF16 路径；保持 FP32 online softmax 与 accumulation。
+5. 若后续平台开放权限，再用 Nsight Compute 对 V1c/V1d/V1e/V1f/下一版本采集
    achieved occupancy、DRAM throughput、L2 hit rate 和 warp stall reasons。
 6. 完成上述 microbenchmark 后，再决定 experimental engine switch。
 
