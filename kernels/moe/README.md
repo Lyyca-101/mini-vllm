@@ -74,3 +74,20 @@ MLP。独立入口为：
 权重布局：`qweight [E,K/8,N]`、`qzeros [E,G,N/8]`、`scales [E,G,N]`
 和 `g_idx [E,K]`。它逐 expert 反量化并执行 FP32 matmul，是后续 grouped
 W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N=768`。
+
+`cutlass_grouped_w4a16.cu` 是该 gate/up 形状的 correctness-first CuTe V0：
+
+- 固定 `E=128,K=2048,N=768,group_size=128`，FP16 activation/scale 和
+  legacy GPTQ INT4 packed weight。
+- GPU metadata kernel 从 dynamic expert offsets 构造 tile prefix；主 kernel
+  用扁平 tile id 定位 expert，不把 offsets 同步回 CPU。
+- fused unpack/dequant，不物化完整 FP16 expert weight；FP32 accumulate/output。
+- 首版使用 CUDA cores，tensor-core MMA 和流水化 shared-memory staging 留作后续
+  性能优化。
+
+运行 CUDA correctness test：
+
+```bash
+/root/miniconda3/bin/python -B \
+  -m unittest tests.kernels.test_cutlass_grouped_w4a16 -v
+```

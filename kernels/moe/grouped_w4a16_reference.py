@@ -108,13 +108,22 @@ def _grouped_w4a16_reference_unchecked(
     """Run validated per-expert dequant GEMMs for benchmarking."""
     outputs = []
     for expert in range(qweight.shape[0]):
+        start, end = expert_offsets[expert : expert + 2]
+        if start == end:
+            outputs.append(
+                torch.empty(
+                    (0, scales.shape[2]),
+                    dtype=torch.float32,
+                    device=hidden_states.device,
+                )
+            )
+            continue
         weight = dequantize_gptq_reference(
             qweight[expert],
             qzeros[expert],
             scales[expert],
             g_idx[expert],
         )
-        start, end = expert_offsets[expert : expert + 2]
         outputs.append(hidden_states[start:end].float() @ weight)
     return torch.cat(outputs, dim=0)
 

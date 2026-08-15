@@ -1,0 +1,157 @@
+import unittest
+
+import torch
+
+from kernels.moe import (
+    QWEN3_MOE_EXPERTS,
+    QWEN3_MOE_HIDDEN_SIZE,
+    QWEN3_MOE_INTERMEDIATE_SIZE,
+    cutlass_grouped_w4a16,
+    grouped_w4a16_reference,
+)
+
+
+@unittest.skipUnless(
+    torch.cuda.is_available(),
+    "CUDA and the compiled grouped CuTe W4A16 kernel are required",
+)
+class CutlassGroupedW4A16Test(unittest.TestCase):
+    def tearDown(self):
+        torch.cuda.empty_cache()
+
+    def _make_weights(self, seed: int):
+        generator = torch.Generator(device="cuda")
+        generator.manual_seed(seed)
+        experts = QWEN3_MOE_EXPERTS
+        input_size = QWEN3_MOE_HIDDEN_SIZE
+        output_size = QWEN3_MOE_INTERMEDIATE_SIZE
+        groups = input_size // 128
+        qweight = torch.randint(
+            0,
+            2**31 - 1,
+            (experts, input_size // 8, output_size),
+            dtype=torch.int32,
+            device="cuda",
+            generator=generator,
+        )
+        qzeros = torch.randint(
+            0,
+            2**31 - 1,
+            (experts, groups, output_size // 8),
+            dtype=torch.int32,
+            device="cuda",
+            generator=generator,
+        )
+        scales = torch.rand(
+            (experts, groups, output_size),
+            dtype=torch.float16,
+            device="cuda",
+            generator=generator,
+        )
+        scales.mul_(0.02)
+        group_ids = (
+            torch.arange(input_size, dtype=torch.int32, device="cuda") // 128
+        )
+        g_idx = group_ids.expand(experts, -1).contiguous()
+        return qweight, qzeros, scales, g_idx
+
+    def test_sparse_experts_and_partial_row_tile_match_reference(self):
+        qweight, qzeros, scales, g_idx = self._make_weights(20260818)
+        counts = torch.zeros(QWEN3_MOE_EXPERTS, dtype=torch.int32)
+        counts[3] = 65
+        counts[100] = 3
+        expert_offsets = torch.zeros(
+            QWEN3_MOE_EXPERTS + 1,
+            dtype=torch.int32,
+            device="cuda",
+        )
+        expert_offsets[1:] = counts.cumsum(0).cuda()
+        hidden_states = torch.randn(
+            (68, QWEN3_MOE_HIDDEN_SIZE),
+            dtype=torch.float16,
+            device="cuda",
+            generator=torch.Generator(device="cuda").manual_seed(20260819),
+        )
+
+        expected = grouped_w4a16_reference(
+            hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+        )
+        actual = cutlass_grouped_w4a16(
+            hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+        )
+        torch.cuda.synchronize()
+        error = (actual - expected).abs()
+        print(
+            "grouped_w4a16 sparse experts with M_e=65: "
+            f"max_error={error.max().item():.6f}, "
+            f"mean_error={error.mean().item():.6f}"
+        )
+        self.assertEqual(actual.shape, expected.shape)
+        self.assertEqual(actual.dtype, torch.float32)
+        torch.testing.assert_close(
+            actual,
+            expected,
+            rtol=2e-2,
+            atol=2e-2,
+        )
+
+    def test_cpu_input_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "CUDA"):
+            cutlass_grouped_w4a16(
+                torch.zeros((1, 1), dtype=torch.float16),
+                torch.zeros((1, 1, 1), dtype=torch.int32),
+                torch.zeros((1, 1, 1), dtype=torch.int32),
+                torch.ones((1, 1, 1), dtype=torch.float16),
+                torch.zeros((1, 1), dtype=torch.int32),
+                torch.tensor([0, 1], dtype=torch.int32),
+            )
+
+    def test_wrong_expert_count_is_rejected(self):
+        hidden_states = torch.zeros(
+            (1, QWEN3_MOE_HIDDEN_SIZE),
+            dtype=torch.float16,
+            device="cuda",
+        )
+        qweight = torch.zeros(
+            (1, QWEN3_MOE_HIDDEN_SIZE // 8, QWEN3_MOE_INTERMEDIATE_SIZE),
+            dtype=torch.int32,
+            device="cuda",
+        )
+        groups = QWEN3_MOE_HIDDEN_SIZE // 128
+        qzeros = torch.zeros(
+            (1, groups, QWEN3_MOE_INTERMEDIATE_SIZE // 8),
+            dtype=torch.int32,
+            device="cuda",
+        )
+        scales = torch.ones(
+            (1, groups, QWEN3_MOE_INTERMEDIATE_SIZE),
+            dtype=torch.float16,
+            device="cuda",
+        )
+        g_idx = torch.arange(
+            QWEN3_MOE_HIDDEN_SIZE, dtype=torch.int32, device="cuda"
+        ).div_(128, rounding_mode="floor").unsqueeze(0)
+        expert_offsets = torch.tensor([0, 1], dtype=torch.int32, device="cuda")
+        with self.assertRaisesRegex(ValueError, "requires 128 experts"):
+            cutlass_grouped_w4a16(
+                hidden_states,
+                qweight,
+                qzeros,
+                scales,
+                g_idx,
+                expert_offsets,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

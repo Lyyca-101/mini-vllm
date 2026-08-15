@@ -1,4 +1,5 @@
 from .cutlass_grouped_gemm_loader import cutlass_grouped_gemm
+from .cutlass_grouped_w4a16_loader import cutlass_grouped_w4a16
 from .cutlass_moe_combine_loader import cutlass_moe_combine
 from .cutlass_moe_dispatch_loader import cutlass_moe_dispatch
 from .grouped_w4a16_reference import grouped_w4a16_reference
@@ -26,6 +27,7 @@ __all__ = [
     "DispatchedTokens",
     "MoeWorkload",
     "cutlass_grouped_gemm",
+    "cutlass_grouped_w4a16",
     "cutlass_moe_combine",
     "cutlass_moe_dispatch",
     "expert_grouped_gemm_reference",
