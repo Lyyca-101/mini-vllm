@@ -139,25 +139,36 @@ is added, give it a short README that states its purpose and run entrypoint.
 
 ## Installation and Commands
 
+### Platform Python Interpreter
+
+Before running any repository Python command, read `.agents/platform.md`
+completely and use the exact interpreter recorded in its `python_interpreter`
+field. Treat that file as the platform-specific insertion point; do not fall
+back to `python`, `python3`, or a previously remembered path while it exists.
+If the file is missing or its interpreter is not executable, stop and report
+the configuration problem instead of guessing an environment.
+
+The examples below use `<python_interpreter>` as a placeholder for that field.
+
 For development:
 
 ```bash
-pip install -e .
+<python_interpreter> -m pip install -e .
 ```
 
 Install server dependencies only when working on the server path:
 
 ```bash
-pip install -e '.[server]'
+<python_interpreter> -m pip install -e '.[server]'
 ```
 
-All repository Python commands must use `/usr/bin/python3` as the interpreter:
+All repository Python commands must use the configured interpreter:
 
 ```bash
-/usr/bin/python3 example.py
-/usr/bin/python3 bench.py --help
-/usr/bin/python3 bench_sweep.py --help
-/usr/bin/python3 bench_mixed.py --help
+<python_interpreter> example.py
+<python_interpreter> bench.py --help
+<python_interpreter> bench_sweep.py --help
+<python_interpreter> bench_mixed.py --help
 ```
 
 Most engine and benchmark paths require CUDA, compatible model weights, and
