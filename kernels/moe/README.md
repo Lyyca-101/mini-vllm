@@ -69,3 +69,8 @@ MLP。独立入口为：
 /root/miniconda3/bin/python -B \
   benchmarks/kernel_bench/bench_moe_grouped_gemm.py --list-cases
 ```
+
+`grouped_w4a16_reference.py` 将同一套动态 expert offsets 接到真实 legacy GPTQ
+权重布局：`qweight [E,K/8,N]`、`qzeros [E,G,N/8]`、`scales [E,G,N]`
+和 `g_idx [E,K]`。它逐 expert 反量化并执行 FP32 matmul，是后续 grouped
+W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N=768`。
