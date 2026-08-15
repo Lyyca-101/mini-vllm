@@ -104,3 +104,30 @@ OMP_NUM_THREADS=1 \
 `bandwidth_gb_per_s` 输出 `null`；当前不对 paged KV cache 的实际 DRAM
 流量作未经 profiling 验证的假设。脚本会记录近似 attention TFLOPS 和
 batch token throughput。
+
+## MoE dispatch and combine
+
+`bench_moe_dispatch.py` 固定 Qwen3-30B-A3B 的 `H=2048`、128 experts、top-k=8
+和 FP16 activation，覆盖 128、512、2048、4096 tokens，以及 uniform/skewed
+routing。三个独立阶段为：
+
+- `dispatch`：已校验输入上的 PyTorch stable-sort dispatch reference。
+- `combine`：已校验输入上的 PyTorch gather + FP32 sum reference。
+- `cutlass_combine`：CuTe combine V0 的单次扩展调用。
+
+输入校验、正确性比较和首次 JIT 编译均在 CUDA Event 计时区间外。运行完整
+A800 baseline：
+
+```bash
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
+OMP_NUM_THREADS=1 \
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_dispatch.py \
+  --warmup-iters 20 \
+  --bench-iters 100 \
+  --json-out docs/kernel_notes/results/moe_combine_v0_a800.json
+```
+
+`bandwidth_gb_per_s` 保持 `null`；在无法取得 NCU 硬件计数器时，不用理论输入
+字节数冒充实际 DRAM 流量。
