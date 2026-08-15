@@ -1,4 +1,5 @@
 from .cutlass_moe_combine_loader import cutlass_moe_combine
+from .cutlass_moe_dispatch_loader import cutlass_moe_dispatch
 from .reference import (
     QWEN3_MOE_EXPERTS,
     QWEN3_MOE_HIDDEN_SIZE,
@@ -20,6 +21,7 @@ __all__ = [
     "DispatchedTokens",
     "MoeWorkload",
     "cutlass_moe_combine",
+    "cutlass_moe_dispatch",
     "expert_token_histogram",
     "generate_qwen3_moe_workload",
     "moe_combine_reference",

@@ -66,7 +66,7 @@ token count 方差。
 3. dispatch V0 随后拆成 histogram、128-element prefix sum 和 scatter，分别
    测量，避免把 atomic contention 与 8 倍 hidden copy 混为一个结论。
 
-combine V0、CUDA correctness test 和结构化 microbenchmark 已完成。上表保留为
-早期完整 Python 调用路径记录，不应用于计算 kernel speedup；正式 kernel-only
-对比见 `moe_combine_cutlass_v0.md` 和
-`results/moe_combine_v0_a800.json`。
+combine V0、stable dispatch V0、CUDA correctness tests 和结构化 microbenchmark
+均已完成。上表保留为早期完整 Python 调用路径记录，不应用于计算 kernel
+speedup；正式 kernel-only 对比见 `moe_combine_cutlass_v0.md`、
+`moe_dispatch_cutlass_v0.md` 和对应 results JSON。

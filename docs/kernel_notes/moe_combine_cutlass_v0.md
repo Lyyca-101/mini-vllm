@@ -68,11 +68,8 @@ GEMM 或跨设备通信。平台禁止 NCU performance counter，因此当前不
 L2、occupancy 或 stall 指标正式判定 memory-bound；`bandwidth_gb_per_s` 保持
 `null`。
 
-下一步优先实现 dispatch V0，并拆分测量：
-
-1. 128-expert histogram。
-2. 129-entry offsets prefix sum。
-3. stable route metadata 与 8 倍 hidden-state scatter。
+dispatch V0 及 histogram/prefix/scatter 分阶段测量已经完成，结果见
+`moe_dispatch_cutlass_v0.md`。
 
 combine 后续只在 dispatch/grouped GEMM 接通后再评估 half2/vectorized load、输出
 复用或融合；当前不在缺少端到端证据时继续局部微调。

@@ -22,6 +22,13 @@ from kernels.moe.cutlass_moe_combine_loader import (
     _launch_cutlass_moe_combine,
     cutlass_moe_combine,
 )
+from kernels.moe.cutlass_moe_dispatch_loader import (
+    _launch_cutlass_moe_dispatch,
+    _launch_cutlass_moe_histogram,
+    _launch_cutlass_moe_prefix,
+    _launch_cutlass_moe_scatter,
+    cutlass_moe_dispatch,
+)
 from kernels.moe.reference import (
     QWEN3_MOE_EXPERTS,
     QWEN3_MOE_HIDDEN_SIZE,
@@ -41,6 +48,17 @@ PHASE_KERNEL_NAMES = {
     "dispatch": "pytorch_moe_dispatch_reference",
     "combine": "pytorch_moe_combine_reference",
     "cutlass_combine": "cutlass_moe_combine_v0",
+    "cutlass_histogram": "cutlass_moe_dispatch_v0_histogram",
+    "cutlass_prefix": "cutlass_moe_dispatch_v0_prefix",
+    "cutlass_scatter": "cutlass_moe_dispatch_v0_scatter",
+    "cutlass_dispatch": "cutlass_moe_dispatch_v0",
+}
+
+CUTLASS_DISPATCH_PHASES = {
+    "cutlass_histogram",
+    "cutlass_prefix",
+    "cutlass_scatter",
+    "cutlass_dispatch",
 }
 
 REQUIRED_RESULT_FIELDS = {
@@ -77,7 +95,7 @@ class MoeCase:
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Benchmark Qwen3-MoE PyTorch dispatch/combine and CuTe combine."
+            "Benchmark Qwen3-MoE PyTorch and CuTe dispatch/combine."
         )
     )
     parser.add_argument(
@@ -225,7 +243,15 @@ def build_result(
         "git_commit": git_commit,
         "git_dirty": git_dirty,
         "phase": phase,
-        "reference": "moe_combine_reference" if is_combine else None,
+        "reference": (
+            "moe_combine_reference"
+            if is_combine
+            else (
+                "moe_dispatch_reference"
+                if phase in CUTLASS_DISPATCH_PHASES
+                else None
+            )
+        ),
         "routing_distribution": case.routing_distribution,
         "hot_expert_fraction": hot_expert_fraction,
         "max_abs_error": max_abs_error,
@@ -327,6 +353,49 @@ def run_benchmarks(args):
                     rtol=args.rtol,
                 )
 
+            cutlass_dispatch_error = None
+            block_counts = None
+            block_offsets = None
+            expert_offsets = None
+            if CUTLASS_DISPATCH_PHASES.intersection(args.phases):
+                actual_dispatch = cutlass_moe_dispatch(
+                    workload.hidden_states,
+                    workload.expert_ids,
+                    workload.router_weights,
+                    workload.num_experts,
+                )
+                torch.cuda.synchronize()
+                dispatch_error = (
+                    actual_dispatch.hidden_states.float()
+                    - dispatched.hidden_states.float()
+                ).abs()
+                cutlass_dispatch_error = dispatch_error.max().item()
+                torch.testing.assert_close(
+                    actual_dispatch.hidden_states,
+                    dispatched.hidden_states,
+                )
+                for actual_tensor, expected_tensor in (
+                    (actual_dispatch.expert_ids, dispatched.expert_ids),
+                    (actual_dispatch.token_indices, dispatched.token_indices),
+                    (actual_dispatch.route_indices, dispatched.route_indices),
+                    (actual_dispatch.route_positions, dispatched.route_positions),
+                    (actual_dispatch.expert_offsets, dispatched.expert_offsets),
+                ):
+                    torch.testing.assert_close(
+                        actual_tensor.to(torch.int64), expected_tensor
+                    )
+                torch.testing.assert_close(
+                    actual_dispatch.router_weights,
+                    dispatched.router_weights,
+                )
+
+                block_counts = _launch_cutlass_moe_histogram(
+                    workload.expert_ids
+                )
+                block_offsets, expert_offsets = _launch_cutlass_moe_prefix(
+                    block_counts
+                )
+
             histogram = expert_token_histogram(
                 workload.expert_ids, workload.num_experts
             )
@@ -352,6 +421,24 @@ def run_benchmarks(args):
                     route_positions,
                     router_weights,
                 ),
+                "cutlass_histogram": lambda: (
+                    _launch_cutlass_moe_histogram(workload.expert_ids)
+                ),
+                "cutlass_prefix": lambda: _launch_cutlass_moe_prefix(
+                    block_counts
+                ),
+                "cutlass_scatter": lambda: _launch_cutlass_moe_scatter(
+                    workload.hidden_states,
+                    workload.expert_ids,
+                    workload.router_weights,
+                    block_offsets,
+                    expert_offsets,
+                ),
+                "cutlass_dispatch": lambda: _launch_cutlass_moe_dispatch(
+                    workload.hidden_states,
+                    workload.expert_ids,
+                    workload.router_weights,
+                ),
             }
             for phase in args.phases:
                 latencies_ms = measure_cuda(
@@ -365,6 +452,9 @@ def run_benchmarks(args):
                 phase_mean_error = (
                     mean_abs_error if phase == "cutlass_combine" else 0.0
                 )
+                if phase in CUTLASS_DISPATCH_PHASES:
+                    phase_max_error = cutlass_dispatch_error
+                    phase_mean_error = dispatch_error.mean().item()
                 results.append(
                     build_result(
                         phase=phase,
@@ -385,6 +475,9 @@ def run_benchmarks(args):
 
             del workload, dispatched, expert_outputs, route_positions
             del router_weights, expected
+            if CUTLASS_DISPATCH_PHASES.intersection(args.phases):
+                del actual_dispatch, dispatch_error
+                del block_counts, block_offsets, expert_offsets
             torch.cuda.empty_cache()
     return results
 

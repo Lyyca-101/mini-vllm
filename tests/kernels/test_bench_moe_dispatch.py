@@ -99,6 +99,26 @@ class MoeDispatchBenchmarkTest(unittest.TestCase):
         self.assertEqual(result["max_abs_error"], 0.001)
         self.assertEqual(result["kernel_name"], "cutlass_moe_combine_v0")
 
+    def test_dispatch_result_has_dispatch_reference_and_no_tflops(self):
+        result = build_result(
+            phase="cutlass_dispatch",
+            case=MoeCase(128, "uniform"),
+            warmup_iters=2,
+            bench_iters=3,
+            latencies_ms=[0.05, 0.06, 0.07],
+            hot_expert_fraction=0.1,
+            max_abs_error=0.0,
+            mean_abs_error=0.0,
+            device_name="test-device",
+            torch_version="test-torch",
+            cuda_version="test-cuda",
+            git_commit="test-commit",
+            git_dirty=True,
+        )
+        self.assertEqual(result["kernel_name"], "cutlass_moe_dispatch_v0")
+        self.assertEqual(result["reference"], "moe_dispatch_reference")
+        self.assertIsNone(result["tflops"])
+
     def test_list_cases_does_not_require_cuda(self):
         stdout = io.StringIO()
         with patch("torch.cuda.is_available", return_value=False):

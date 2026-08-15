@@ -113,10 +113,14 @@ routing。三个独立阶段为：
 
 - `dispatch`：已校验输入上的 PyTorch stable-sort dispatch reference。
 - `combine`：已校验输入上的 PyTorch gather + FP32 sum reference。
+- `cutlass_histogram`：CuTe dispatch V0 的 per-block expert counts。
+- `cutlass_prefix`：expert/block offsets scan。
+- `cutlass_scatter`：stable metadata + vectorized hidden-state scatter。
+- `cutlass_dispatch`：上述三个阶段的完整公开输出。
 - `cutlass_combine`：CuTe combine V0 的单次扩展调用。
 
 输入校验、正确性比较和首次 JIT 编译均在 CUDA Event 计时区间外。运行完整
-A800 baseline：
+A800 baseline（56 条结构化结果）：
 
 ```bash
 CUTLASS_HOME=/root/CUTLASS \
@@ -126,7 +130,7 @@ OMP_NUM_THREADS=1 \
   benchmarks/kernel_bench/bench_moe_dispatch.py \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/moe_combine_v0_a800.json
+  --json-out docs/kernel_notes/results/moe_dispatch_v0_a800.json
 ```
 
 `bandwidth_gb_per_s` 保持 `null`；在无法取得 NCU 硬件计数器时，不用理论输入

@@ -7,3 +7,4 @@ profiling 结论。性能数字只有在输入 shape、GPU 和测量方法完整
 
 - `moe_dispatch_baseline.md`：Qwen3-MoE dispatch/combine correctness contract。
 - `moe_combine_cutlass_v0.md`：PyTorch kernel-only baseline 与 CuTe combine V0。
+- `moe_dispatch_cutlass_v0.md`：stable CuTe dispatch V0 分阶段 A800 结果。

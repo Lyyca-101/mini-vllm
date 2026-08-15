@@ -42,7 +42,17 @@ TORCH_CUDA_ARCH_LIST=8.0 \
   -m unittest tests.kernels.test_cutlass_moe_combine -v
 ```
 
+`cutlass_moe_dispatch.cu` 是 stable dispatch V0，拆分为：
+
+- 256 assignments/block 的 128-expert histogram。
+- expert offsets 与 block-local offsets prefix scan。
+- stable route metadata scatter 和 128-bit hidden-state scatter。
+
+公开接口输出与 PyTorch stable-sort reference 相同的 expert/token/route 顺序；
+metadata 使用 INT32。CUDA tests 覆盖单 token、恰好/非恰好 256 assignments、
+uniform/skewed routing。
+
 独立 benchmark 入口为
-`benchmarks/kernel_bench/bench_moe_dispatch.py`。下一步实现 dispatch V0，并分别
-计时 histogram、128-element prefix sum 和 hidden-state scatter，不把 expert
-GEMM 时间混入 dispatch/combine。
+`benchmarks/kernel_bench/bench_moe_dispatch.py`，分别计时 histogram、prefix、
+scatter、full dispatch 和 combine。下一步进入 grouped GEMM，不把 expert GEMM
+时间混入已建立的 dispatch/combine 基线。
