@@ -56,3 +56,16 @@ uniform/skewed routing。
 `benchmarks/kernel_bench/bench_moe_dispatch.py`，分别计时 histogram、prefix、
 scatter、full dispatch 和 combine。下一步进入 grouped GEMM，不把 expert GEMM
 时间混入已建立的 dispatch/combine 基线。
+
+`cutlass_grouped_gemm.cu` 是 SM80 tensor-core grouped GEMM V0。输入是 stable
+dispatch buffer `[assignments, 2048]`、expert-major FP16 GEMM weights
+`[128, 2048, 768]` 和 129-entry expert offsets。GPU metadata kernel 直接构造
+128 个 CUTLASS problems 和 pointer arrays，不把动态 `M_e` 同步回 CPU。
+
+V0 对应真实 checkpoint 中一次 `gate_proj` 或 `up_proj`，不是完整 SwiGLU expert
+MLP。独立入口为：
+
+```bash
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_grouped_gemm.py --list-cases
+```

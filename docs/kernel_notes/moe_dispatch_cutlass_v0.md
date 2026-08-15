@@ -92,5 +92,6 @@ launch/dispatch-bound；T>=2048 时 scatter 占主导，归类为 scatter-bound�
 NCU performance counters，因此不能进一步正式判定 scatter 是 DRAM-bound、L2-
 bound 还是受 occupancy 限制，`bandwidth_gb_per_s` 保持 `null`。
 
-下一步进入 expert grouped GEMM。dispatch/combine V0 作为独立可复现基线保留，
-仅在 grouped GEMM 接通后有端到端证据时再考虑融合或进一步局部优化。
+FP16 expert grouped GEMM V0 已接通，结果见 `moe_grouped_gemm_cutlass_v0.md`。
+dispatch/combine V0 继续作为独立可复现基线保留；完整 SwiGLU/GPTQ expert block
+接通后再评估融合或进一步局部优化。

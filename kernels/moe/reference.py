@@ -5,6 +5,7 @@ import torch
 
 
 QWEN3_MOE_HIDDEN_SIZE = 2048
+QWEN3_MOE_INTERMEDIATE_SIZE = 768
 QWEN3_MOE_EXPERTS = 128
 QWEN3_MOE_TOP_K = 8
 QWEN3_MOE_HOT_EXPERTS = 13
@@ -333,3 +334,79 @@ def _moe_combine_reference_unchecked(
         gathered.to(torch.float32)
         * router_weights.to(torch.float32).unsqueeze(2)
     ).sum(dim=1)
+
+
+def _validate_grouped_gemm_inputs(
+    hidden_states: torch.Tensor,
+    expert_weights: torch.Tensor,
+    expert_offsets: torch.Tensor,
+) -> list[int]:
+    if hidden_states.ndim != 2:
+        raise ValueError("hidden_states must be 2-D [assignments, K]")
+    if expert_weights.ndim != 3:
+        raise ValueError("expert_weights must be 3-D [experts, K, N]")
+    if expert_offsets.ndim != 1:
+        raise ValueError("expert_offsets must be 1-D [experts + 1]")
+    if hidden_states.shape[1] != expert_weights.shape[1]:
+        raise ValueError("hidden K must match expert weight K")
+    if expert_offsets.numel() != expert_weights.shape[0] + 1:
+        raise ValueError("expert_offsets must have experts + 1 entries")
+    if expert_offsets.dtype not in (torch.int32, torch.int64):
+        raise TypeError("expert_offsets must be int32 or int64")
+    if not hidden_states.is_floating_point():
+        raise TypeError("hidden_states must be floating point")
+    if not expert_weights.is_floating_point():
+        raise TypeError("expert_weights must be floating point")
+    if hidden_states.dtype != expert_weights.dtype:
+        raise TypeError("hidden_states and expert_weights must have same dtype")
+    if not (
+        hidden_states.device
+        == expert_weights.device
+        == expert_offsets.device
+    ):
+        raise ValueError("all grouped GEMM inputs must be on the same device")
+
+    offsets = expert_offsets.to(torch.int64).cpu().tolist()
+    if offsets[0] != 0:
+        raise ValueError("expert_offsets must start at zero")
+    if offsets[-1] != hidden_states.shape[0]:
+        raise ValueError("last expert offset must equal assignments")
+    if any(end < start for start, end in zip(offsets, offsets[1:])):
+        raise ValueError("expert_offsets must be nondecreasing")
+    return offsets
+
+
+def expert_grouped_gemm_reference(
+    hidden_states: torch.Tensor,
+    expert_weights: torch.Tensor,
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Run one row-major GEMM per expert in stable dispatched order.
+
+    ``expert_weights`` uses GEMM layout [E, K, N], so each group computes
+    ``hidden_states[start:end] @ expert_weights[expert]``.
+    """
+    offsets = _validate_grouped_gemm_inputs(
+        hidden_states,
+        expert_weights,
+        expert_offsets,
+    )
+    return _expert_grouped_gemm_reference_unchecked(
+        hidden_states,
+        expert_weights,
+        offsets,
+    )
+
+
+def _expert_grouped_gemm_reference_unchecked(
+    hidden_states: torch.Tensor,
+    expert_weights: torch.Tensor,
+    expert_offsets: list[int],
+) -> torch.Tensor:
+    """Run validated per-expert GEMMs; intended for CUDA benchmarking."""
+    outputs = [
+        hidden_states[expert_offsets[expert] : expert_offsets[expert + 1]]
+        @ expert_weights[expert]
+        for expert in range(expert_weights.shape[0])
+    ]
+    return torch.cat(outputs, dim=0)

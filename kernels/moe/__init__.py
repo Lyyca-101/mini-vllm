@@ -1,12 +1,15 @@
+from .cutlass_grouped_gemm_loader import cutlass_grouped_gemm
 from .cutlass_moe_combine_loader import cutlass_moe_combine
 from .cutlass_moe_dispatch_loader import cutlass_moe_dispatch
 from .reference import (
     QWEN3_MOE_EXPERTS,
     QWEN3_MOE_HIDDEN_SIZE,
     QWEN3_MOE_HOT_EXPERTS,
+    QWEN3_MOE_INTERMEDIATE_SIZE,
     QWEN3_MOE_TOP_K,
     DispatchedTokens,
     MoeWorkload,
+    expert_grouped_gemm_reference,
     expert_token_histogram,
     generate_qwen3_moe_workload,
     moe_combine_reference,
@@ -17,11 +20,14 @@ __all__ = [
     "QWEN3_MOE_EXPERTS",
     "QWEN3_MOE_HIDDEN_SIZE",
     "QWEN3_MOE_HOT_EXPERTS",
+    "QWEN3_MOE_INTERMEDIATE_SIZE",
     "QWEN3_MOE_TOP_K",
     "DispatchedTokens",
     "MoeWorkload",
+    "cutlass_grouped_gemm",
     "cutlass_moe_combine",
     "cutlass_moe_dispatch",
+    "expert_grouped_gemm_reference",
     "expert_token_histogram",
     "generate_qwen3_moe_workload",
     "moe_combine_reference",

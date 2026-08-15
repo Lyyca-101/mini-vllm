@@ -1,0 +1,120 @@
+import io
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+from benchmarks.kernel_bench.bench_moe_grouped_gemm import (
+    REQUIRED_RESULT_FIELDS,
+    GroupedGemmCase,
+    build_result,
+    case_manifest,
+    main,
+    parse_args,
+    percentile,
+    selected_cases,
+    validate_args,
+)
+
+
+class MoeGroupedGemmBenchmarkTest(unittest.TestCase):
+    def test_default_manifest_covers_qwen3_grid(self):
+        cases = selected_cases(parse_args([]))
+        self.assertEqual(len(cases), 8)
+        self.assertEqual(
+            {(case.num_tokens, case.routing_distribution) for case in cases},
+            {
+                (tokens, routing)
+                for tokens in (128, 512, 2048, 4096)
+                for routing in ("uniform", "skewed")
+            },
+        )
+
+    def test_manifest_records_single_expert_projection_shape(self):
+        manifest = case_manifest(
+            parse_args(["--tokens", "512", "--routing", "skewed"])
+        )
+        self.assertEqual(
+            manifest,
+            [
+                {
+                    "case_name": "t512_skewed",
+                    "num_tokens": 512,
+                    "assignments": 4096,
+                    "routing_distribution": "skewed",
+                    "num_experts": 128,
+                    "K": 2048,
+                    "N": 768,
+                }
+            ],
+        )
+
+    def test_invalid_arguments_fail_clearly(self):
+        for argv, message in (
+            (["--tokens", "0"], "token counts"),
+            (["--warmup-iters", "-1"], "warmup-iters"),
+            (["--bench-iters", "0"], "bench-iters"),
+            (["--device-index", "-1"], "device-index"),
+        ):
+            with self.subTest(argv=argv):
+                with self.assertRaisesRegex(ValueError, message):
+                    validate_args(parse_args(argv))
+
+    def test_percentile_uses_linear_interpolation(self):
+        values = [1.0, 2.0, 3.0]
+        self.assertEqual(percentile(values, 0.50), 2.0)
+        self.assertAlmostEqual(percentile(values, 0.90), 2.8)
+        self.assertAlmostEqual(percentile(values, 0.99), 2.98)
+
+    def test_structured_result_contains_required_fields(self):
+        result = build_result(
+            phase="cutlass",
+            case=GroupedGemmCase(512, "skewed"),
+            warmup_iters=2,
+            bench_iters=3,
+            latencies_ms=[1.0, 2.0, 3.0],
+            active_experts=64,
+            min_expert_tokens=1,
+            max_expert_tokens=128,
+            max_abs_error=0.001,
+            mean_abs_error=0.0001,
+            device_name="test-device",
+            torch_version="test-torch",
+            cuda_version="test-cuda",
+            git_commit="test-commit",
+            git_dirty=True,
+        )
+        self.assertTrue(REQUIRED_RESULT_FIELDS <= result.keys())
+        self.assertEqual(result["shape"]["assignments"], 4096)
+        self.assertEqual(result["shape"]["K"], 2048)
+        self.assertEqual(result["shape"]["N"], 768)
+        self.assertEqual(result["latency_avg_ms"], 2.0)
+        self.assertEqual(result["throughput_tokens_per_s"], 256000.0)
+        self.assertEqual(
+            result["throughput_assignments_per_s"], 2048000.0
+        )
+        self.assertIsNone(result["bandwidth_gb_per_s"])
+        self.assertGreater(result["tflops"], 0.0)
+        self.assertEqual(result["kernel_name"], "cutlass_moe_grouped_gemm_v0")
+        self.assertEqual(result["max_abs_error"], 0.001)
+
+    def test_list_cases_does_not_require_cuda(self):
+        stdout = io.StringIO()
+        with patch("torch.cuda.is_available", return_value=False):
+            with redirect_stdout(stdout):
+                return_code = main(
+                    ["--tokens", "128", "--routing", "uniform", "--list-cases"]
+                )
+        self.assertEqual(return_code, 0)
+        self.assertIn('"case_name": "t128_uniform"', stdout.getvalue())
+
+    def test_missing_cuda_fails_clearly(self):
+        stderr = io.StringIO()
+        with patch("torch.cuda.is_available", return_value=False):
+            with redirect_stderr(stderr):
+                return_code = main(["--tokens", "128"])
+        self.assertEqual(return_code, 2)
+        self.assertIn("CUDA is required", stderr.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

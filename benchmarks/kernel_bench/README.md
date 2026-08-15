@@ -135,3 +135,30 @@ OMP_NUM_THREADS=1 \
 
 `bandwidth_gb_per_s` 保持 `null`；在无法取得 NCU 硬件计数器时，不用理论输入
 字节数冒充实际 DRAM 流量。
+
+## MoE grouped GEMM
+
+`bench_moe_grouped_gemm.py` 使用 dispatch 后的动态 `M_e`，比较：
+
+- `per_expert`：128-expert PyTorch GEMM loop + concatenate。
+- `cutlass`：一个 SM80 CUTLASS GroupedGemm launch，外加 GPU metadata kernel。
+
+固定单个真实 expert projection：`K=2048, N=768`、128 experts、top-k=8、
+FP16 input/weight/output。uniform/skewed 使用相同总 assignments，但 expert token
+分布不同。
+
+```bash
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
+OMP_NUM_THREADS=1 \
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_grouped_gemm.py \
+  --warmup-iters 20 \
+  --bench-iters 100 \
+  --json-out docs/kernel_notes/results/moe_grouped_gemm_v0_a800.json
+```
+
+权重只生成一次并由所有 case 复用。输入校验、reference comparison 和首次 JIT
+编译不计时；输出 allocation、GPU metadata construction 和 grouped kernel launch
+计入 CUTLASS 时间。`throughput_tokens_per_s` 使用原 token 数，额外记录
+`throughput_assignments_per_s`。
