@@ -382,8 +382,32 @@ occupancy。V1d 的实际延迟仍全面下降，说明减少 barrier 和重复�
    重复 K/V loads 转向 grouped kernel 内部计算。
 4. V1g 的自适应 P128 在低 CTA 数长 context 上提升 1.018x–1.781x；当
    P256 CTA 数达到阈值后收益消失，因此不再继续缩小 partition。
-5. workspace 复用对 CUDA graph 和 engine integration 仍然必要，但不是当前
+5. workspace 复用对 CUDA graph integration 仍然必要，但不是当前
    B32/context8192 kernel 延迟的第一优化项。
+
+## mini-vLLM 实验接入
+
+V1g 已通过显式 `decode_attention_backend` 配置接入 mini-vLLM。默认值仍为
+`flash`；`cutlass` 只在 eager 模式运行，prefill 保持 FlashAttention，mixed
+batch 只替换 decode slice。ModelRunner 在模型初始化时检查 FP16、D=128、
+block_size=256 和合法 GQA；不满足契约时发出 warning，并把 effective backend
+记录为 `flash`。
+
+`bench.py` 的 JSON 新增 requested/effective backend，并在 phase stats 中增加
+decode-only step avg/P50/P90，便于相同 eager workload 对比 TPOT 与 decode
+step。backend 解析、纯 decode、mixed decode slice、phase metrics 和 CLI 测试为
+11/11；加入 ratio=2 及真实 Attention.decode 路由后 CUDA correctness 为
+11/11，新增 case 最大绝对误差 0.000096。
+
+目标权重位于 `/opt/models/Qwen3-30B-A3B-GPTQ-Int4`，但其配置为
+`Qwen3MoeForCausalLM`、`model_type=qwen3_moe` 和 GPTQ INT4。当前 mini-vLLM
+registry 只支持 dense `qwen3`/`llama`，loader 也不能把 GPTQ
+`qweight/qzeros/scales/g_idx` 装入现有 dense FP16 参数，因此不能用该目录运行
+本轮 `bench.py` A/B。`scripts/qwen3_gptq_smoke.py` 使用 upstream vLLM，
+不能验证 mini-vLLM 的 CUTLASS attention 接入。
+
+端到端数据需要一个兼容的 FP16 dense D=128 模型，或者先完成 Qwen3-MoE
+模型层、GPTQ loader 和 MoE kernels；本轮不伪造 TPOT/吞吐结果。
 
 ## 下一步
 
@@ -396,7 +420,8 @@ occupancy。V1d 的实际延迟仍全面下降，说明减少 barrier 和重复�
 4. 补充 BF16 路径；保持 FP32 online softmax 与 accumulation。
 5. 若后续平台开放权限，再用 Nsight Compute 对 V1c/V1d/V1e/V1f/V1g/下一版本采集
    achieved occupancy、DRAM throughput、L2 hit rate 和 warp stall reasons。
-6. 完成上述 microbenchmark 后，再决定 experimental engine switch。
+6. 完成固定 workload 的 Flash/CUTLASS 端到端 A/B 后冻结 V1g，转入 MoE
+   dispatch/combine 与 grouped GEMM。
 
 ## bound 分类
 

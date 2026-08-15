@@ -17,6 +17,7 @@ class Config:
     # enforce_eager is used to enforce eager execution for the model
     # which can be useful for debugging and profiling
     enforce_eager: bool = False
+    decode_attention_backend: str = "flash"
     hf_config: AutoConfig | None = None
     eos: int = -1
     kvcache_block_size: int = 256
@@ -26,6 +27,18 @@ class Config:
         assert os.path.isdir(self.model)
         assert self.kvcache_block_size % 256 == 0
         assert 1 <= self.tensor_parallel_size <= 8
+        if self.decode_attention_backend not in ("flash", "cutlass"):
+            raise ValueError(
+                "decode_attention_backend must be \"flash\" or \"cutlass\""
+            )
+        if (
+            self.decode_attention_backend == "cutlass"
+            and not self.enforce_eager
+        ):
+            raise ValueError(
+                "CUTLASS decode attention currently requires "
+                "enforce_eager=True"
+            )
         self.hf_config = AutoConfig.from_pretrained(self.model)
         self.max_model_len = min(self.max_model_len, self.hf_config.max_position_embeddings)
         assert self.max_num_batched_tokens >= self.max_model_len

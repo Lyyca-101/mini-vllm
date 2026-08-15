@@ -1,8 +1,10 @@
 import unittest
+from types import SimpleNamespace
 
 import torch
 
 from kernels.attention import paged_decode_attention_reference
+from nanovllm.layers.attention import Attention
 
 try:
     from kernels.attention.cutlass_paged_decode_loader import (
@@ -61,8 +63,21 @@ def make_cuda_case(
     "CUDA and the compiled CuTe kernel are required",
 )
 class CutlassPagedDecodeAttentionTest(unittest.TestCase):
-    def _run_case(self, context_lens, block_size, seed):
-        inputs = make_cuda_case(context_lens, block_size, seed)
+    def _run_case(
+        self,
+        context_lens,
+        block_size,
+        seed,
+        num_q_heads=32,
+        num_kv_heads=4,
+    ):
+        inputs = make_cuda_case(
+            context_lens,
+            block_size,
+            seed,
+            num_q_heads=num_q_heads,
+            num_kv_heads=num_kv_heads,
+        )
         expected = paged_decode_attention_reference(*inputs)
         actual = paged_decode_attention_cutlass(*inputs)
         error = (actual.to(torch.float32) - expected).abs()
@@ -92,6 +107,29 @@ class CutlassPagedDecodeAttentionTest(unittest.TestCase):
     def test_long_context_8192(self):
         self._run_case([8192], block_size=256, seed=20260819)
 
+    def test_attention_layer_cutlass_route(self):
+        inputs = make_cuda_case(
+            [512, 2048],
+            block_size=256,
+            seed=20260824,
+            num_q_heads=16,
+            num_kv_heads=8,
+        )
+        query, key_cache, value_cache, block_tables, context_lens = inputs
+        attention = Attention(16, 128, 128 ** -0.5, 8)
+        attention.decode_attention_backend = "cutlass"
+        context = SimpleNamespace(
+            block_tables=block_tables,
+            context_lens=context_lens,
+        )
+        expected = paged_decode_attention_reference(*inputs)
+        actual = attention.decode(
+            query, key_cache, value_cache, context
+        )
+        torch.testing.assert_close(
+            actual.to(torch.float32), expected, rtol=2e-2, atol=2e-2
+        )
+
     def test_shared_prefix_block(self):
         inputs = list(
             make_cuda_case([300, 400], block_size=256, seed=20260818)
@@ -104,6 +142,15 @@ class CutlassPagedDecodeAttentionTest(unittest.TestCase):
             expected,
             rtol=2e-2,
             atol=2e-2,
+        )
+
+    def test_qwen3_ratio_two_uses_generic_fallback(self):
+        self._run_case(
+            [512, 2048],
+            block_size=256,
+            seed=20260823,
+            num_q_heads=16,
+            num_kv_heads=8,
         )
 
     def test_non_qwen_gqa_ratio_uses_fallback(self):

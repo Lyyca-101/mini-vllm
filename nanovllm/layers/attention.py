@@ -7,6 +7,63 @@ from flash_attn import flash_attn_varlen_func, flash_attn_with_kvcache
 from nanovllm.utils.context import get_context
 
 
+DECODE_ATTENTION_BACKENDS = ("flash", "cutlass")
+
+
+def resolve_decode_attention_backend(
+    requested: str,
+    dtype: torch.dtype,
+    num_heads: int,
+    num_kv_heads: int,
+    head_dim: int,
+    block_size: int,
+) -> tuple[str, str | None]:
+    if requested not in DECODE_ATTENTION_BACKENDS:
+        raise ValueError(
+            f"decode_attention_backend must be one of "
+            f"{DECODE_ATTENTION_BACKENDS}, got {requested!r}"
+        )
+    if requested == "flash":
+        return requested, None
+
+    unsupported = []
+    if dtype != torch.float16:
+        unsupported.append(f"dtype={dtype}")
+    if head_dim != 128:
+        unsupported.append(f"head_dim={head_dim}")
+    if num_kv_heads <= 0 or num_heads % num_kv_heads != 0:
+        unsupported.append(
+            f"invalid GQA heads Hq={num_heads}, Hkv={num_kv_heads}"
+        )
+    if block_size != 256:
+        unsupported.append(f"block_size={block_size}")
+    if unsupported:
+        return "flash", ", ".join(unsupported)
+    return "cutlass", None
+
+
+def _cutlass_decode_attention(
+    query: torch.Tensor,
+    key_cache: torch.Tensor,
+    value_cache: torch.Tensor,
+    block_tables: torch.Tensor,
+    context_lens: torch.Tensor,
+    softmax_scale: float,
+) -> torch.Tensor:
+    from kernels.attention.cutlass_paged_decode_loader import (
+        _launch_paged_decode_attention_cutlass,
+    )
+
+    return _launch_paged_decode_attention_cutlass(
+        query,
+        key_cache,
+        value_cache,
+        block_tables,
+        context_lens,
+        softmax_scale,
+    )
+
+
 @triton.jit
 def store_kvcache_kernel(
     key_ptr,
@@ -54,7 +111,28 @@ class Attention(nn.Module):
         self.head_dim = head_dim
         self.scale = scale
         self.num_kv_heads = num_kv_heads
+        self.decode_attention_backend = "flash"
         self.k_cache = self.v_cache = torch.tensor([])
+
+    def decode(self, q, k_cache, v_cache, context):
+        if self.decode_attention_backend == "cutlass":
+            return _cutlass_decode_attention(
+                q,
+                k_cache,
+                v_cache,
+                context.block_tables,
+                context.context_lens,
+                self.scale,
+            )
+        return flash_attn_with_kvcache(
+            q.unsqueeze(1),
+            k_cache,
+            v_cache,
+            cache_seqlens=context.context_lens,
+            block_table=context.block_tables,
+            softmax_scale=self.scale,
+            causal=True,
+        ).squeeze(1)
 
     def forward(self, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor):
         context = get_context()
@@ -78,12 +156,8 @@ class Attention(nn.Module):
                                          max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k,
                                          softmax_scale=self.scale, causal=True, block_table=context.prefill_block_tables)
             q_d = q[P:]
-            o_d = flash_attn_with_kvcache(q_d.unsqueeze(1), k_cache, v_cache,
-                                           cache_seqlens=context.context_lens, block_table=context.block_tables,
-                                           softmax_scale=self.scale, causal=True)
-            o = torch.cat([o_p, o_d.squeeze(1)])
+            o_d = self.decode(q_d, k_cache, v_cache, context)
+            o = torch.cat([o_p, o_d])
         else:    # decode
-            o = flash_attn_with_kvcache(q.unsqueeze(1), k_cache, v_cache,
-                                        cache_seqlens=context.context_lens, block_table=context.block_tables,
-                                        softmax_scale=self.scale, causal=True)
+            o = self.decode(q, k_cache, v_cache, context)
         return o

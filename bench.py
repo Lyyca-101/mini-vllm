@@ -30,6 +30,7 @@ class BenchmarkConfig:
     seed: int = 0
     max_model_len: int = 4096
     enforce_eager: bool = False
+    decode_attention_backend: str = "flash"
     mixed_batch: bool = True
     json_out: str | None = None
     warmup: bool = True
@@ -75,6 +76,9 @@ def make_config_echo(config: BenchmarkConfig) -> dict[str, Any]:
         "max_model_len": config.max_model_len,
         "mixed_batch": config.mixed_batch,
         "enforce_eager": config.enforce_eager,
+        "decode_attention_backend_requested": (
+            config.decode_attention_backend
+        ),
         "ignore_eos": IGNORE_EOS,
         "warmup": config.warmup,
         "sync_step_timing": config.sync_step_timing,
@@ -164,6 +168,40 @@ def step_type(prefill_count: int, decode_count: int) -> str:
     return "empty"
 
 
+def make_phase_stats(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    decode_step_times = [
+        step["step_time_s"]
+        for step in steps
+        if step["step_type"] == "decode"
+    ]
+    return {
+        "prefill_tokens": sum(
+            step["prefill_token_count"] for step in steps
+        ),
+        "decode_tokens": sum(
+            step["decode_token_count"] for step in steps
+        ),
+        "prefill_only_wall_time_s": sum(
+            step["step_time_s"]
+            for step in steps
+            if step["step_type"] == "prefill"
+        ),
+        "decode_only_wall_time_s": sum(
+            step["step_time_s"]
+            for step in steps
+            if step["step_type"] == "decode"
+        ),
+        "mixed_wall_time_s": sum(
+            step["step_time_s"]
+            for step in steps
+            if step["step_type"] == "mixed"
+        ),
+        "decode_step_time_avg_s": avg(decode_step_times),
+        "decode_step_time_p50_s": percentile(decode_step_times, 50),
+        "decode_step_time_p90_s": percentile(decode_step_times, 90),
+    }
+
+
 def finish_reason(seq, eos_token_id: int | None, planned_output_tokens: int) -> str:
     actual_output_tokens = len(seq.completion_token_ids)
     if actual_output_tokens >= planned_output_tokens:
@@ -207,7 +245,12 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
     owns_llm = llm is None
     if llm is None:
         model_path = expand_model_path(config.model)
-        llm = LLM(model_path, enforce_eager=config.enforce_eager, max_model_len=config.max_model_len)
+        llm = LLM(
+            model_path,
+            enforce_eager=config.enforce_eager,
+            max_model_len=config.max_model_len,
+            decode_attention_backend=config.decode_attention_backend,
+        )
     try:
         if not hasattr(llm.scheduler, "mixed_batch"):
             raise RuntimeError("Scheduler does not expose mixed_batch; cannot honor --mixed-batch/--no-mixed-batch")
@@ -331,16 +374,16 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
         tpots = [r["tpot_s"] for r in requests if r["tpot_s"] is not None]
         step_times = [s["step_time_s"] for s in steps]
 
-        phase_stats = {
-            "prefill_tokens": sum(s["prefill_token_count"] for s in steps),
-            "decode_tokens": sum(s["decode_token_count"] for s in steps),
-            "prefill_only_wall_time_s": sum(s["step_time_s"] for s in steps if s["step_type"] == "prefill"),
-            "decode_only_wall_time_s": sum(s["step_time_s"] for s in steps if s["step_type"] == "decode"),
-            "mixed_wall_time_s": sum(s["step_time_s"] for s in steps if s["step_type"] == "mixed"),
-        }
+        phase_stats = make_phase_stats(steps)
 
+        config_echo = make_config_echo(config)
+        config_echo["decode_attention_backend_effective"] = getattr(
+            llm.model_runner,
+            "decode_attention_backend",
+            config.decode_attention_backend,
+        )
         result = {
-            "config": make_config_echo(config),
+            "config": config_echo,
             "workload": {
                 "request_count": request_count,
                 "input_tokens_total": input_tokens_total,
@@ -444,6 +487,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-model-len", type=int, default=4096)
     parser.add_argument("--enforce-eager", action="store_true")
+    parser.add_argument(
+        "--decode-attention-backend",
+        choices=("flash", "cutlass"),
+        default="flash",
+    )
     parser.add_argument("--mixed-batch", dest="mixed_batch", action="store_true", default=True)
     parser.add_argument("--no-mixed-batch", dest="mixed_batch", action="store_false")
     parser.add_argument("--json-out", default=None)

@@ -1,4 +1,5 @@
 import pickle
+import warnings
 import torch
 import torch.distributed as dist
 from multiprocessing.synchronize import Event
@@ -9,6 +10,10 @@ from nanovllm.engine.sequence import Sequence
 from nanovllm.models.qwen3 import Qwen3ForCausalLM
 from nanovllm.models.llama import LlamaForCausalLM
 from nanovllm.layers.sampler import Sampler
+from nanovllm.layers.attention import (
+    Attention,
+    resolve_decode_attention_backend,
+)
 from nanovllm.utils.context import set_context, get_context, reset_context
 from nanovllm.utils.loader import load_model
 
@@ -37,7 +42,36 @@ class ModelRunner:
         model_type = hf_config.model_type
         if model_type not in MODEL_REGISTRY:
             raise ValueError(f"Unsupported model_type: {model_type}. Supported: {list(MODEL_REGISTRY.keys())}")
+        head_dim = getattr(
+            hf_config,
+            "head_dim",
+            hf_config.hidden_size // hf_config.num_attention_heads,
+        )
+        self.decode_attention_backend_requested = (
+            config.decode_attention_backend
+        )
+        self.decode_attention_backend, fallback_reason = (
+            resolve_decode_attention_backend(
+                config.decode_attention_backend,
+                hf_config.torch_dtype,
+                hf_config.num_attention_heads,
+                hf_config.num_key_value_heads,
+                head_dim,
+                self.block_size,
+            )
+        )
+        if fallback_reason is not None and rank == 0:
+            warnings.warn(
+                "CUTLASS decode attention is unsupported for "
+                f"{fallback_reason}; falling back to FlashAttention.",
+                stacklevel=2,
+            )
         self.model = MODEL_REGISTRY[model_type](hf_config)
+        for module in self.model.modules():
+            if isinstance(module, Attention):
+                module.decode_attention_backend = (
+                    self.decode_attention_backend
+                )
         load_model(self.model, config.model)
         self.sampler = Sampler()
         self.warmup_model()

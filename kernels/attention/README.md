@@ -68,3 +68,41 @@ OMP_NUM_THREADS=1 \
   --bench-iters 100 \
   --json-out /tmp/paged_decode_attention.json
 ~~~
+
+## mini-vLLM 实验接入
+
+`Config.decode_attention_backend` 和 `bench.py --decode-attention-backend`
+提供 `flash`（默认）与 `cutlass` 两种 decode backend。CUTLASS 首版只在
+eager 模式启用；prefill 始终保留 FlashAttention，mixed batch 也只替换 decode
+子段。当前安全契约为 FP16、head_dim=128、block_size=256 且 Hq 可被 Hkv
+整除。不满足时会警告并回退 FlashAttention。
+
+现有 `/opt/models/Qwen3-30B-A3B-GPTQ-Int4` 是 `qwen3_moe` + GPTQ
+checkpoint；当前 mini-vLLM 尚无对应 MoE 模型层和 GPTQ loader，不能直接用于
+下面的 A/B。upstream vLLM smoke test 也不会经过此实验 backend。
+
+使用相同 eager workload 做端到端 A/B：
+
+~~~bash
+/root/miniconda3/bin/python -B bench.py \
+  --model <MODEL_PATH> \
+  --enforce-eager \
+  --decode-attention-backend flash \
+  --num-seqs 32 --input-len 512 --output-len 128 \
+  --no-mixed-batch \
+  --json-out /tmp/paged_decode_e2e_flash.json
+
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
+CUTLASS_PAGED_ATTN_OPT=3 \
+/root/miniconda3/bin/python -B bench.py \
+  --model <MODEL_PATH> \
+  --enforce-eager \
+  --decode-attention-backend cutlass \
+  --num-seqs 32 --input-len 512 --output-len 128 \
+  --no-mixed-batch \
+  --json-out /tmp/paged_decode_e2e_cutlass.json
+~~~
+
+结构化结果同时记录 requested/effective backend，以及 decode-only step 的
+avg/P50/P90；对比时主要查看 TPOT、output tokens/s 和 decode step P50。
