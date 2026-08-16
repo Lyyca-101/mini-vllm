@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import torch
+import torch.nn.functional as F
 
 from kernels.quant_gemm.gptq_reference import dequantize_gptq_reference
 
@@ -128,4 +129,84 @@ def _grouped_w4a16_reference_unchecked(
     return torch.cat(outputs, dim=0)
 
 
-__all__ = ["grouped_w4a16_reference"]
+def _grouped_w4a16_expert_reference_unchecked(
+    hidden_states: torch.Tensor,
+    gate_weights: tuple[torch.Tensor, ...],
+    up_weights: tuple[torch.Tensor, ...],
+    down_weights: tuple[torch.Tensor, ...],
+    expert_offsets: list[int],
+) -> torch.Tensor:
+    """Run the validated full expert MLP with an FP16 intermediate."""
+    gate = _grouped_w4a16_reference_unchecked(
+        hidden_states,
+        *gate_weights,
+        expert_offsets,
+    )
+    up = _grouped_w4a16_reference_unchecked(
+        hidden_states,
+        *up_weights,
+        expert_offsets,
+    )
+    intermediate = (F.silu(gate) * up).to(torch.float16)
+    return _grouped_w4a16_reference_unchecked(
+        intermediate,
+        *down_weights,
+        expert_offsets,
+    )
+
+
+def grouped_w4a16_expert_reference(
+    hidden_states: torch.Tensor,
+    gate_weights: tuple[torch.Tensor, ...],
+    up_weights: tuple[torch.Tensor, ...],
+    down_weights: tuple[torch.Tensor, ...],
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Run a correctness-first Qwen3-MoE expert MLP reference."""
+    for name, weights in (
+        ("gate_weights", gate_weights),
+        ("up_weights", up_weights),
+        ("down_weights", down_weights),
+    ):
+        if len(weights) != 4:
+            raise ValueError(
+                f"{name} must contain qweight, qzeros, scales, and g_idx"
+            )
+
+    offsets = _validate_grouped_w4a16_inputs(
+        hidden_states,
+        *gate_weights,
+        expert_offsets,
+    )
+    _validate_grouped_w4a16_inputs(
+        hidden_states,
+        *up_weights,
+        expert_offsets,
+    )
+    intermediate_shape = (
+        hidden_states.shape[0],
+        gate_weights[2].shape[2],
+    )
+    intermediate = torch.empty(
+        intermediate_shape,
+        dtype=torch.float16,
+        device=hidden_states.device,
+    )
+    _validate_grouped_w4a16_inputs(
+        intermediate,
+        *down_weights,
+        expert_offsets,
+    )
+    return _grouped_w4a16_expert_reference_unchecked(
+        hidden_states,
+        gate_weights,
+        up_weights,
+        down_weights,
+        offsets,
+    )
+
+
+__all__ = [
+    "grouped_w4a16_expert_reference",
+    "grouped_w4a16_reference",
+]

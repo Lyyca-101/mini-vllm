@@ -5,6 +5,8 @@
 //   down:    K=768,  N=2048, G=6
 // Inputs are FP16 activations/scales plus legacy GPTQ INT4 weights with group
 // size 128 and canonical g_idx (desc_act=false). Outputs accumulate to FP32.
+// A vectorized SwiGLU stage consumes FP32 gate/up outputs and emits the FP16
+// intermediate required by the down projection.
 //
 // The packed layout and (raw_zero + 1) rule match quant_gemm/cutlass_w4a16.cu.
 // A metadata kernel builds expert tile-prefix offsets entirely on the GPU.
@@ -33,6 +35,7 @@ constexpr int kBlockM = 64;
 constexpr int kBlockN = 64;
 constexpr int kBlockK = 128;
 constexpr int kThreads = 128;
+constexpr int kSwiGLUThreads = 256;
 
 using TiledMma = cute::TiledMMA<
     cute::MMA_Atom<cute::SM80_16x8x16_F32F16F16F32_TN>,
@@ -268,6 +271,32 @@ __global__ void grouped_w4a16_kernel(
     }
   }
 }
+__device__ __forceinline__ float silu(float value) {
+  return value / (1.0f + __expf(-value));
+}
+
+__global__ void moe_swiglu_kernel(
+    const float* __restrict__ gate_ptr,
+    const float* __restrict__ up_ptr,
+    __half* __restrict__ output_ptr,
+    int64_t vectors) {
+  const int64_t vector =
+      static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (vector >= vectors) {
+    return;
+  }
+
+  const float4 gate = reinterpret_cast<const float4*>(gate_ptr)[vector];
+  const float4 up = reinterpret_cast<const float4*>(up_ptr)[vector];
+  __half2* output = reinterpret_cast<__half2*>(output_ptr);
+  output[vector * 2] = __floats2half2_rn(
+      silu(gate.x) * up.x,
+      silu(gate.y) * up.y);
+  output[vector * 2 + 1] = __floats2half2_rn(
+      silu(gate.z) * up.z,
+      silu(gate.w) * up.w);
+}
+
 
 template <bool kPredequantized, int kInputSize, int kOutputSize>
 void launch_grouped_w4a16(
@@ -375,4 +404,19 @@ extern "C" void cutlass_grouped_w4a16_predequantized_launch(
       output_ptr,
       assignments,
       stream);
+}
+
+extern "C" void cutlass_moe_swiglu_launch(
+    const float* gate_ptr,
+    const float* up_ptr,
+    void* output_ptr,
+    int64_t elements,
+    void* stream_ptr) {
+  auto stream = static_cast<cudaStream_t>(stream_ptr);
+  const int64_t vectors = elements / 4;
+  const int64_t blocks =
+      (vectors + kSwiGLUThreads - 1) / kSwiGLUThreads;
+  moe_swiglu_kernel<<<
+      static_cast<unsigned>(blocks), kSwiGLUThreads, 0, stream>>>(
+      gate_ptr, up_ptr, static_cast<__half*>(output_ptr), vectors);
 }

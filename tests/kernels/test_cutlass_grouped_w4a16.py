@@ -1,6 +1,7 @@
 import unittest
 
 import torch
+import torch.nn.functional as F
 
 from kernels.moe import (
     QWEN3_MOE_EXPERTS,
@@ -8,6 +9,9 @@ from kernels.moe import (
     QWEN3_MOE_INTERMEDIATE_SIZE,
     cutlass_grouped_w4a16,
     cutlass_grouped_w4a16_down,
+    cutlass_grouped_w4a16_expert,
+    cutlass_moe_swiglu,
+    grouped_w4a16_expert_reference,
     grouped_w4a16_reference,
 )
 
@@ -176,6 +180,103 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
             rtol=2e-2,
             atol=2e-2,
         )
+
+    def test_full_expert_compute_matches_reference(self):
+        gate_weights = self._make_weights(20260824)
+        up_weights = self._make_weights(20260825)
+        down_weights = self._make_weights(
+            20260826,
+            input_size=QWEN3_MOE_INTERMEDIATE_SIZE,
+            output_size=QWEN3_MOE_HIDDEN_SIZE,
+        )
+        counts = torch.zeros(QWEN3_MOE_EXPERTS, dtype=torch.int32)
+        counts[3] = 8
+        counts[100] = 3
+        expert_offsets = torch.zeros(
+            QWEN3_MOE_EXPERTS + 1,
+            dtype=torch.int32,
+            device="cuda",
+        )
+        expert_offsets[1:] = counts.cumsum(0).cuda()
+        hidden_states = torch.randn(
+            (11, QWEN3_MOE_HIDDEN_SIZE),
+            dtype=torch.float16,
+            device="cuda",
+            generator=torch.Generator(device="cuda").manual_seed(20260827),
+        )
+        hidden_states.mul_(0.25)
+
+        expected = grouped_w4a16_expert_reference(
+            hidden_states,
+            gate_weights,
+            up_weights,
+            down_weights,
+            expert_offsets,
+        )
+        actual = cutlass_grouped_w4a16_expert(
+            hidden_states,
+            gate_weights,
+            up_weights,
+            down_weights,
+            expert_offsets,
+        )
+        torch.cuda.synchronize()
+        error = (actual - expected).abs()
+        print(
+            "grouped_w4a16 full expert compute: "
+            f"max_error={error.max().item():.6f}, "
+            f"mean_error={error.mean().item():.6f}"
+        )
+        self.assertEqual(
+            actual.shape,
+            (11, QWEN3_MOE_HIDDEN_SIZE),
+        )
+        self.assertEqual(actual.dtype, torch.float32)
+        torch.testing.assert_close(
+            actual,
+            expected,
+            rtol=2e-2,
+            atol=2e-2,
+        )
+
+    def test_swiglu_matches_torch_and_returns_float16(self):
+        generator = torch.Generator(device="cuda").manual_seed(20260823)
+        gate = torch.randn(
+            (65, QWEN3_MOE_INTERMEDIATE_SIZE),
+            dtype=torch.float32,
+            device="cuda",
+            generator=generator,
+        )
+        up = torch.randn(
+            gate.shape,
+            dtype=torch.float32,
+            device="cuda",
+            generator=generator,
+        )
+
+        expected = (F.silu(gate) * up).to(torch.float16)
+        actual = cutlass_moe_swiglu(gate, up)
+        torch.cuda.synchronize()
+        error = (actual.float() - expected.float()).abs()
+        print(
+            "moe_swiglu FP32-to-FP16: "
+            f"max_error={error.max().item():.6f}, "
+            f"mean_error={error.mean().item():.6f}"
+        )
+        self.assertEqual(actual.shape, gate.shape)
+        self.assertEqual(actual.dtype, torch.float16)
+        torch.testing.assert_close(
+            actual,
+            expected,
+            rtol=2e-3,
+            atol=2e-3,
+        )
+
+        with self.assertRaisesRegex(ValueError, "CUDA"):
+            cutlass_moe_swiglu(
+                torch.zeros((1, QWEN3_MOE_INTERMEDIATE_SIZE)),
+                torch.zeros((1, QWEN3_MOE_INTERMEDIATE_SIZE)),
+            )
 
     def test_cpu_input_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "CUDA"):

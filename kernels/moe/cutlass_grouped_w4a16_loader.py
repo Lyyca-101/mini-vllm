@@ -106,6 +106,15 @@ def _launch_cutlass_grouped_w4a16_down(
         )
 
 
+def _launch_cutlass_moe_swiglu(
+    gate: torch.Tensor,
+    up: torch.Tensor,
+) -> torch.Tensor:
+    """Launch validated contiguous FP32 gate/up tensors."""
+    with torch.cuda.device(gate.device):
+        return _get_module().moe_swiglu(gate, up)
+
+
 def _launch_cutlass_grouped_w4a16_predequantized(
     hidden_states: torch.Tensor,
     predequantized_weights: torch.Tensor,
@@ -263,7 +272,99 @@ def cutlass_grouped_w4a16_down(
     )
 
 
+def cutlass_moe_swiglu(
+    gate: torch.Tensor,
+    up: torch.Tensor,
+) -> torch.Tensor:
+    """Apply SwiGLU to FP32 gate/up outputs and return FP16."""
+    if not gate.is_cuda or not up.is_cuda:
+        raise ValueError("gate and up must be CUDA tensors")
+    if gate.ndim != 2 or up.ndim != 2:
+        raise ValueError("gate and up must be 2-D [assignments, 768]")
+    if gate.shape != up.shape:
+        raise ValueError("gate and up must have the same shape")
+    if gate.shape[1] != QWEN3_MOE_INTERMEDIATE_SIZE:
+        raise ValueError(
+            "SwiGLU requires gate/up N="
+            f"{QWEN3_MOE_INTERMEDIATE_SIZE}"
+        )
+    if gate.dtype != torch.float32 or up.dtype != torch.float32:
+        raise TypeError("gate and up must be float32")
+    if gate.device != up.device:
+        raise ValueError("gate and up must be on the same CUDA device")
+    if gate.numel() == 0:
+        raise ValueError("gate and up must be non-empty")
+    return _launch_cutlass_moe_swiglu(
+        gate.contiguous(),
+        up.contiguous(),
+    )
+
+
+def _launch_cutlass_grouped_w4a16_expert(
+    hidden_states: torch.Tensor,
+    gate_weights: tuple[torch.Tensor, ...],
+    up_weights: tuple[torch.Tensor, ...],
+    down_weights: tuple[torch.Tensor, ...],
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Launch the four-stage grouped expert compute path."""
+    gate = _launch_cutlass_grouped_w4a16(
+        hidden_states,
+        *gate_weights,
+        expert_offsets,
+    )
+    up = _launch_cutlass_grouped_w4a16(
+        hidden_states,
+        *up_weights,
+        expert_offsets,
+    )
+    intermediate = _launch_cutlass_moe_swiglu(gate, up)
+    return _launch_cutlass_grouped_w4a16_down(
+        intermediate,
+        *down_weights,
+        expert_offsets,
+    )
+
+
+def cutlass_grouped_w4a16_expert(
+    hidden_states: torch.Tensor,
+    gate_weights: tuple[torch.Tensor, ...],
+    up_weights: tuple[torch.Tensor, ...],
+    down_weights: tuple[torch.Tensor, ...],
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Run gate/up, SwiGLU, and down for grouped Qwen3-MoE tokens."""
+    for name, weights in (
+        ("gate_weights", gate_weights),
+        ("up_weights", up_weights),
+        ("down_weights", down_weights),
+    ):
+        if len(weights) != 4:
+            raise ValueError(
+                f"{name} must contain qweight, qzeros, scales, and g_idx"
+            )
+
+    gate = cutlass_grouped_w4a16(
+        hidden_states,
+        *gate_weights,
+        expert_offsets,
+    )
+    up = cutlass_grouped_w4a16(
+        hidden_states,
+        *up_weights,
+        expert_offsets,
+    )
+    intermediate = cutlass_moe_swiglu(gate, up)
+    return cutlass_grouped_w4a16_down(
+        intermediate,
+        *down_weights,
+        expert_offsets,
+    )
+
+
 __all__ = [
     "cutlass_grouped_w4a16",
     "cutlass_grouped_w4a16_down",
+    "cutlass_grouped_w4a16_expert",
+    "cutlass_moe_swiglu",
 ]

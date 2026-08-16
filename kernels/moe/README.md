@@ -88,10 +88,9 @@ W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N
   在每个 K tile 内复用。
 - 使用 SM80 `m16n8k16` tensor-core MMA，FP32 accumulate/output。
 - activation 通过单 stage `cp.async` 写入 shared memory，并与当前 K tile 的
+  zero/scale 读取及 INT4 dequant 重叠；不增加 shared-memory footprint。
 - down 固定 `E=128,K=768,N=2048,group_size=128`，对应真实 checkpoint 的
   `down_proj` GPTQ 权重；调度、在线反量化和 MMA 路径与 gate/up 共用。
-
-  zero/scale 读取及 INT4 dequant 重叠；不增加 shared-memory footprint。
 
 benchmark 的显式 `predequantized` phase 复用同一 scheduler/MMA，从离线
 `[E,N,K]` FP16 权重加载，用于判断在线 dequant 与额外权重流量的取舍；它不是
@@ -102,6 +101,7 @@ benchmark 的显式 `predequantized` phase 复用同一 scheduler/MMA，从离�
 ```bash
 /root/miniconda3/bin/python -B \
   -m unittest tests.kernels.test_cutlass_grouped_w4a16 -v
+```
 
 运行 Down Projection benchmark：
 
@@ -110,4 +110,13 @@ benchmark 的显式 `predequantized` phase 复用同一 scheduler/MMA，从离�
   benchmarks/kernel_bench/bench_moe_grouped_w4a16.py \
   --projection down --list-cases
 ```
+
+完整 Expert Compute V0 依次执行 grouped gate、grouped up、vectorized CUDA
+SwiGLU 和 grouped down。gate/up 与 down 均输出 FP32，SwiGLU 将中间值转换为
+FP16 以满足 down 输入契约。完整路径包含 3 个 metadata kernel、3 个 grouped
+W4A16 主 kernel 和 1 个 SwiGLU kernel。
+
+```bash
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_expert_compute.py --list-cases
 ```

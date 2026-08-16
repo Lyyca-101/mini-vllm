@@ -40,6 +40,13 @@ extern "C" void cutlass_grouped_w4a16_down_launch(
     int64_t assignments,
     void* stream_ptr);
 
+extern "C" void cutlass_moe_swiglu_launch(
+    const float* gate_ptr,
+    const float* up_ptr,
+    void* output_ptr,
+    int64_t elements,
+    void* stream_ptr);
+
 extern "C" void cutlass_grouped_w4a16_predequantized_launch(
     const void* hidden_states_ptr,
     const void* predequantized_weight_ptr,
@@ -230,6 +237,48 @@ torch::Tensor cutlass_grouped_w4a16_down_op(
   return output;
 }
 
+torch::Tensor cutlass_moe_swiglu_op(
+    torch::Tensor gate,
+    torch::Tensor up) {
+  TORCH_CHECK(gate.is_cuda() && up.is_cuda(), "inputs must be CUDA tensors");
+  TORCH_CHECK(
+      gate.dim() == 2 && up.dim() == 2,
+      "gate and up must be 2-D [assignments, 768]");
+  TORCH_CHECK(
+      gate.sizes() == up.sizes(),
+      "gate and up must have the same shape");
+  TORCH_CHECK(
+      gate.size(1) == kOutputSize,
+      "SwiGLU requires gate/up N=768");
+  TORCH_CHECK(
+      gate.scalar_type() == at::kFloat &&
+          up.scalar_type() == at::kFloat,
+      "gate and up must be float32");
+  TORCH_CHECK(
+      gate.device() == up.device(),
+      "gate and up must be on the same CUDA device");
+  TORCH_CHECK(
+      gate.is_contiguous() && up.is_contiguous(),
+      "gate and up must be contiguous");
+
+  const int64_t elements = gate.numel();
+  TORCH_CHECK(elements > 0, "gate and up must be non-empty");
+  TORCH_CHECK(
+      elements % 4 == 0,
+      "SwiGLU element count must be divisible by four");
+  auto output = torch::empty(
+      gate.sizes(), gate.options().dtype(at::kHalf));
+  void* stream = static_cast<void*>(
+      c10::cuda::getCurrentCUDAStream().stream());
+  cutlass_moe_swiglu_launch(
+      gate.data_ptr<float>(),
+      up.data_ptr<float>(),
+      output.data_ptr(),
+      elements,
+      stream);
+  return output;
+}
+
 torch::Tensor cutlass_grouped_w4a16_predequantized_op(
     torch::Tensor hidden_states,
     torch::Tensor predequantized_weights,
@@ -308,4 +357,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
       "grouped_w4a16_predequantized",
       &cutlass_grouped_w4a16_predequantized_op,
       "Qwen3-MoE grouped pre-dequantized ablation (CUDA)");
+  module.def(
+      "moe_swiglu",
+      &cutlass_moe_swiglu_op,
+      "Qwen3-MoE FP32 gate/up to FP16 SwiGLU (CUDA)");
 }

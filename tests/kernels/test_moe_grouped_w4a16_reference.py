@@ -1,8 +1,12 @@
 import unittest
 
 import torch
+import torch.nn.functional as F
 
-from kernels.moe import grouped_w4a16_reference
+from kernels.moe import (
+    grouped_w4a16_expert_reference,
+    grouped_w4a16_reference,
+)
 from kernels.quant_gemm import w4a16_linear_reference
 
 
@@ -100,6 +104,67 @@ class GroupedW4A16ReferenceTest(unittest.TestCase):
         )
 
         self.assertEqual(actual.shape, (5, output_size))
+        self.assertEqual(actual.dtype, torch.float32)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+    def test_full_expert_matches_independent_per_expert_reference(self):
+        experts = 3
+        hidden_size = 16
+        intermediate_size = 24
+        gate_weights = _make_quantized_experts(
+            experts,
+            hidden_size,
+            intermediate_size,
+            4,
+        )
+        up_weights = _make_quantized_experts(
+            experts,
+            hidden_size,
+            intermediate_size,
+            4,
+        )
+        down_weights = _make_quantized_experts(
+            experts,
+            intermediate_size,
+            hidden_size,
+            3,
+        )
+        hidden_states = torch.randn(
+            (5, hidden_size),
+            dtype=torch.float16,
+            generator=torch.Generator().manual_seed(20260828),
+        )
+        expert_offsets = torch.tensor([0, 2, 2, 5], dtype=torch.int32)
+
+        actual = grouped_w4a16_expert_reference(
+            hidden_states,
+            gate_weights,
+            up_weights,
+            down_weights,
+            expert_offsets,
+        )
+        expected_parts = []
+        for expert, (start, end) in enumerate(
+            zip(expert_offsets[:-1], expert_offsets[1:])
+        ):
+            gate = w4a16_linear_reference(
+                hidden_states[start:end],
+                *(weights[expert] for weights in gate_weights),
+            )
+            up = w4a16_linear_reference(
+                hidden_states[start:end],
+                *(weights[expert] for weights in up_weights),
+            )
+            intermediate = (F.silu(gate) * up).to(torch.float16)
+            expected_parts.append(
+                w4a16_linear_reference(
+                    intermediate,
+                    *(weights[expert] for weights in down_weights),
+                )
+            )
+        expected = torch.cat(expected_parts)
+
+        self.assertEqual(actual.shape, (5, hidden_size))
         self.assertEqual(actual.dtype, torch.float32)
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
 

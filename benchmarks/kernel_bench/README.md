@@ -192,3 +192,30 @@ OMP_NUM_THREADS=1 \
 `bandwidth_gb_per_s` 保持 `null`；没有 NCU counters 时不从 packed tensor
 shape 推断实际 DRAM 流量。除原 token throughput 外，结果同时记录 assignment
 throughput、active experts、expert token range 和相对 FP32 oracle 的误差。
+
+## MoE Expert Compute
+
+`bench_moe_expert_compute.py` 将 gate、up、SwiGLU 和 down 串成完整的
+Qwen3-30B-A3B expert MLP，并分别计时：
+
+- `per_expert_full`：逐 active expert 执行三次 dense W4A16。
+- `gate_up`：两次 grouped W4A16 projection。
+- `swiglu`：FP32 gate/up 到 FP16 intermediate 的 vectorized CUDA kernel。
+- `down`：grouped W4A16 down projection。
+- `full`：上述 grouped 路径的完整 7 次 CUDA launch。
+
+```bash
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
+OMP_NUM_THREADS=1 \
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_expert_compute.py \
+  --phase per_expert_full gate_up swiglu down full \
+  --warmup-iters 20 \
+  --bench-iters 100 \
+  --json-out docs/kernel_notes/results/moe_expert_compute_v0_a800.json
+```
+
+完整 8-case grid 在计时前逐阶段进行 correctness comparison。结果记录原
+token/assignment throughput、三次 projection 的 TFLOPS、expert token range
+和误差；SwiGLU 的 TFLOPS 与所有阶段的 bandwidth 保持 `null`。

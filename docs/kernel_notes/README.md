@@ -15,6 +15,8 @@ profiling 结论。性能数字只有在输入 shape、GPU 和测量方法完整
 - `moe_grouped_w4a16_cutlass_v2.md`：单 stage cp.async activation/dequant
   overlap 的 A800 对照结果。
 - `moe_grouped_w4a16_predequant_ablation.md`：同一 CuTe MMA 路径下 fused
+  INT4 与预反量化 FP16 weight staging 的 A800 消融。
 - `moe_grouped_w4a16_down_cutlass_v0.md`：Expert Down Projection
   `K=768,N=2048` 的正确性与 A800 基线。
-  INT4 与预反量化 FP16 weight staging 的 A800 消融。
+- `moe_expert_compute_cutlass_v0.md`：完整 gate/up、SwiGLU、down Expert
+  Compute 的分阶段 A800 基线。
