@@ -42,7 +42,7 @@ GROUP_SIZE = 128
 ROUTING_DISTRIBUTIONS = ("uniform", "skewed")
 PHASE_KERNEL_NAMES = {
     "per_expert": "cutlass_per_expert_w4a16_v0",
-    "grouped": "cutlass_moe_grouped_w4a16_v0",
+    "grouped": "cutlass_moe_grouped_w4a16_v1",
 }
 
 REQUIRED_RESULT_FIELDS = {

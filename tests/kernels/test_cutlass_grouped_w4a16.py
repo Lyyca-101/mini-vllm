@@ -105,6 +105,18 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
             atol=2e-2,
         )
 
+        noncanonical_g_idx = g_idx.clone()
+        noncanonical_g_idx[3, 0] = 1
+        with self.assertRaisesRegex(ValueError, "desc_act=false"):
+            cutlass_grouped_w4a16(
+                hidden_states,
+                qweight,
+                qzeros,
+                scales,
+                noncanonical_g_idx,
+                expert_offsets,
+            )
+
     def test_cpu_input_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "CUDA"):
             cutlass_grouped_w4a16(

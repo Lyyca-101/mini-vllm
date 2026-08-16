@@ -106,29 +106,42 @@ def cutlass_grouped_w4a16(
         expert_offsets,
     )
     if hidden_states.dtype != torch.float16:
-        raise TypeError("grouped W4A16 V0 requires float16 hidden states")
+        raise TypeError("grouped W4A16 V1 requires float16 hidden states")
     if scales.dtype != torch.float16:
-        raise TypeError("grouped W4A16 V0 requires float16 scales")
+        raise TypeError("grouped W4A16 V1 requires float16 scales")
 
     experts, groups, output_size = scales.shape
     input_size = hidden_states.shape[1]
     if experts != QWEN3_MOE_EXPERTS:
         raise ValueError(
-            f"grouped W4A16 V0 requires {QWEN3_MOE_EXPERTS} experts"
+            f"grouped W4A16 V1 requires {QWEN3_MOE_EXPERTS} experts"
         )
     if input_size != QWEN3_MOE_HIDDEN_SIZE:
         raise ValueError(
-            f"grouped W4A16 V0 requires K={QWEN3_MOE_HIDDEN_SIZE}"
+            f"grouped W4A16 V1 requires K={QWEN3_MOE_HIDDEN_SIZE}"
         )
     if output_size != QWEN3_MOE_INTERMEDIATE_SIZE:
         raise ValueError(
-            f"grouped W4A16 V0 requires N={QWEN3_MOE_INTERMEDIATE_SIZE}"
+            f"grouped W4A16 V1 requires N={QWEN3_MOE_INTERMEDIATE_SIZE}"
         )
     expected_groups = input_size // _QWEN3_GROUP_SIZE
     if groups != expected_groups:
         raise ValueError(
-            "grouped W4A16 V0 requires group_size=128, "
+            "grouped W4A16 V1 requires group_size=128, "
             f"so G must be {expected_groups}"
+        )
+
+    canonical_g_idx = (
+        torch.arange(
+            input_size,
+            dtype=g_idx.dtype,
+            device=g_idx.device,
+        )
+        // _QWEN3_GROUP_SIZE
+    ).expand(experts, -1)
+    if not torch.equal(g_idx, canonical_g_idx):
+        raise ValueError(
+            "grouped W4A16 V1 requires desc_act=false canonical g_idx"
         )
 
     if g_idx.dtype == torch.int64:
