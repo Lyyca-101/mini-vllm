@@ -75,7 +75,7 @@ MLP。独立入口为：
 和 `g_idx [E,K]`。它逐 expert 反量化并执行 FP32 matmul，是后续 grouped
 W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N=768`。
 
-`cutlass_grouped_w4a16.cu` 是该 gate/up 形状的 CuTe V1：
+`cutlass_grouped_w4a16.cu` 是该 gate/up 形状的 CuTe V2：
 
 - 固定 `E=128,K=2048,N=768,group_size=128`，FP16 activation/scale 和
   legacy GPTQ INT4 packed weight。
@@ -85,8 +85,9 @@ W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N
   Python 公开入口会显式校验该契约。
 - fused packed-word unpack/dequant，不物化完整 FP16 expert weight；zero/scale
   在每个 K tile 内复用。
-- 使用 SM80 `m16n8k16` tensor-core MMA，FP32 accumulate/output；下一步候选是
-  异步、双缓冲 shared-memory staging。
+- 使用 SM80 `m16n8k16` tensor-core MMA，FP32 accumulate/output。
+- activation 通过单 stage `cp.async` 写入 shared memory，并与当前 K tile 的
+  zero/scale 读取及 INT4 dequant 重叠；不增加 shared-memory footprint。
 
 benchmark 的显式 `predequantized` phase 复用同一 scheduler/MMA，从离线
 `[E,N,K]` FP16 权重加载，用于判断在线 dequant 与额外权重流量的取舍；它不是

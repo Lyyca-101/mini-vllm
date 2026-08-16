@@ -1,6 +1,6 @@
 // CuTe SM80 tensor-core grouped W4A16 GEMM for Qwen3 gate/up projections.
 //
-// Fixed V1 contract:
+// Fixed V2 contract:
 //   hidden_states  [assignments, 2048] FP16, stably grouped by expert
 //   qweight        [128, 256, 768]      legacy GPTQ INT4 packed along K
 //   qzeros         [128, 16, 96]        legacy GPTQ zero packed along N
@@ -14,13 +14,14 @@
 // Main-kernel CTAs use a flat tile id and binary-search that prefix, avoiding
 // both a device-to-host offsets sync and a max-M launch for every expert.
 //
-// V1 keeps V0's scheduler and fused GPTQ dequantization, but replaces the
-// scalar CUDA-core inner product with SM80 m16n8k16 tensor-core MMA. Global to
-// shared-memory staging remains synchronous and is a follow-up optimization.
+// V2 keeps V1's scheduler, fused GPTQ dequantization, and SM80 tensor-core
+// MMA. Single-stage cp.async activation loads overlap with the current K-tile
+// zero/scale fetch and dequantization without increasing shared-memory use.
 // A compile-time pre-dequantized branch exists only for controlled benchmarking.
 
 #include <cute/tensor.hpp>
 #include <cute/algorithm/cooperative_gemm.hpp>
+#include <cute/arch/copy_sm80.hpp>
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -176,16 +177,16 @@ __global__ void grouped_w4a16_kernel(
       const int local_m = vector / kVectorsPerRow;
       const int local_k = (vector % kVectorsPerRow) * kValuesPerPackedWord;
       const int64_t global_m = bm0 + local_m;
-      uint4 value = make_uint4(0, 0, 0, 0);
-      if (global_m < row_end) {
-        const auto source = reinterpret_cast<const uint4*>(
-            hidden_states_ptr + global_m * kInputSize + kb + local_k);
-        value = *source;
-      }
+      const bool valid = global_m < row_end;
+      const int64_t safe_m = valid ? global_m : row_begin;
+      const auto source = reinterpret_cast<const uint4*>(
+          hidden_states_ptr + safe_m * kInputSize + kb + local_k);
       auto destination = reinterpret_cast<uint4*>(
           hidden_storage + local_m * kBlockK + local_k);
-      *destination = value;
+      cute::SM80_CP_ASYNC_CACHEGLOBAL_ZFILL<uint4>::copy(
+          *source, *destination, valid);
     }
+    cute::cp_async_fence();
 
     if constexpr (kPredequantized) {
       constexpr int kPackedRows = kBlockK / kValuesPerPackedWord;
@@ -242,6 +243,7 @@ __global__ void grouped_w4a16_kernel(
         *destination = packed_weight;
       }
     }
+    cute::cp_async_wait<0>();
     __syncthreads();
 
     cooperative_gemm(

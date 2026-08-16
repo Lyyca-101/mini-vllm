@@ -78,7 +78,7 @@ torch::Tensor cutlass_grouped_w4a16_op(
 
   TORCH_CHECK(
       hidden_states.size(1) == kInputSize,
-      "grouped W4A16 V1 requires hidden K=2048");
+      "grouped W4A16 V2 requires hidden K=2048");
   TORCH_CHECK(
       qweight.size(0) == kNumExperts &&
           qweight.size(1) == kInputSize / 8 &&
