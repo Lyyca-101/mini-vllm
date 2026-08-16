@@ -20,8 +20,10 @@ if str(ROOT) not in sys.path:
 
 from kernels.moe.cutlass_grouped_w4a16_loader import (
     _launch_cutlass_grouped_w4a16,
+    _launch_cutlass_grouped_w4a16_down,
     _launch_cutlass_grouped_w4a16_predequantized,
     cutlass_grouped_w4a16,
+    cutlass_grouped_w4a16_down,
 )
 from kernels.moe.grouped_w4a16_reference import (
     _grouped_w4a16_reference_unchecked,
@@ -47,6 +49,11 @@ PHASE_KERNEL_NAMES = {
     "grouped": "cutlass_moe_grouped_w4a16_v2",
     "predequantized": "cute_moe_grouped_predequantized_ablation_v0",
 }
+DOWN_PHASE_KERNEL_NAMES = {
+    "per_expert": "cutlass_per_expert_w4a16_down_v0",
+    "grouped": "cutlass_moe_grouped_w4a16_down_v0",
+}
+PROJECTIONS = ("gate_up", "down")
 PHASE_DTYPES = {
     "per_expert": DTYPE_NAME,
     "grouped": DTYPE_NAME,
@@ -78,14 +85,28 @@ REQUIRED_RESULT_FIELDS = {
 class GroupedW4A16Case:
     num_tokens: int
     routing_distribution: str
+    projection: str = "gate_up"
 
     @property
     def assignments(self) -> int:
         return self.num_tokens * QWEN3_MOE_TOP_K
 
     @property
+    def input_size(self) -> int:
+        if self.projection == "gate_up":
+            return QWEN3_MOE_HIDDEN_SIZE
+        return QWEN3_MOE_INTERMEDIATE_SIZE
+
+    @property
+    def output_size(self) -> int:
+        if self.projection == "gate_up":
+            return QWEN3_MOE_INTERMEDIATE_SIZE
+        return QWEN3_MOE_HIDDEN_SIZE
+
+    @property
     def name(self) -> str:
-        return f"t{self.num_tokens}_{self.routing_distribution}"
+        prefix = "" if self.projection == "gate_up" else "down_"
+        return f"{prefix}t{self.num_tokens}_{self.routing_distribution}"
 
 
 def parse_args(argv=None):
@@ -105,6 +126,12 @@ def parse_args(argv=None):
         nargs="+",
         choices=ROUTING_DISTRIBUTIONS,
         default=list(ROUTING_DISTRIBUTIONS),
+    )
+    parser.add_argument(
+        "--projection",
+        choices=PROJECTIONS,
+        default="gate_up",
+        help="Expert projection shape to benchmark.",
     )
     parser.add_argument(
         "--phase",
@@ -141,11 +168,15 @@ def validate_args(args):
         raise ValueError("--atol must be finite and non-negative")
     if not math.isfinite(args.rtol) or args.rtol < 0:
         raise ValueError("--rtol must be finite and non-negative")
+    if args.projection == "down" and "predequantized" in args.phases:
+        raise ValueError(
+            "the predequantized ablation only supports gate_up"
+        )
 
 
 def selected_cases(args):
     return [
-        GroupedW4A16Case(tokens, routing)
+        GroupedW4A16Case(tokens, routing, args.projection)
         for tokens in args.tokens
         for routing in args.routing
     ]
@@ -159,8 +190,8 @@ def case_manifest(args):
             "assignments": case.assignments,
             "routing_distribution": case.routing_distribution,
             "num_experts": QWEN3_MOE_EXPERTS,
-            "K": QWEN3_MOE_HIDDEN_SIZE,
-            "N": QWEN3_MOE_INTERMEDIATE_SIZE,
+            "K": case.input_size,
+            "N": case.output_size,
             "group_size": GROUP_SIZE,
         }
         for case in selected_cases(args)
@@ -206,19 +237,23 @@ def build_result(
     flops = (
         2.0
         * case.assignments
-        * QWEN3_MOE_HIDDEN_SIZE
-        * QWEN3_MOE_INTERMEDIATE_SIZE
+        * case.input_size
+        * case.output_size
     )
+    kernel_names = PHASE_KERNEL_NAMES
+    if case.projection == "down":
+        kernel_names = DOWN_PHASE_KERNEL_NAMES
+
     result = {
-        "kernel_name": PHASE_KERNEL_NAMES[phase],
+        "kernel_name": kernel_names[phase],
         "case_name": case.name,
         "dtype": PHASE_DTYPES[phase],
         "shape": {
             "T": case.num_tokens,
             "assignments": case.assignments,
             "E": QWEN3_MOE_EXPERTS,
-            "K": QWEN3_MOE_HIDDEN_SIZE,
-            "N": QWEN3_MOE_INTERMEDIATE_SIZE,
+            "K": case.input_size,
+            "N": case.output_size,
             "top_k": QWEN3_MOE_TOP_K,
             "group_size": GROUP_SIZE,
             "routing": case.routing_distribution,
@@ -240,6 +275,7 @@ def build_result(
         "git_commit": git_commit,
         "git_dirty": git_dirty,
         "phase": phase,
+        "projection": case.projection,
         "reference": "grouped_w4a16_reference",
         "routing_distribution": case.routing_distribution,
         "active_experts": active_experts,
@@ -296,12 +332,10 @@ def git_metadata():
     return commit, dirty
 
 
-def make_quantized_weights(device, seed):
+def make_quantized_weights(device, seed, input_size, output_size):
     generator = torch.Generator(device=device)
     generator.manual_seed(seed)
     experts = QWEN3_MOE_EXPERTS
-    input_size = QWEN3_MOE_HIDDEN_SIZE
-    output_size = QWEN3_MOE_INTERMEDIATE_SIZE
     groups = input_size // GROUP_SIZE
     qweight = torch.randint(
         0,
@@ -383,8 +417,19 @@ def run_benchmarks(args):
     torch.cuda.set_device(device)
     device_name = torch.cuda.get_device_name(device)
     commit, dirty = git_metadata()
+    if args.projection == "gate_up":
+        input_size = QWEN3_MOE_HIDDEN_SIZE
+        output_size = QWEN3_MOE_INTERMEDIATE_SIZE
+        grouped_op = cutlass_grouped_w4a16
+        grouped_launch = _launch_cutlass_grouped_w4a16
+    else:
+        input_size = QWEN3_MOE_INTERMEDIATE_SIZE
+        output_size = QWEN3_MOE_HIDDEN_SIZE
+        grouped_op = cutlass_grouped_w4a16_down
+        grouped_launch = _launch_cutlass_grouped_w4a16_down
+
     qweight, qzeros, scales, g_idx = make_quantized_weights(
-        device, args.seed
+        device, args.seed, input_size, output_size
     )
     predequantized_weights = None
     if "predequantized" in args.phases:
@@ -410,8 +455,19 @@ def run_benchmarks(args):
             )
             offsets = dispatched.expert_offsets.cpu().tolist()
             int_offsets = dispatched.expert_offsets.to(torch.int32)
+            if case.projection == "gate_up":
+                projection_input = dispatched.hidden_states
+            else:
+                projection_input = torch.randn(
+                    (case.assignments, case.input_size),
+                    dtype=torch.float16,
+                    device=device,
+                    generator=torch.Generator(device=device).manual_seed(
+                        args.seed + case_index + 1000
+                    ),
+                )
             expected = _grouped_w4a16_reference_unchecked(
-                dispatched.hidden_states,
+                projection_input,
                 qweight,
                 qzeros,
                 scales,
@@ -419,15 +475,15 @@ def run_benchmarks(args):
                 offsets,
             )
             per_expert_actual = per_expert_w4a16(
-                dispatched.hidden_states,
+                projection_input,
                 qweight,
                 qzeros,
                 scales,
                 g_idx,
                 offsets,
             )
-            grouped_actual = cutlass_grouped_w4a16(
-                dispatched.hidden_states,
+            grouped_actual = grouped_op(
+                projection_input,
                 qweight,
                 qzeros,
                 scales,
@@ -438,7 +494,7 @@ def run_benchmarks(args):
             if predequantized_weights is not None:
                 predequantized_actual = (
                     _launch_cutlass_grouped_w4a16_predequantized(
-                        dispatched.hidden_states,
+                        projection_input,
                         predequantized_weights,
                         int_offsets,
                     )
@@ -469,15 +525,15 @@ def run_benchmarks(args):
             max_expert_tokens = active_counts.max().item()
             functions = {
                 "per_expert": lambda: per_expert_w4a16(
-                    dispatched.hidden_states,
+                    projection_input,
                     qweight,
                     qzeros,
                     scales,
                     g_idx,
                     offsets,
                 ),
-                "grouped": lambda: _launch_cutlass_grouped_w4a16(
-                    dispatched.hidden_states,
+                "grouped": lambda: grouped_launch(
+                    projection_input,
                     qweight,
                     qzeros,
                     scales,
@@ -488,7 +544,7 @@ def run_benchmarks(args):
             if predequantized_weights is not None:
                 functions["predequantized"] = lambda: (
                     _launch_cutlass_grouped_w4a16_predequantized(
-                        dispatched.hidden_states,
+                        projection_input,
                         predequantized_weights,
                         int_offsets,
                     )
@@ -521,7 +577,7 @@ def run_benchmarks(args):
                     )
                 )
 
-            del workload, dispatched, expected
+            del workload, dispatched, projection_input, expected
             del per_expert_actual, grouped_actual
             del predequantized_actual, actual_by_phase
             del counts, active_counts, int_offsets

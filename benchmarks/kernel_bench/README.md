@@ -172,9 +172,10 @@ OMP_NUM_THREADS=1 \
   最后 concatenate。
 - `grouped`：GPU tile-prefix metadata 加一次 grouped W4A16 主 kernel launch。
 
-固定 gate/up projection `E=128,K=2048,N=768,group_size=128,top-k=8`。
-correctness comparison、输入校验和首次 JIT 编译均在计时区间外；输出 allocation
-和实际 kernel launch 保留在计时区间内。
+`--projection gate_up` 固定 `K=2048,N=768`；`--projection down` 固定
+`K=768,N=2048`。两者均使用
+`E=128,group_size=128,top-k=8`。correctness comparison、输入校验和首次
+JIT 编译均在计时区间外；输出 allocation 和实际 kernel launch 保留在计时区间内。
 
 ```bash
 CUTLASS_HOME=/root/CUTLASS \
@@ -184,7 +185,8 @@ OMP_NUM_THREADS=1 \
   benchmarks/kernel_bench/bench_moe_grouped_w4a16.py \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/moe_grouped_w4a16_v0_a800.json
+  --projection down \
+  --json-out docs/kernel_notes/results/moe_grouped_w4a16_down_v0_a800.json
 ```
 
 `bandwidth_gb_per_s` 保持 `null`；没有 NCU counters 时不从 packed tensor

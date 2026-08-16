@@ -7,6 +7,7 @@ from kernels.moe import (
     QWEN3_MOE_HIDDEN_SIZE,
     QWEN3_MOE_INTERMEDIATE_SIZE,
     cutlass_grouped_w4a16,
+    cutlass_grouped_w4a16_down,
     grouped_w4a16_reference,
 )
 
@@ -19,12 +20,15 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
     def tearDown(self):
         torch.cuda.empty_cache()
 
-    def _make_weights(self, seed: int):
+    def _make_weights(
+        self,
+        seed: int,
+        input_size: int = QWEN3_MOE_HIDDEN_SIZE,
+        output_size: int = QWEN3_MOE_INTERMEDIATE_SIZE,
+    ):
         generator = torch.Generator(device="cuda")
         generator.manual_seed(seed)
         experts = QWEN3_MOE_EXPERTS
-        input_size = QWEN3_MOE_HIDDEN_SIZE
-        output_size = QWEN3_MOE_INTERMEDIATE_SIZE
         groups = input_size // 128
         qweight = torch.randint(
             0,
@@ -116,6 +120,62 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
                 noncanonical_g_idx,
                 expert_offsets,
             )
+
+    def test_down_projection_matches_reference(self):
+        input_size = QWEN3_MOE_INTERMEDIATE_SIZE
+        output_size = QWEN3_MOE_HIDDEN_SIZE
+        qweight, qzeros, scales, g_idx = self._make_weights(
+            20260821,
+            input_size=input_size,
+            output_size=output_size,
+        )
+        counts = torch.zeros(QWEN3_MOE_EXPERTS, dtype=torch.int32)
+        counts[3] = 65
+        counts[100] = 3
+        expert_offsets = torch.zeros(
+            QWEN3_MOE_EXPERTS + 1,
+            dtype=torch.int32,
+            device="cuda",
+        )
+        expert_offsets[1:] = counts.cumsum(0).cuda()
+        hidden_states = torch.randn(
+            (68, input_size),
+            dtype=torch.float16,
+            device="cuda",
+            generator=torch.Generator(device="cuda").manual_seed(20260822),
+        )
+
+        expected = grouped_w4a16_reference(
+            hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+        )
+        actual = cutlass_grouped_w4a16_down(
+            hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+        )
+        torch.cuda.synchronize()
+        error = (actual - expected).abs()
+        print(
+            "grouped_w4a16 down sparse experts with M_e=65: "
+            f"max_error={error.max().item():.6f}, "
+            f"mean_error={error.mean().item():.6f}"
+        )
+        self.assertEqual(actual.shape, (68, output_size))
+        self.assertEqual(actual.dtype, torch.float32)
+        torch.testing.assert_close(
+            actual,
+            expected,
+            rtol=2e-2,
+            atol=2e-2,
+        )
 
     def test_cpu_input_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "CUDA"):

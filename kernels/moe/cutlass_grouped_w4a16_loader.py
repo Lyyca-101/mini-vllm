@@ -86,6 +86,26 @@ def _launch_cutlass_grouped_w4a16(
         )
 
 
+def _launch_cutlass_grouped_w4a16_down(
+    hidden_states: torch.Tensor,
+    qweight: torch.Tensor,
+    qzeros: torch.Tensor,
+    scales: torch.Tensor,
+    g_idx: torch.Tensor,
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Launch validated contiguous down-projection tensors."""
+    with torch.cuda.device(hidden_states.device):
+        return _get_module().grouped_w4a16_down(
+            hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+        )
+
+
 def _launch_cutlass_grouped_w4a16_predequantized(
     hidden_states: torch.Tensor,
     predequantized_weights: torch.Tensor,
@@ -170,4 +190,80 @@ def cutlass_grouped_w4a16(
     )
 
 
-__all__ = ["cutlass_grouped_w4a16"]
+def cutlass_grouped_w4a16_down(
+    hidden_states: torch.Tensor,
+    qweight: torch.Tensor,
+    qzeros: torch.Tensor,
+    scales: torch.Tensor,
+    g_idx: torch.Tensor,
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Run grouped GPTQ W4A16 expert down projections."""
+    if not hidden_states.is_cuda:
+        raise ValueError("hidden_states must be a CUDA tensor")
+    _validate_grouped_w4a16_inputs(
+        hidden_states,
+        qweight,
+        qzeros,
+        scales,
+        g_idx,
+        expert_offsets,
+    )
+    if hidden_states.dtype != torch.float16:
+        raise TypeError(
+            "grouped W4A16 down requires float16 hidden states"
+        )
+    if scales.dtype != torch.float16:
+        raise TypeError("grouped W4A16 down requires float16 scales")
+
+    experts, groups, output_size = scales.shape
+    input_size = hidden_states.shape[1]
+    if experts != QWEN3_MOE_EXPERTS:
+        raise ValueError(
+            f"grouped W4A16 down requires {QWEN3_MOE_EXPERTS} experts"
+        )
+    if input_size != QWEN3_MOE_INTERMEDIATE_SIZE:
+        raise ValueError(
+            "grouped W4A16 down requires "
+            f"K={QWEN3_MOE_INTERMEDIATE_SIZE}"
+        )
+    if output_size != QWEN3_MOE_HIDDEN_SIZE:
+        raise ValueError(
+            f"grouped W4A16 down requires N={QWEN3_MOE_HIDDEN_SIZE}"
+        )
+    expected_groups = input_size // _QWEN3_GROUP_SIZE
+    if groups != expected_groups:
+        raise ValueError(
+            "grouped W4A16 down requires group_size=128, "
+            f"so G must be {expected_groups}"
+        )
+
+    canonical_g_idx = (
+        torch.arange(
+            input_size,
+            dtype=g_idx.dtype,
+            device=g_idx.device,
+        )
+        // _QWEN3_GROUP_SIZE
+    ).expand(experts, -1)
+    if not torch.equal(g_idx, canonical_g_idx):
+        raise ValueError(
+            "grouped W4A16 down requires desc_act=false canonical g_idx"
+        )
+
+    if g_idx.dtype == torch.int64:
+        g_idx = g_idx.to(torch.int32)
+    return _launch_cutlass_grouped_w4a16_down(
+        hidden_states.contiguous(),
+        qweight.contiguous(),
+        qzeros.contiguous(),
+        scales.contiguous(),
+        g_idx.contiguous(),
+        expert_offsets.to(torch.int32).contiguous(),
+    )
+
+
+__all__ = [
+    "cutlass_grouped_w4a16",
+    "cutlass_grouped_w4a16_down",
+]

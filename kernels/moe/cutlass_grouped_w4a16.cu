@@ -1,13 +1,10 @@
-// CuTe SM80 tensor-core grouped W4A16 GEMM for Qwen3 gate/up projections.
+// CuTe SM80 tensor-core grouped W4A16 GEMM for Qwen3 expert projections.
 //
-// Fixed V2 contract:
-//   hidden_states  [assignments, 2048] FP16, stably grouped by expert
-//   qweight        [128, 256, 768]      legacy GPTQ INT4 packed along K
-//   qzeros         [128, 16, 96]        legacy GPTQ zero packed along N
-//   scales         [128, 16, 768]       FP16, group size 128
-//   g_idx          [128, 2048]          canonical INT32 (desc_act=false)
-//   expert_offsets [129]                INT32
-//   output         [assignments, 768]   FP32
+// Fixed shape contracts:
+//   gate/up: K=2048, N=768,  G=16
+//   down:    K=768,  N=2048, G=6
+// Inputs are FP16 activations/scales plus legacy GPTQ INT4 weights with group
+// size 128 and canonical g_idx (desc_act=false). Outputs accumulate to FP32.
 //
 // The packed layout and (raw_zero + 1) rule match quant_gemm/cutlass_w4a16.cu.
 // A metadata kernel builds expert tile-prefix offsets entirely on the GPU.
@@ -31,14 +28,11 @@
 namespace {
 
 constexpr int kNumExperts = 128;
-constexpr int kInputSize = 2048;
-constexpr int kOutputSize = 768;
-constexpr int kGroups = 16;
+constexpr int kGroupSize = 128;
 constexpr int kBlockM = 64;
 constexpr int kBlockN = 64;
 constexpr int kBlockK = 128;
 constexpr int kThreads = 128;
-constexpr int kNTiles = kOutputSize / kBlockN;
 
 using TiledMma = cute::TiledMMA<
     cute::MMA_Atom<cute::SM80_16x8x16_F32F16F16F32_TN>,
@@ -50,10 +44,11 @@ using SmemLayout = cute::Layout<
     cute::Shape<cute::_64, cute::_128>,
     cute::Stride<cute::_128, cute::_1>>;
 
-static_assert(kInputSize / kGroups == kBlockK, "group size must be 128");
-static_assert(kOutputSize % kBlockN == 0, "N tile must divide output size");
 static_assert(cute::size(TiledMma{}) == kThreads, "MMA thread count mismatch");
+static_assert(
+    kGroupSize == kBlockK, "one K tile must equal one GPTQ group");
 
+template <int kNTiles>
 __global__ void grouped_w4a16_metadata_kernel(
     const int32_t* __restrict__ expert_offsets,
     int32_t* __restrict__ expert_tile_offsets) {
@@ -72,7 +67,7 @@ __global__ void grouped_w4a16_metadata_kernel(
   }
 }
 
-template <bool kPredequantized>
+template <bool kPredequantized, int kInputSize, int kOutputSize>
 __global__ void grouped_w4a16_kernel(
     const cute::half_t* __restrict__ hidden_states_ptr,
     const int32_t* __restrict__ qweight_ptr,
@@ -84,6 +79,10 @@ __global__ void grouped_w4a16_kernel(
     float* __restrict__ output_ptr,
     int64_t assignments) {
   using namespace cute;
+  constexpr int kGroups = kInputSize / kGroupSize;
+  constexpr int kNTiles = kOutputSize / kBlockN;
+  static_assert(kInputSize % kGroupSize == 0, "K must use group size 128");
+  static_assert(kOutputSize % kBlockN == 0, "N tile must divide output size");
 
   const int32_t tile = static_cast<int32_t>(blockIdx.x);
   if (tile >= expert_tile_offsets_ptr[kNumExperts]) {
@@ -270,6 +269,38 @@ __global__ void grouped_w4a16_kernel(
   }
 }
 
+template <bool kPredequantized, int kInputSize, int kOutputSize>
+void launch_grouped_w4a16(
+    const void* hidden_states_ptr,
+    const int32_t* qweight_ptr,
+    const int32_t* qzeros_ptr,
+    const void* scales_ptr,
+    const void* predequantized_weight_ptr,
+    const int32_t* expert_offsets_ptr,
+    int32_t* expert_tile_offsets_ptr,
+    float* output_ptr,
+    int64_t assignments,
+    cudaStream_t stream) {
+  constexpr int kNTiles = kOutputSize / kBlockN;
+  grouped_w4a16_metadata_kernel<kNTiles><<<1, 1, 0, stream>>>(
+      expert_offsets_ptr, expert_tile_offsets_ptr);
+
+  const int64_t row_tile_upper_bound =
+      (assignments + kBlockM - 1) / kBlockM + kNumExperts;
+  const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
+  grouped_w4a16_kernel<kPredequantized, kInputSize, kOutputSize><<<
+      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
+      static_cast<const cute::half_t*>(hidden_states_ptr),
+      qweight_ptr,
+      qzeros_ptr,
+      static_cast<const cute::half_t*>(scales_ptr),
+      static_cast<const cute::half_t*>(predequantized_weight_ptr),
+      expert_offsets_ptr,
+      expert_tile_offsets_ptr,
+      output_ptr,
+      assignments);
+}
+
 }  // namespace
 
 extern "C" void cutlass_grouped_w4a16_launch(
@@ -285,23 +316,43 @@ extern "C" void cutlass_grouped_w4a16_launch(
     void* stream_ptr) {
   auto stream = static_cast<cudaStream_t>(stream_ptr);
   static_cast<void>(g_idx_ptr);  // Canonical mapping is validated in Python.
-  grouped_w4a16_metadata_kernel<<<1, 1, 0, stream>>>(
-      expert_offsets_ptr, expert_tile_offsets_ptr);
-
-  const int64_t row_tile_upper_bound =
-      (assignments + kBlockM - 1) / kBlockM + kNumExperts;
-  const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
-  grouped_w4a16_kernel<false><<<
-      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
-      static_cast<const cute::half_t*>(hidden_states_ptr),
+  launch_grouped_w4a16<false, 2048, 768>(
+      hidden_states_ptr,
       qweight_ptr,
       qzeros_ptr,
-      static_cast<const cute::half_t*>(scales_ptr),
+      scales_ptr,
       nullptr,
       expert_offsets_ptr,
       expert_tile_offsets_ptr,
       output_ptr,
-      assignments);
+      assignments,
+      stream);
+}
+
+extern "C" void cutlass_grouped_w4a16_down_launch(
+    const void* hidden_states_ptr,
+    const int32_t* qweight_ptr,
+    const int32_t* qzeros_ptr,
+    const void* scales_ptr,
+    const int32_t* g_idx_ptr,
+    const int32_t* expert_offsets_ptr,
+    int32_t* expert_tile_offsets_ptr,
+    float* output_ptr,
+    int64_t assignments,
+    void* stream_ptr) {
+  auto stream = static_cast<cudaStream_t>(stream_ptr);
+  static_cast<void>(g_idx_ptr);  // Canonical mapping is validated in Python.
+  launch_grouped_w4a16<false, 768, 2048>(
+      hidden_states_ptr,
+      qweight_ptr,
+      qzeros_ptr,
+      scales_ptr,
+      nullptr,
+      expert_offsets_ptr,
+      expert_tile_offsets_ptr,
+      output_ptr,
+      assignments,
+      stream);
 }
 
 extern "C" void cutlass_grouped_w4a16_predequantized_launch(
@@ -313,21 +364,15 @@ extern "C" void cutlass_grouped_w4a16_predequantized_launch(
     int64_t assignments,
     void* stream_ptr) {
   auto stream = static_cast<cudaStream_t>(stream_ptr);
-  grouped_w4a16_metadata_kernel<<<1, 1, 0, stream>>>(
-      expert_offsets_ptr, expert_tile_offsets_ptr);
-
-  const int64_t row_tile_upper_bound =
-      (assignments + kBlockM - 1) / kBlockM + kNumExperts;
-  const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
-  grouped_w4a16_kernel<true><<<
-      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
-      static_cast<const cute::half_t*>(hidden_states_ptr),
+  launch_grouped_w4a16<true, 2048, 768>(
+      hidden_states_ptr,
       nullptr,
       nullptr,
       nullptr,
-      static_cast<const cute::half_t*>(predequantized_weight_ptr),
+      predequantized_weight_ptr,
       expert_offsets_ptr,
       expert_tile_offsets_ptr,
       output_ptr,
-      assignments);
+      assignments,
+      stream);
 }

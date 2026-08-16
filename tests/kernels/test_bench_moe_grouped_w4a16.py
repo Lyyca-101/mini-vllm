@@ -49,12 +49,45 @@ class MoeGroupedW4A16BenchmarkTest(unittest.TestCase):
             ],
         )
 
+    def test_manifest_records_down_projection_shape(self):
+        manifest = case_manifest(
+            parse_args(
+                [
+                    "--tokens",
+                    "512",
+                    "--routing",
+                    "skewed",
+                    "--projection",
+                    "down",
+                ]
+            )
+        )
+        self.assertEqual(
+            manifest,
+            [
+                {
+                    "case_name": "down_t512_skewed",
+                    "num_tokens": 512,
+                    "assignments": 4096,
+                    "routing_distribution": "skewed",
+                    "num_experts": 128,
+                    "K": 768,
+                    "N": 2048,
+                    "group_size": 128,
+                }
+            ],
+        )
+
     def test_invalid_arguments_fail_clearly(self):
         for argv, message in (
             (["--tokens", "0"], "token counts"),
             (["--warmup-iters", "-1"], "warmup-iters"),
             (["--bench-iters", "0"], "bench-iters"),
             (["--device-index", "-1"], "device-index"),
+            (
+                ["--projection", "down", "--phase", "predequantized"],
+                "only supports gate_up",
+            ),
         ):
             with self.subTest(argv=argv):
                 with self.assertRaisesRegex(ValueError, message):
@@ -102,6 +135,31 @@ class MoeGroupedW4A16BenchmarkTest(unittest.TestCase):
             "cutlass_moe_grouped_w4a16_v2",
         )
         self.assertEqual(result["max_abs_error"], 0.001)
+
+        down = build_result(
+            phase="grouped",
+            case=GroupedW4A16Case(512, "skewed", "down"),
+            warmup_iters=2,
+            bench_iters=3,
+            latencies_ms=[1.0, 2.0, 3.0],
+            active_experts=64,
+            min_expert_tokens=1,
+            max_expert_tokens=128,
+            max_abs_error=0.001,
+            mean_abs_error=0.0001,
+            device_name="test-device",
+            torch_version="test-torch",
+            cuda_version="test-cuda",
+            git_commit="test-commit",
+            git_dirty=True,
+        )
+        self.assertEqual(
+            down["kernel_name"],
+            "cutlass_moe_grouped_w4a16_down_v0",
+        )
+        self.assertEqual(down["shape"]["K"], 768)
+        self.assertEqual(down["shape"]["N"], 2048)
+        self.assertEqual(down["projection"], "down")
 
         predequantized = build_result(
             phase="predequantized",

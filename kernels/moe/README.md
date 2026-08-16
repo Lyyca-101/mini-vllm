@@ -75,7 +75,8 @@ MLP。独立入口为：
 和 `g_idx [E,K]`。它逐 expert 反量化并执行 FP32 matmul，是后续 grouped
 W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N=768`。
 
-`cutlass_grouped_w4a16.cu` 是该 gate/up 形状的 CuTe V2：
+`cutlass_grouped_w4a16.cu` 共享同一套模板化 CuTe kernel，实例化 gate/up V2
+和 down V0：
 
 - 固定 `E=128,K=2048,N=768,group_size=128`，FP16 activation/scale 和
   legacy GPTQ INT4 packed weight。
@@ -87,6 +88,9 @@ W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N
   在每个 K tile 内复用。
 - 使用 SM80 `m16n8k16` tensor-core MMA，FP32 accumulate/output。
 - activation 通过单 stage `cp.async` 写入 shared memory，并与当前 K tile 的
+- down 固定 `E=128,K=768,N=2048,group_size=128`，对应真实 checkpoint 的
+  `down_proj` GPTQ 权重；调度、在线反量化和 MMA 路径与 gate/up 共用。
+
   zero/scale 读取及 INT4 dequant 重叠；不增加 shared-memory footprint。
 
 benchmark 的显式 `predequantized` phase 复用同一 scheduler/MMA，从离线
@@ -98,4 +102,12 @@ benchmark 的显式 `predequantized` phase 复用同一 scheduler/MMA，从离�
 ```bash
 /root/miniconda3/bin/python -B \
   -m unittest tests.kernels.test_cutlass_grouped_w4a16 -v
+
+运行 Down Projection benchmark：
+
+```bash
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_grouped_w4a16.py \
+  --projection down --list-cases
+```
 ```
