@@ -1,0 +1,513 @@
+"""Microbenchmark per-expert and grouped Qwen3-MoE GPTQ W4A16 kernels."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import torch
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from kernels.moe.cutlass_grouped_w4a16_loader import (
+    _launch_cutlass_grouped_w4a16,
+    cutlass_grouped_w4a16,
+)
+from kernels.moe.grouped_w4a16_reference import (
+    _grouped_w4a16_reference_unchecked,
+)
+from kernels.moe.reference import (
+    QWEN3_MOE_EXPERTS,
+    QWEN3_MOE_HIDDEN_SIZE,
+    QWEN3_MOE_INTERMEDIATE_SIZE,
+    QWEN3_MOE_TOP_K,
+    generate_qwen3_moe_workload,
+    moe_dispatch_reference,
+)
+from kernels.quant_gemm.cutlass_loader import (
+    _get_module as _get_dense_w4a16_module,
+)
+
+DTYPE_NAME = "w4a16_gptq_float16"
+GROUP_SIZE = 128
+ROUTING_DISTRIBUTIONS = ("uniform", "skewed")
+PHASE_KERNEL_NAMES = {
+    "per_expert": "cutlass_per_expert_w4a16_v0",
+    "grouped": "cutlass_moe_grouped_w4a16_v0",
+}
+
+REQUIRED_RESULT_FIELDS = {
+    "kernel_name",
+    "case_name",
+    "dtype",
+    "shape",
+    "warmup_iters",
+    "bench_iters",
+    "latency_avg_ms",
+    "latency_p50_ms",
+    "latency_p90_ms",
+    "latency_p99_ms",
+    "throughput_tokens_per_s",
+    "bandwidth_gb_per_s",
+    "tflops",
+    "device_name",
+    "torch_version",
+    "cuda_version",
+    "git_commit",
+}
+
+
+@dataclass(frozen=True)
+class GroupedW4A16Case:
+    num_tokens: int
+    routing_distribution: str
+
+    @property
+    def assignments(self) -> int:
+        return self.num_tokens * QWEN3_MOE_TOP_K
+
+    @property
+    def name(self) -> str:
+        return f"t{self.num_tokens}_{self.routing_distribution}"
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description=(
+            "Compare per-expert CuTe W4A16 launches with grouped CuTe W4A16."
+        )
+    )
+    parser.add_argument(
+        "--tokens",
+        type=int,
+        nargs="+",
+        default=[128, 512, 2048, 4096],
+    )
+    parser.add_argument(
+        "--routing",
+        nargs="+",
+        choices=ROUTING_DISTRIBUTIONS,
+        default=list(ROUTING_DISTRIBUTIONS),
+    )
+    parser.add_argument(
+        "--phase",
+        dest="phases",
+        nargs="+",
+        choices=tuple(PHASE_KERNEL_NAMES),
+        default=list(PHASE_KERNEL_NAMES),
+    )
+    parser.add_argument("--warmup-iters", type=int, default=20)
+    parser.add_argument("--bench-iters", type=int, default=100)
+    parser.add_argument("--device-index", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=20260820)
+    parser.add_argument("--atol", type=float, default=2e-2)
+    parser.add_argument("--rtol", type=float, default=2e-2)
+    parser.add_argument("--json-out", type=Path)
+    parser.add_argument(
+        "--list-cases",
+        action="store_true",
+        help="Print the selected case manifest without requiring CUDA.",
+    )
+    return parser.parse_args(argv)
+
+
+def validate_args(args):
+    if any(tokens <= 0 for tokens in args.tokens):
+        raise ValueError(f"all token counts must be positive, got {args.tokens}")
+    if args.warmup_iters < 0:
+        raise ValueError("--warmup-iters must be non-negative")
+    if args.bench_iters <= 0:
+        raise ValueError("--bench-iters must be positive")
+    if args.device_index < 0:
+        raise ValueError("--device-index must be non-negative")
+    if not math.isfinite(args.atol) or args.atol < 0:
+        raise ValueError("--atol must be finite and non-negative")
+    if not math.isfinite(args.rtol) or args.rtol < 0:
+        raise ValueError("--rtol must be finite and non-negative")
+
+
+def selected_cases(args):
+    return [
+        GroupedW4A16Case(tokens, routing)
+        for tokens in args.tokens
+        for routing in args.routing
+    ]
+
+
+def case_manifest(args):
+    return [
+        {
+            "case_name": case.name,
+            "num_tokens": case.num_tokens,
+            "assignments": case.assignments,
+            "routing_distribution": case.routing_distribution,
+            "num_experts": QWEN3_MOE_EXPERTS,
+            "K": QWEN3_MOE_HIDDEN_SIZE,
+            "N": QWEN3_MOE_INTERMEDIATE_SIZE,
+            "group_size": GROUP_SIZE,
+        }
+        for case in selected_cases(args)
+    ]
+
+
+def percentile(values, quantile):
+    if not values:
+        raise ValueError("cannot calculate a percentile of an empty sequence")
+    if not 0 <= quantile <= 1:
+        raise ValueError(f"quantile must be in [0, 1], got {quantile}")
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * quantile
+    lower = math.floor(position)
+    upper = math.ceil(position)
+    if lower == upper:
+        return float(ordered[lower])
+    fraction = position - lower
+    return float(
+        ordered[lower] * (1 - fraction) + ordered[upper] * fraction
+    )
+
+
+def build_result(
+    *,
+    phase,
+    case,
+    warmup_iters,
+    bench_iters,
+    latencies_ms,
+    active_experts,
+    min_expert_tokens,
+    max_expert_tokens,
+    max_abs_error,
+    mean_abs_error,
+    device_name,
+    torch_version,
+    cuda_version,
+    git_commit,
+    git_dirty,
+):
+    latency_avg_ms = statistics.fmean(latencies_ms)
+    flops = (
+        2.0
+        * case.assignments
+        * QWEN3_MOE_HIDDEN_SIZE
+        * QWEN3_MOE_INTERMEDIATE_SIZE
+    )
+    result = {
+        "kernel_name": PHASE_KERNEL_NAMES[phase],
+        "case_name": case.name,
+        "dtype": DTYPE_NAME,
+        "shape": {
+            "T": case.num_tokens,
+            "assignments": case.assignments,
+            "E": QWEN3_MOE_EXPERTS,
+            "K": QWEN3_MOE_HIDDEN_SIZE,
+            "N": QWEN3_MOE_INTERMEDIATE_SIZE,
+            "top_k": QWEN3_MOE_TOP_K,
+            "group_size": GROUP_SIZE,
+            "routing": case.routing_distribution,
+        },
+        "warmup_iters": warmup_iters,
+        "bench_iters": bench_iters,
+        "latency_avg_ms": latency_avg_ms,
+        "latency_p50_ms": percentile(latencies_ms, 0.50),
+        "latency_p90_ms": percentile(latencies_ms, 0.90),
+        "latency_p99_ms": percentile(latencies_ms, 0.99),
+        "throughput_tokens_per_s": (
+            case.num_tokens * 1000.0 / latency_avg_ms
+        ),
+        "bandwidth_gb_per_s": None,
+        "tflops": flops / (latency_avg_ms * 1e-3) / 1e12,
+        "device_name": device_name,
+        "torch_version": torch_version,
+        "cuda_version": cuda_version,
+        "git_commit": git_commit,
+        "git_dirty": git_dirty,
+        "phase": phase,
+        "reference": "grouped_w4a16_reference",
+        "routing_distribution": case.routing_distribution,
+        "active_experts": active_experts,
+        "min_expert_tokens": min_expert_tokens,
+        "max_expert_tokens": max_expert_tokens,
+        "throughput_assignments_per_s": (
+            case.assignments * 1000.0 / latency_avg_ms
+        ),
+        "max_abs_error": max_abs_error,
+        "mean_abs_error": mean_abs_error,
+    }
+    missing = REQUIRED_RESULT_FIELDS - result.keys()
+    if missing:
+        raise RuntimeError(
+            f"benchmark result is missing fields: {sorted(missing)}"
+        )
+    return result
+
+
+def measure_cuda(
+    function: Callable[[], torch.Tensor],
+    warmup_iters: int,
+    bench_iters: int,
+):
+    for _ in range(warmup_iters):
+        function()
+    torch.cuda.synchronize()
+    latencies_ms = []
+    for _ in range(bench_iters):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+        start.record()
+        function()
+        end.record()
+        end.synchronize()
+        latencies_ms.append(start.elapsed_time(end))
+    return latencies_ms
+
+
+def git_metadata():
+    def run_git(*args):
+        result = subprocess.run(
+            ("git", *args),
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    commit = run_git("rev-parse", "HEAD") or "unknown"
+    dirty_output = run_git("status", "--porcelain")
+    dirty = None if dirty_output is None else bool(dirty_output)
+    return commit, dirty
+
+
+def make_quantized_weights(device, seed):
+    generator = torch.Generator(device=device)
+    generator.manual_seed(seed)
+    experts = QWEN3_MOE_EXPERTS
+    input_size = QWEN3_MOE_HIDDEN_SIZE
+    output_size = QWEN3_MOE_INTERMEDIATE_SIZE
+    groups = input_size // GROUP_SIZE
+    qweight = torch.randint(
+        0,
+        2**31 - 1,
+        (experts, input_size // 8, output_size),
+        dtype=torch.int32,
+        device=device,
+        generator=generator,
+    )
+    qzeros = torch.randint(
+        0,
+        2**31 - 1,
+        (experts, groups, output_size // 8),
+        dtype=torch.int32,
+        device=device,
+        generator=generator,
+    )
+    scales = torch.rand(
+        (experts, groups, output_size),
+        dtype=torch.float16,
+        device=device,
+        generator=generator,
+    )
+    scales.mul_(0.02)
+    group_ids = (
+        torch.arange(input_size, dtype=torch.int32, device=device)
+        // GROUP_SIZE
+    )
+    g_idx = group_ids.expand(experts, -1).contiguous()
+    return qweight, qzeros, scales, g_idx
+
+
+def per_expert_w4a16(
+    hidden_states,
+    qweight,
+    qzeros,
+    scales,
+    g_idx,
+    offsets,
+):
+    module = _get_dense_w4a16_module()
+    outputs = []
+    for expert, (start, end) in enumerate(zip(offsets[:-1], offsets[1:])):
+        if start == end:
+            continue
+        outputs.append(
+            module.w4a16_gptq_cutlass(
+                hidden_states[start:end],
+                qweight[expert],
+                qzeros[expert],
+                scales[expert],
+                g_idx[expert],
+            )
+        )
+    return torch.cat(outputs, dim=0)
+
+
+def run_benchmarks(args):
+    device = torch.device(f"cuda:{args.device_index}")
+    torch.cuda.set_device(device)
+    device_name = torch.cuda.get_device_name(device)
+    commit, dirty = git_metadata()
+    qweight, qzeros, scales, g_idx = make_quantized_weights(
+        device, args.seed
+    )
+    results = []
+
+    with torch.inference_mode():
+        for case_index, case in enumerate(selected_cases(args)):
+            workload = generate_qwen3_moe_workload(
+                case.num_tokens,
+                routing_distribution=case.routing_distribution,
+                seed=args.seed + case_index + 1,
+                dtype=torch.float16,
+                device=device,
+            )
+            dispatched = moe_dispatch_reference(
+                workload.hidden_states,
+                workload.expert_ids,
+                workload.router_weights,
+                workload.num_experts,
+            )
+            offsets = dispatched.expert_offsets.cpu().tolist()
+            int_offsets = dispatched.expert_offsets.to(torch.int32)
+            expected = _grouped_w4a16_reference_unchecked(
+                dispatched.hidden_states,
+                qweight,
+                qzeros,
+                scales,
+                g_idx,
+                offsets,
+            )
+            per_expert_actual = per_expert_w4a16(
+                dispatched.hidden_states,
+                qweight,
+                qzeros,
+                scales,
+                g_idx,
+                offsets,
+            )
+            grouped_actual = cutlass_grouped_w4a16(
+                dispatched.hidden_states,
+                qweight,
+                qzeros,
+                scales,
+                g_idx,
+                int_offsets,
+            )
+            torch.cuda.synchronize()
+
+            actual_by_phase = {
+                "per_expert": per_expert_actual,
+                "grouped": grouped_actual,
+            }
+            errors = {}
+            for phase, actual in actual_by_phase.items():
+                error = (actual - expected).abs()
+                errors[phase] = (error.max().item(), error.mean().item())
+                torch.testing.assert_close(
+                    actual,
+                    expected,
+                    atol=args.atol,
+                    rtol=args.rtol,
+                )
+
+            counts = int_offsets[1:] - int_offsets[:-1]
+            active_counts = counts[counts > 0]
+            active_experts = active_counts.numel()
+            min_expert_tokens = active_counts.min().item()
+            max_expert_tokens = active_counts.max().item()
+            functions = {
+                "per_expert": lambda: per_expert_w4a16(
+                    dispatched.hidden_states,
+                    qweight,
+                    qzeros,
+                    scales,
+                    g_idx,
+                    offsets,
+                ),
+                "grouped": lambda: _launch_cutlass_grouped_w4a16(
+                    dispatched.hidden_states,
+                    qweight,
+                    qzeros,
+                    scales,
+                    g_idx,
+                    int_offsets,
+                ),
+            }
+
+            for phase in args.phases:
+                latencies_ms = measure_cuda(
+                    functions[phase],
+                    args.warmup_iters,
+                    args.bench_iters,
+                )
+                max_abs_error, mean_abs_error = errors[phase]
+                results.append(
+                    build_result(
+                        phase=phase,
+                        case=case,
+                        warmup_iters=args.warmup_iters,
+                        bench_iters=args.bench_iters,
+                        latencies_ms=latencies_ms,
+                        active_experts=active_experts,
+                        min_expert_tokens=min_expert_tokens,
+                        max_expert_tokens=max_expert_tokens,
+                        max_abs_error=max_abs_error,
+                        mean_abs_error=mean_abs_error,
+                        device_name=device_name,
+                        torch_version=torch.__version__,
+                        cuda_version=torch.version.cuda,
+                        git_commit=commit,
+                        git_dirty=dirty,
+                    )
+                )
+
+            del workload, dispatched, expected
+            del per_expert_actual, grouped_actual, actual_by_phase
+            del counts, active_counts, int_offsets
+            torch.cuda.empty_cache()
+    return results
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        validate_args(args)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    if args.list_cases:
+        print(json.dumps(case_manifest(args), indent=2))
+        return 0
+    if not torch.cuda.is_available():
+        print(
+            "error: CUDA is required for the grouped W4A16 benchmark, "
+            "but no CUDA device is available",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        results = run_benchmarks(args)
+    except (RuntimeError, AssertionError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+    payload = {"schema_version": 1, "results": results}
+    serialized = json.dumps(payload, indent=2, sort_keys=True)
+    print(serialized)
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(serialized + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

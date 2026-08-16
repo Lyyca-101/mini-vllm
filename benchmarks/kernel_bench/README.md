@@ -162,3 +162,31 @@ OMP_NUM_THREADS=1 \
 编译不计时；输出 allocation、GPU metadata construction 和 grouped kernel launch
 计入 CUTLASS 时间。`throughput_tokens_per_s` 使用原 token 数，额外记录
 `throughput_assignments_per_s`。
+
+## MoE grouped W4A16
+
+`bench_moe_grouped_w4a16.py` 复用相同的 Qwen3 routing grid 和 dynamic
+`M_e`，使用真实 legacy GPTQ expert-major 权重布局，比较：
+
+- `per_expert`：逐 active expert 调用已验证的 dense CuTe W4A16 kernel，
+  最后 concatenate。
+- `grouped`：GPU tile-prefix metadata 加一次 grouped W4A16 主 kernel launch。
+
+固定 gate/up projection `E=128,K=2048,N=768,group_size=128,top-k=8`。
+correctness comparison、输入校验和首次 JIT 编译均在计时区间外；输出 allocation
+和实际 kernel launch 保留在计时区间内。
+
+```bash
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
+OMP_NUM_THREADS=1 \
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_grouped_w4a16.py \
+  --warmup-iters 20 \
+  --bench-iters 100 \
+  --json-out docs/kernel_notes/results/moe_grouped_w4a16_v0_a800.json
+```
+
+`bandwidth_gb_per_s` 保持 `null`；没有 NCU counters 时不从 packed tensor
+shape 推断实际 DRAM 流量。除原 token throughput 外，结果同时记录 assignment
+throughput、active experts、expert token range 和相对 FP32 oracle 的误差。
