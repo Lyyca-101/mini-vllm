@@ -86,6 +86,20 @@ def _launch_cutlass_grouped_w4a16(
         )
 
 
+def _launch_cutlass_grouped_w4a16_predequantized(
+    hidden_states: torch.Tensor,
+    predequantized_weights: torch.Tensor,
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Launch the same MMA path with offline FP16 [E, N, K] weights."""
+    with torch.cuda.device(hidden_states.device):
+        return _get_module().grouped_w4a16_predequantized(
+            hidden_states,
+            predequantized_weights,
+            expert_offsets,
+        )
+
+
 def cutlass_grouped_w4a16(
     hidden_states: torch.Tensor,
     qweight: torch.Tensor,

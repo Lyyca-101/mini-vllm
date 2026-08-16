@@ -103,6 +103,32 @@ class MoeGroupedW4A16BenchmarkTest(unittest.TestCase):
         )
         self.assertEqual(result["max_abs_error"], 0.001)
 
+        predequantized = build_result(
+            phase="predequantized",
+            case=GroupedW4A16Case(512, "skewed"),
+            warmup_iters=2,
+            bench_iters=3,
+            latencies_ms=[1.0, 2.0, 3.0],
+            active_experts=64,
+            min_expert_tokens=1,
+            max_expert_tokens=128,
+            max_abs_error=0.001,
+            mean_abs_error=0.0001,
+            device_name="test-device",
+            torch_version="test-torch",
+            cuda_version="test-cuda",
+            git_commit="test-commit",
+            git_dirty=True,
+        )
+        self.assertEqual(
+            predequantized["kernel_name"],
+            "cute_moe_grouped_predequantized_ablation_v0",
+        )
+        self.assertEqual(
+            predequantized["dtype"],
+            "predequantized_float16",
+        )
+
     def test_list_cases_does_not_require_cuda(self):
         stdout = io.StringIO()
         with patch("torch.cuda.is_available", return_value=False):

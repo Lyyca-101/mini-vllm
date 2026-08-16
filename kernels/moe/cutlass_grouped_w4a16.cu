@@ -17,6 +17,7 @@
 // V1 keeps V0's scheduler and fused GPTQ dequantization, but replaces the
 // scalar CUDA-core inner product with SM80 m16n8k16 tensor-core MMA. Global to
 // shared-memory staging remains synchronous and is a follow-up optimization.
+// A compile-time pre-dequantized branch exists only for controlled benchmarking.
 
 #include <cute/tensor.hpp>
 #include <cute/algorithm/cooperative_gemm.hpp>
@@ -70,12 +71,13 @@ __global__ void grouped_w4a16_metadata_kernel(
   }
 }
 
+template <bool kPredequantized>
 __global__ void grouped_w4a16_kernel(
     const cute::half_t* __restrict__ hidden_states_ptr,
     const int32_t* __restrict__ qweight_ptr,
     const int32_t* __restrict__ qzeros_ptr,
     const cute::half_t* __restrict__ scales_ptr,
-    const int32_t* __restrict__ /*g_idx_ptr*/,
+    const cute::half_t* __restrict__ predequantized_weight_ptr,
     const int32_t* __restrict__ expert_offsets_ptr,
     const int32_t* __restrict__ expert_tile_offsets_ptr,
     float* __restrict__ output_ptr,
@@ -109,11 +111,6 @@ __global__ void grouped_w4a16_kernel(
   const int64_t bn0 = static_cast<int64_t>(col_tile) * kBlockN;
   const int tid = threadIdx.x;
 
-  auto hidden_states = make_tensor(
-      make_gmem_ptr(hidden_states_ptr),
-      make_layout(
-          make_shape(assignments, int64_t(kInputSize)),
-          make_stride(int64_t(kInputSize), int64_t(1))));
   auto qweight = make_tensor(
       make_gmem_ptr(qweight_ptr),
       make_layout(
@@ -190,40 +187,60 @@ __global__ void grouped_w4a16_kernel(
       *destination = value;
     }
 
-    const int group = kb / kBlockK;
-    if (tid < kBlockN) {
-      const int global_n = static_cast<int>(bn0) + tid;
-      const int32_t zword = qzeros(expert, group, global_n / 8);
-      dequant_zero[tid] =
-          ((zword >> (4 * (global_n % 8))) & 0xF) + 1;
-      dequant_scale[tid] =
-          static_cast<float>(scales(expert, group, global_n));
-    }
-    __syncthreads();
-
-    constexpr int kPackedRows = kBlockK / kValuesPerPackedWord;
-    for (int linear = tid; linear < kPackedRows * kBlockN;
-         linear += kThreads) {
-      const int packed_k = linear / kBlockN;
-      const int local_n = linear % kBlockN;
-      const int global_k = kb + packed_k * kValuesPerPackedWord;
-      const int global_n = static_cast<int>(bn0) + local_n;
-      const int32_t qword =
-          qweight(expert, global_k / kValuesPerPackedWord, global_n);
-      uint4 packed_weight = make_uint4(0, 0, 0, 0);
-      auto unpacked_weight = reinterpret_cast<__half*>(&packed_weight);
-      #pragma unroll
-      for (int value_index = 0; value_index < kValuesPerPackedWord;
-           ++value_index) {
-        const int qcode = (qword >> (4 * value_index)) & 0xF;
-        unpacked_weight[value_index] = __float2half_rn(
-            static_cast<float>(qcode - dequant_zero[local_n]) *
-            dequant_scale[local_n]);
+    if constexpr (kPredequantized) {
+      constexpr int kPackedRows = kBlockK / kValuesPerPackedWord;
+      for (int linear = tid; linear < kPackedRows * kBlockN;
+           linear += kThreads) {
+        const int packed_k = linear / kBlockN;
+        const int local_n = linear % kBlockN;
+        const int global_k = kb + packed_k * kValuesPerPackedWord;
+        const int global_n = static_cast<int>(bn0) + local_n;
+        const auto source = reinterpret_cast<const uint4*>(
+            predequantized_weight_ptr +
+            (static_cast<int64_t>(expert) * kOutputSize + global_n) *
+                kInputSize +
+            global_k);
+        auto destination = reinterpret_cast<uint4*>(
+            weight_storage + local_n * kBlockK +
+            packed_k * kValuesPerPackedWord);
+        *destination = *source;
       }
-      auto destination = reinterpret_cast<uint4*>(
-          weight_storage + local_n * kBlockK +
-          packed_k * kValuesPerPackedWord);
-      *destination = packed_weight;
+    } else {
+      const int group = kb / kBlockK;
+      if (tid < kBlockN) {
+        const int global_n = static_cast<int>(bn0) + tid;
+        const int32_t zword = qzeros(expert, group, global_n / 8);
+        dequant_zero[tid] =
+            ((zword >> (4 * (global_n % 8))) & 0xF) + 1;
+        dequant_scale[tid] =
+            static_cast<float>(scales(expert, group, global_n));
+      }
+      __syncthreads();
+
+      constexpr int kPackedRows = kBlockK / kValuesPerPackedWord;
+      for (int linear = tid; linear < kPackedRows * kBlockN;
+           linear += kThreads) {
+        const int packed_k = linear / kBlockN;
+        const int local_n = linear % kBlockN;
+        const int global_k = kb + packed_k * kValuesPerPackedWord;
+        const int global_n = static_cast<int>(bn0) + local_n;
+        const int32_t qword =
+            qweight(expert, global_k / kValuesPerPackedWord, global_n);
+        uint4 packed_weight = make_uint4(0, 0, 0, 0);
+        auto unpacked_weight = reinterpret_cast<__half*>(&packed_weight);
+        #pragma unroll
+        for (int value_index = 0; value_index < kValuesPerPackedWord;
+             ++value_index) {
+          const int qcode = (qword >> (4 * value_index)) & 0xF;
+          unpacked_weight[value_index] = __float2half_rn(
+              static_cast<float>(qcode - dequant_zero[local_n]) *
+              dequant_scale[local_n]);
+        }
+        auto destination = reinterpret_cast<uint4*>(
+            weight_storage + local_n * kBlockK +
+            packed_k * kValuesPerPackedWord);
+        *destination = packed_weight;
+      }
     }
     __syncthreads();
 
@@ -265,19 +282,48 @@ extern "C" void cutlass_grouped_w4a16_launch(
     int64_t assignments,
     void* stream_ptr) {
   auto stream = static_cast<cudaStream_t>(stream_ptr);
+  static_cast<void>(g_idx_ptr);  // Canonical mapping is validated in Python.
   grouped_w4a16_metadata_kernel<<<1, 1, 0, stream>>>(
       expert_offsets_ptr, expert_tile_offsets_ptr);
 
   const int64_t row_tile_upper_bound =
       (assignments + kBlockM - 1) / kBlockM + kNumExperts;
   const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
-  grouped_w4a16_kernel<<<
+  grouped_w4a16_kernel<false><<<
       static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
       static_cast<const cute::half_t*>(hidden_states_ptr),
       qweight_ptr,
       qzeros_ptr,
       static_cast<const cute::half_t*>(scales_ptr),
-      g_idx_ptr,
+      nullptr,
+      expert_offsets_ptr,
+      expert_tile_offsets_ptr,
+      output_ptr,
+      assignments);
+}
+
+extern "C" void cutlass_grouped_w4a16_predequantized_launch(
+    const void* hidden_states_ptr,
+    const void* predequantized_weight_ptr,
+    const int32_t* expert_offsets_ptr,
+    int32_t* expert_tile_offsets_ptr,
+    float* output_ptr,
+    int64_t assignments,
+    void* stream_ptr) {
+  auto stream = static_cast<cudaStream_t>(stream_ptr);
+  grouped_w4a16_metadata_kernel<<<1, 1, 0, stream>>>(
+      expert_offsets_ptr, expert_tile_offsets_ptr);
+
+  const int64_t row_tile_upper_bound =
+      (assignments + kBlockM - 1) / kBlockM + kNumExperts;
+  const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
+  grouped_w4a16_kernel<true><<<
+      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
+      static_cast<const cute::half_t*>(hidden_states_ptr),
+      nullptr,
+      nullptr,
+      nullptr,
+      static_cast<const cute::half_t*>(predequantized_weight_ptr),
       expert_offsets_ptr,
       expert_tile_offsets_ptr,
       output_ptr,

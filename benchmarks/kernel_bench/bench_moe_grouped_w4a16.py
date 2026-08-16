@@ -1,4 +1,4 @@
-"""Microbenchmark per-expert and grouped Qwen3-MoE GPTQ W4A16 kernels."""
+"""Microbenchmark Qwen3-MoE GPTQ W4A16 kernels and staging ablations."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
 
 from kernels.moe.cutlass_grouped_w4a16_loader import (
     _launch_cutlass_grouped_w4a16,
+    _launch_cutlass_grouped_w4a16_predequantized,
     cutlass_grouped_w4a16,
 )
 from kernels.moe.grouped_w4a16_reference import (
@@ -36,6 +37,7 @@ from kernels.moe.reference import (
 from kernels.quant_gemm.cutlass_loader import (
     _get_module as _get_dense_w4a16_module,
 )
+from kernels.quant_gemm.gptq_reference import dequantize_gptq_reference
 
 DTYPE_NAME = "w4a16_gptq_float16"
 GROUP_SIZE = 128
@@ -43,6 +45,12 @@ ROUTING_DISTRIBUTIONS = ("uniform", "skewed")
 PHASE_KERNEL_NAMES = {
     "per_expert": "cutlass_per_expert_w4a16_v0",
     "grouped": "cutlass_moe_grouped_w4a16_v1",
+    "predequantized": "cute_moe_grouped_predequantized_ablation_v0",
+}
+PHASE_DTYPES = {
+    "per_expert": DTYPE_NAME,
+    "grouped": DTYPE_NAME,
+    "predequantized": "predequantized_float16",
 }
 
 REQUIRED_RESULT_FIELDS = {
@@ -83,7 +91,7 @@ class GroupedW4A16Case:
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Compare per-expert CuTe W4A16 launches with grouped CuTe W4A16."
+            "Compare per-expert and grouped CuTe W4A16 plus staging ablations."
         )
     )
     parser.add_argument(
@@ -103,7 +111,7 @@ def parse_args(argv=None):
         dest="phases",
         nargs="+",
         choices=tuple(PHASE_KERNEL_NAMES),
-        default=list(PHASE_KERNEL_NAMES),
+        default=["per_expert", "grouped"],
     )
     parser.add_argument("--warmup-iters", type=int, default=20)
     parser.add_argument("--bench-iters", type=int, default=100)
@@ -204,7 +212,7 @@ def build_result(
     result = {
         "kernel_name": PHASE_KERNEL_NAMES[phase],
         "case_name": case.name,
-        "dtype": DTYPE_NAME,
+        "dtype": PHASE_DTYPES[phase],
         "shape": {
             "T": case.num_tokens,
             "assignments": case.assignments,
@@ -326,6 +334,25 @@ def make_quantized_weights(device, seed):
     return qweight, qzeros, scales, g_idx
 
 
+def make_predequantized_weights(qweight, qzeros, scales, g_idx):
+    """Build offline FP16 [E, N, K] weights for the controlled ablation."""
+    return torch.stack(
+        [
+            dequantize_gptq_reference(
+                qweight[expert],
+                qzeros[expert],
+                scales[expert],
+                g_idx[expert],
+            )
+            .to(torch.float16)
+            .transpose(0, 1)
+            .contiguous()
+            for expert in range(qweight.shape[0])
+        ],
+        dim=0,
+    )
+
+
 def per_expert_w4a16(
     hidden_states,
     qweight,
@@ -359,6 +386,11 @@ def run_benchmarks(args):
     qweight, qzeros, scales, g_idx = make_quantized_weights(
         device, args.seed
     )
+    predequantized_weights = None
+    if "predequantized" in args.phases:
+        predequantized_weights = make_predequantized_weights(
+            qweight, qzeros, scales, g_idx
+        )
     results = []
 
     with torch.inference_mode():
@@ -402,12 +434,23 @@ def run_benchmarks(args):
                 g_idx,
                 int_offsets,
             )
+            predequantized_actual = None
+            if predequantized_weights is not None:
+                predequantized_actual = (
+                    _launch_cutlass_grouped_w4a16_predequantized(
+                        dispatched.hidden_states,
+                        predequantized_weights,
+                        int_offsets,
+                    )
+                )
             torch.cuda.synchronize()
 
             actual_by_phase = {
                 "per_expert": per_expert_actual,
                 "grouped": grouped_actual,
             }
+            if predequantized_actual is not None:
+                actual_by_phase["predequantized"] = predequantized_actual
             errors = {}
             for phase, actual in actual_by_phase.items():
                 error = (actual - expected).abs()
@@ -442,6 +485,14 @@ def run_benchmarks(args):
                     int_offsets,
                 ),
             }
+            if predequantized_weights is not None:
+                functions["predequantized"] = lambda: (
+                    _launch_cutlass_grouped_w4a16_predequantized(
+                        dispatched.hidden_states,
+                        predequantized_weights,
+                        int_offsets,
+                    )
+                )
 
             for phase in args.phases:
                 latencies_ms = measure_cuda(
@@ -471,7 +522,8 @@ def run_benchmarks(args):
                 )
 
             del workload, dispatched, expected
-            del per_expert_actual, grouped_actual, actual_by_phase
+            del per_expert_actual, grouped_actual
+            del predequantized_actual, actual_by_phase
             del counts, active_counts, int_offsets
             torch.cuda.empty_cache()
     return results

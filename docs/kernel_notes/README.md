@@ -12,3 +12,5 @@ profiling 结论。性能数字只有在输入 shape、GPU 和测量方法完整
 - `moe_grouped_w4a16_cutlass_v0.md`：grouped GPTQ W4A16 A800 结果。
 - `moe_grouped_w4a16_cutlass_v1.md`：Tensor Core 与 packed dequant 优化的
   grouped GPTQ W4A16 A800 对照结果。
+- `moe_grouped_w4a16_predequant_ablation.md`：同一 CuTe MMA 路径下 fused
+  INT4 与预反量化 FP16 weight staging 的 A800 消融。

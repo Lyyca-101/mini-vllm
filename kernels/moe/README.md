@@ -88,6 +88,10 @@ W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N
 - 使用 SM80 `m16n8k16` tensor-core MMA，FP32 accumulate/output；下一步候选是
   异步、双缓冲 shared-memory staging。
 
+benchmark 的显式 `predequantized` phase 复用同一 scheduler/MMA，从离线
+`[E,N,K]` FP16 权重加载，用于判断在线 dequant 与额外权重流量的取舍；它不是
+公开推理接口。
+
 运行 CUDA correctness test：
 
 ```bash

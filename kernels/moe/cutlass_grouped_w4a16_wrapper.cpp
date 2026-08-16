@@ -25,6 +25,15 @@ extern "C" void cutlass_grouped_w4a16_launch(
     int64_t assignments,
     void* stream_ptr);
 
+extern "C" void cutlass_grouped_w4a16_predequantized_launch(
+    const void* hidden_states_ptr,
+    const void* predequantized_weight_ptr,
+    const int32_t* expert_offsets_ptr,
+    int32_t* expert_tile_offsets_ptr,
+    float* output_ptr,
+    int64_t assignments,
+    void* stream_ptr);
+
 torch::Tensor cutlass_grouped_w4a16_op(
     torch::Tensor hidden_states,
     torch::Tensor qweight,
@@ -69,7 +78,7 @@ torch::Tensor cutlass_grouped_w4a16_op(
 
   TORCH_CHECK(
       hidden_states.size(1) == kInputSize,
-      "grouped W4A16 V0 requires hidden K=2048");
+      "grouped W4A16 V1 requires hidden K=2048");
   TORCH_CHECK(
       qweight.size(0) == kNumExperts &&
           qweight.size(1) == kInputSize / 8 &&
@@ -115,9 +124,78 @@ torch::Tensor cutlass_grouped_w4a16_op(
   return output;
 }
 
+torch::Tensor cutlass_grouped_w4a16_predequantized_op(
+    torch::Tensor hidden_states,
+    torch::Tensor predequantized_weights,
+    torch::Tensor expert_offsets) {
+  TORCH_CHECK(
+      hidden_states.is_cuda() && predequantized_weights.is_cuda() &&
+          expert_offsets.is_cuda(),
+      "all inputs must be CUDA tensors");
+  TORCH_CHECK(
+      hidden_states.dim() == 2,
+      "hidden_states must be 2-D [assignments, K]");
+  TORCH_CHECK(
+      predequantized_weights.dim() == 3,
+      "predequantized_weights must be 3-D [experts, N, K]");
+  TORCH_CHECK(
+      expert_offsets.dim() == 1,
+      "expert_offsets must be 1-D [experts + 1]");
+  TORCH_CHECK(
+      hidden_states.scalar_type() == at::kHalf &&
+          predequantized_weights.scalar_type() == at::kHalf,
+      "hidden_states and predequantized_weights must be float16");
+  TORCH_CHECK(
+      expert_offsets.scalar_type() == at::kInt,
+      "expert_offsets must be int32");
+  TORCH_CHECK(
+      hidden_states.device() == predequantized_weights.device() &&
+          hidden_states.device() == expert_offsets.device(),
+      "all inputs must be on the same CUDA device");
+  TORCH_CHECK(
+      hidden_states.is_contiguous() &&
+          predequantized_weights.is_contiguous() &&
+          expert_offsets.is_contiguous(),
+      "all inputs must be contiguous");
+  TORCH_CHECK(
+      hidden_states.size(1) == kInputSize,
+      "pre-dequantized ablation requires hidden K=2048");
+  TORCH_CHECK(
+      predequantized_weights.size(0) == kNumExperts &&
+          predequantized_weights.size(1) == kOutputSize &&
+          predequantized_weights.size(2) == kInputSize,
+      "predequantized_weights must have shape [128, 768, 2048]");
+  TORCH_CHECK(
+      expert_offsets.numel() == kNumExperts + 1,
+      "expert_offsets must have 129 entries");
+
+  const int64_t assignments = hidden_states.size(0);
+  TORCH_CHECK(assignments > 0, "assignments must be positive");
+  auto output = torch::empty(
+      {assignments, kOutputSize},
+      hidden_states.options().dtype(at::kFloat));
+  auto expert_tile_offsets = torch::empty(
+      {kNumExperts + 1}, expert_offsets.options());
+  void* stream = static_cast<void*>(
+      c10::cuda::getCurrentCUDAStream().stream());
+  cutlass_grouped_w4a16_predequantized_launch(
+      hidden_states.data_ptr(),
+      predequantized_weights.data_ptr(),
+      expert_offsets.data_ptr<int32_t>(),
+      expert_tile_offsets.data_ptr<int32_t>(),
+      output.data_ptr<float>(),
+      assignments,
+      stream);
+  return output;
+}
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
   module.def(
       "grouped_w4a16",
       &cutlass_grouped_w4a16_op,
       "Qwen3-MoE grouped CuTe W4A16 GEMM (CUDA)");
+  module.def(
+      "grouped_w4a16_predequantized",
+      &cutlass_grouped_w4a16_predequantized_op,
+      "Qwen3-MoE grouped pre-dequantized ablation (CUDA)");
 }
