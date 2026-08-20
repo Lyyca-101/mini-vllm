@@ -4,23 +4,22 @@
 
 本文固定 Router 的 correctness contract、公开接口、kernel 边界和 benchmark
 方法。设计阶段最初处于无卡环境；GPU 恢复后已在 A800 上完成 CUTLASS/CUDA
-V0 的编译、正确性回归、分阶段 benchmark 和正式 baseline。
+V0/V1 的编译、正确性回归、分阶段 benchmark 和正式 baseline。
 
 已经完成：
 
 - 与本地 Qwen3-30B-A3B-GPTQ-Int4 checkpoint 配置对齐的 PyTorch reference。
 - 独立 argsort oracle、top-k set/order 一致性指标和 CPU tests。
 - GPU benchmark CLI、case manifest 和结构化结果 schema。
-- A800 FP16 PyTorch CUDA baseline 与原始 JSON。
 - CUTLASS SM80 FP16 Tensor Core Router GEMM，FP32 accumulate、FP16 logits。
-- CUDA FP32 softmax、确定性 top-k(8) 和 selected-weight normalization。
-- full/GEMM/softmax-top-k 三个独立 launcher、CUDA tests 和 A800 baseline。
+- V0 串行 top-k baseline 和 V1 两级 warp-parallel top-k。
+- full/GEMM/top-k 三个独立 launcher、CUDA tests 和 A800 V0/V1 baseline。
 
 下一步：
 
-- 并行化 top-k，替换 thread 0 对 128 experts 的 8 次串行扫描。
-- 根据优化后数据决定是否融合 Router GEMM epilogue 与 routing reduction。
-- 接入 dispatch 热路径并测量 Decoder Block 级影响。
+- 将 Router V1 接入 dispatch 热路径并验证 metadata 契约。
+- 运行单 Decoder Block 分段对齐，测量 Router 对 Block 延迟的实际贡献。
+- 仅在端到端数据证明必要时，再评估 GEMM epilogue 融合或 direct-dot kernel。
 
 ## 真实语义
 
@@ -199,6 +198,62 @@ routing-stage weights max absolute error 不超过 0.0001221。
 `results/moe_router_cutlass_v0_a800.json`。组件阶段单独测量时包含各自输出
 allocation/launch，其 P50 不要求严格相加等于 full P50。
 
+## V1 warp-parallel top-k
+
+V1 保持 GEMM 不变，只替换 routing stage。128 threads 分成 4 个 warp：
+
+1. 每个 warp 对自己的 32 个 logits 重复执行 8 次 shuffle argmax，产生局部
+   top-8；相同 logit 始终选择较小 expert id。
+2. warp 0 对共享内存中的 32 个候选再次执行 8 次 shuffle argmax，得到全局
+   top-8。
+3. 只对 selected logits 计算 FP32 exponent 和归一化权重。
+
+最后一步与 reference 代数等价：
+
+```text
+softmax(logit_i) / sum_{j in topk}(softmax(logit_j))
+= exp(logit_i - max_topk) / sum_{j in topk}(exp(logit_j - max_topk))
+```
+
+因此无需计算和写入 128 个完整 softmax probabilities，也移除了 V0 的 CTA
+max/sum reductions 和 thread 0 的 `128 x 8` 串行扫描。
+
+## A800 CUTLASS/CUDA V1 baseline
+
+base commit 为 `82f981a2f20f66bfb01c3b278dbabfabd09c7e7c`，工作区包含
+V1 未提交改动。V0/V1 都使用 20 次 warmup 和 100 次 CUDA Event samples；
+下表为同形状 P50：
+
+| T | V0 top-k (ms) | V1 top-k (ms) | top-k speedup | V0 full (ms) | V1 full (ms) | full speedup | V1 / PyTorch |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.034816 | 0.020480 | 1.700x | 0.055296 | 0.037888 | 1.459x | 2.446x |
+| 4 | 0.034816 | 0.020480 | 1.700x | 0.056320 | 0.038912 | 1.447x | 2.447x |
+| 16 | 0.034816 | 0.020480 | 1.700x | 0.057344 | 0.038912 | 1.474x | 2.605x |
+| 128 | 0.035840 | 0.020992 | 1.707x | 0.059392 | 0.041984 | 1.415x | 2.341x |
+| 512 | 0.037888 | 0.021504 | 1.762x | 0.061440 | 0.041984 | 1.463x | 2.341x |
+| 2048 | 0.066560 | 0.026624 | 2.500x | 0.090112 | 0.050176 | 1.796x | 1.980x |
+| 4096 | 0.100352 | 0.034816 | 2.882x | 0.124928 | 0.059392 | 2.103x | 1.897x |
+
+V1 消除了 V0 在大 token 数下的串行 top-k 扩展问题。top-k speedup 为
+1.70--2.88 倍，full speedup 为 1.42--2.10 倍；所有 case 的 V1 full path
+均快于同轮 PyTorch reference，范围为 1.90--2.61 倍。没有 NCU counters，
+因此不把 V1 正式分类为 memory-bound 或 compute-bound。
+
+正确性结果：
+
+- routing stage 相对自身 CUTLASS logits 的 set/order match 均为 1.0。
+- 相对 PyTorch GEMM 的端到端 top-k set match 最低为 0.998047。
+- routing weights max absolute error 不超过 0.0001221。
+- 同一 4096-token 输入连续 10 次 launch，expert ids 和 weights 逐元素一致。
+- Compute Sanitizer racecheck：0 hazards、0 errors、0 warnings。
+
+独立 nvcc/ptxas resource check 显示 top-k kernel 使用 36 registers/thread、
+256 bytes static shared memory、0 spill；CUTLASS GEMM kernel 使用 142
+registers/thread。该数据是编译资源信息，不代替硬件 counter profiling。
+
+原始结构化结果位于
+`results/moe_router_cutlass_v1_a800.json`。
+
 ## Top-k correctness
 
 非 tie 输入要求：
@@ -232,7 +287,7 @@ OMP_NUM_THREADS=1 \
   --phase pytorch cutlass_gemm cutlass_topk cutlass_full \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/moe_router_cutlass_v0_a800.json
+  --json-out docs/kernel_notes/results/moe_router_cutlass_v1_a800.json
 ```
 
 默认覆盖 `T=1,4,16,128,512,2048,4096`，同时包含 decode small-T 与

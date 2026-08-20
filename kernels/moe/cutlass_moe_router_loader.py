@@ -1,4 +1,4 @@
-"""JIT loader for the Qwen3-MoE CUTLASS Router V0."""
+"""JIT loader for the Qwen3-MoE CUTLASS Router V1."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def _extension_name() -> str:
         character if character.isalnum() else "_"
         for character in torch.__version__
     )
-    return f"cutlass_moe_router_{torch_tag}"
+    return f"cutlass_moe_router_v1_{torch_tag}"
 
 
 def _get_module():
@@ -109,7 +109,7 @@ def cutlass_moe_router(
     hidden_states: torch.Tensor,
     router_weight: torch.Tensor,
 ) -> MoeRouterOutput:
-    """Run the fixed-shape Qwen3-MoE CUTLASS Router V0."""
+    """Run the fixed-shape Qwen3-MoE CUTLASS Router V1."""
     if not hidden_states.is_cuda or not router_weight.is_cuda:
         raise ValueError(
             "hidden_states and router_weight must be CUDA tensors"
@@ -122,7 +122,7 @@ def cutlass_moe_router(
         raise ValueError("hidden_states must contain at least one token")
     if hidden_states.shape[1] != QWEN3_MOE_HIDDEN_SIZE:
         raise ValueError(
-            f"CUTLASS Router V0 requires H={QWEN3_MOE_HIDDEN_SIZE}"
+            f"CUTLASS Router V1 requires H={QWEN3_MOE_HIDDEN_SIZE}"
         )
     if router_weight.shape != (
         QWEN3_MOE_EXPERTS,
@@ -136,7 +136,7 @@ def cutlass_moe_router(
         hidden_states.dtype != torch.float16
         or router_weight.dtype != torch.float16
     ):
-        raise TypeError("CUTLASS Router V0 requires float16 inputs")
+        raise TypeError("CUTLASS Router V1 requires float16 inputs")
     if hidden_states.device != router_weight.device:
         raise ValueError(
             "hidden_states and router_weight must be on the same device"

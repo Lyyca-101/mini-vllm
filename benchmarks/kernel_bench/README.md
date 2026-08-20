@@ -232,7 +232,7 @@ layer-0 标准差接近的 `std=0.0625`。
 
 - `pytorch`：PyTorch full reference。
 - `cutlass_gemm`：SM80 FP16 Tensor Core GEMM。
-- `cutlass_topk`：CUDA FP32 softmax、top-k(8) 和 selected-weight normalization。
+- `cutlass_topk`：V1 两级 warp top-k(8) 和 FP32 selected-weight normalization。
 - `cutlass_full`：GEMM 与 routing reduction 的完整路径。
 
 无卡时可以验证 manifest：
@@ -257,5 +257,5 @@ OMP_NUM_THREADS=1 \
   --phase pytorch cutlass_gemm cutlass_topk cutlass_full \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/moe_router_cutlass_v0_a800.json
+  --json-out docs/kernel_notes/results/moe_router_cutlass_v1_a800.json
 ```

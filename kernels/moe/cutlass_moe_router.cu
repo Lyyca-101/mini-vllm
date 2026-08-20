@@ -1,7 +1,8 @@
-// CUTLASS SM80 FP16 Router GEMM and CUDA softmax/top-k for Qwen3-MoE.
+// CUTLASS SM80 FP16 Router GEMM and CUDA warp-parallel top-k for Qwen3-MoE.
 //
 // Computes logits [T,128] = hidden_states [T,2048] * router_weight^T,
-// then applies FP32 softmax, top-k(8), and selected-weight normalization.
+// then selects top-k(8) with warp reductions and computes algebraically
+// equivalent FP32 normalized selected weights.
 
 #include "cutlass/cutlass.h"
 #include "cutlass/epilogue/thread/linear_combination.h"
@@ -13,6 +14,7 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 
+#include <cfloat>
 #include <cstdint>
 
 namespace {
@@ -21,6 +23,9 @@ constexpr int kHiddenSize = 2048;
 constexpr int kNumExperts = 128;
 constexpr int kTopK = 8;
 constexpr int kThreads = 128;
+constexpr int kWarpSize = 32;
+constexpr int kWarps = kThreads / kWarpSize;
+constexpr int kTopKCandidates = kWarps * kTopK;
 
 using Element = cutlass::half_t;
 using ElementAccumulator = float;
@@ -46,6 +51,23 @@ using RouterGemm = cutlass::gemm::device::Gemm<
     cutlass::gemm::threadblock::GemmIdentityThreadblockSwizzle<1>,
     3>;
 
+__device__ __forceinline__ void warp_argmax(
+    float& value,
+    int& expert_id) {
+  constexpr unsigned kFullMask = 0xffffffffu;
+  for (int offset = kWarpSize / 2; offset > 0; offset /= 2) {
+    const float other_value = __shfl_down_sync(
+        kFullMask, value, offset);
+    const int other_id = __shfl_down_sync(
+        kFullMask, expert_id, offset);
+    if (other_value > value ||
+        (other_value == value && other_id < expert_id)) {
+      value = other_value;
+      expert_id = other_id;
+    }
+  }
+}
+
 __global__ void router_softmax_topk_kernel(
     const __half* __restrict__ router_logits,
     __half* __restrict__ router_weights,
@@ -57,70 +79,68 @@ __global__ void router_softmax_topk_kernel(
     return;
   }
 
-  __shared__ float probabilities[kNumExperts];
-  __shared__ float reduction[kNumExperts];
-  __shared__ float maximum;
-
   const float logit = __half2float(
       router_logits[token * kNumExperts + expert]);
-  reduction[expert] = logit;
-  __syncthreads();
+  const int lane = expert % kWarpSize;
+  const int warp = expert / kWarpSize;
+  constexpr unsigned kFullMask = 0xffffffffu;
 
-  for (int stride = kNumExperts / 2; stride > 0; stride /= 2) {
-    if (expert < stride) {
-      reduction[expert] = fmaxf(
-          reduction[expert],
-          reduction[expert + stride]);
+  __shared__ float warp_topk_values[kTopKCandidates];
+  __shared__ int warp_topk_ids[kTopKCandidates];
+
+  float candidate_value = logit;
+  const int candidate_id = expert;
+  for (int route = 0; route < kTopK; ++route) {
+    float winner_value = candidate_value;
+    int winner_id = candidate_id;
+    warp_argmax(winner_value, winner_id);
+    winner_id = __shfl_sync(kFullMask, winner_id, 0);
+    if (lane == 0) {
+      const int candidate_index = warp * kTopK + route;
+      warp_topk_values[candidate_index] = winner_value;
+      warp_topk_ids[candidate_index] = winner_id;
     }
-    __syncthreads();
-  }
-
-  if (expert == 0) {
-    maximum = reduction[0];
-  }
-  __syncthreads();
-  const float exponent = __expf(logit - maximum);
-  probabilities[expert] = exponent;
-  reduction[expert] = exponent;
-  __syncthreads();
-
-  for (int stride = kNumExperts / 2; stride > 0; stride /= 2) {
-    if (expert < stride) {
-      reduction[expert] += reduction[expert + stride];
+    if (candidate_id == winner_id) {
+      candidate_value = -FLT_MAX;
     }
-    __syncthreads();
   }
-
-  probabilities[expert] /= reduction[0];
   __syncthreads();
 
-  if (expert == 0) {
-    float selected_values[kTopK];
-    int selected_ids[kTopK];
+  if (warp != 0) {
+    return;
+  }
+
+  candidate_value = warp_topk_values[lane];
+  int merged_candidate_id = warp_topk_ids[lane];
+  float selected_logits[kTopK];
+  int selected_ids[kTopK];
+  for (int route = 0; route < kTopK; ++route) {
+    float winner_value = candidate_value;
+    int winner_id = merged_candidate_id;
+    warp_argmax(winner_value, winner_id);
+    winner_id = __shfl_sync(kFullMask, winner_id, 0);
+    if (lane == 0) {
+      selected_logits[route] = winner_value;
+      selected_ids[route] = winner_id;
+    }
+    if (merged_candidate_id == winner_id) {
+      candidate_value = -FLT_MAX;
+    }
+  }
+
+  if (lane == 0) {
+    float selected_exponents[kTopK];
     float selected_sum = 0.0f;
-
     for (int route = 0; route < kTopK; ++route) {
-      float best_value = -1.0f;
-      int best_expert = 0;
-      for (int candidate = 0; candidate < kNumExperts; ++candidate) {
-        const float value = probabilities[candidate];
-        if (value > best_value ||
-            (value == best_value && candidate < best_expert)) {
-          best_value = value;
-          best_expert = candidate;
-        }
-      }
-      selected_values[route] = best_value;
-      selected_ids[route] = best_expert;
-      selected_sum += best_value;
-      probabilities[best_expert] = -1.0f;
+      selected_exponents[route] = __expf(
+          selected_logits[route] - selected_logits[0]);
+      selected_sum += selected_exponents[route];
     }
-
     for (int route = 0; route < kTopK; ++route) {
       const int64_t output_index = token * kTopK + route;
       expert_ids[output_index] = selected_ids[route];
       router_weights[output_index] = __float2half_rn(
-          selected_values[route] / selected_sum);
+          selected_exponents[route] / selected_sum);
     }
   }
 }

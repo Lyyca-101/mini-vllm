@@ -1,4 +1,4 @@
-// Torch binding for the Qwen3-MoE CUTLASS Router V0.
+// Torch binding for the Qwen3-MoE CUTLASS Router V1.
 
 #include <torch/python.h>
 #include <c10/cuda/CUDAStream.h>
@@ -52,7 +52,7 @@ void validate_gemm_inputs(
   TORCH_CHECK(
       hidden_states.scalar_type() == at::kHalf &&
           router_weight.scalar_type() == at::kHalf,
-      "CUTLASS Router V0 requires float16 inputs");
+      "CUTLASS Router V1 requires float16 inputs");
   TORCH_CHECK(
       hidden_states.device() == router_weight.device(),
       "hidden_states and router_weight must be on the same CUDA device");
@@ -64,7 +64,7 @@ void validate_gemm_inputs(
       "hidden_states must contain at least one token");
   TORCH_CHECK(
       hidden_states.size(1) == kHiddenSize,
-      "CUTLASS Router V0 requires hidden H=2048");
+      "CUTLASS Router V1 requires hidden H=2048");
   TORCH_CHECK(
       router_weight.size(0) == kNumExperts &&
           router_weight.size(1) == kHiddenSize,
@@ -80,7 +80,7 @@ void validate_logits(const torch::Tensor& router_logits) {
       "router_logits must have shape [T, 128] with T > 0");
   TORCH_CHECK(
       router_logits.scalar_type() == at::kHalf,
-      "CUTLASS Router V0 requires float16 logits");
+      "CUTLASS Router V1 requires float16 logits");
   TORCH_CHECK(
       router_logits.is_contiguous(),
       "router_logits must be contiguous");
@@ -146,7 +146,7 @@ std::vector<torch::Tensor> cutlass_moe_router_op(
       expert_ids.data_ptr<int32_t>(),
       num_tokens,
       current_stream());
-  TORCH_CHECK(status == 0, "CUTLASS Router V0 failed, status=", status);
+  TORCH_CHECK(status == 0, "CUTLASS Router V1 failed, status=", status);
   return {router_logits, router_weights, expert_ids};
 }
 
@@ -154,13 +154,13 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
   module.def(
       "moe_router_gemm",
       &cutlass_moe_router_gemm_op,
-      "Qwen3-MoE CUTLASS Router GEMM V0 (CUDA)");
+      "Qwen3-MoE CUTLASS Router GEMM V1 (CUDA)");
   module.def(
       "moe_router_topk",
       &cutlass_moe_router_topk_op,
-      "Qwen3-MoE CUDA Router softmax/top-k V0");
+      "Qwen3-MoE CUDA Router warp top-k V1");
   module.def(
       "moe_router",
       &cutlass_moe_router_op,
-      "Qwen3-MoE CUTLASS Router V0 (CUDA)");
+      "Qwen3-MoE CUTLASS Router V1 (CUDA)");
 }

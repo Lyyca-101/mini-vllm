@@ -148,6 +148,30 @@ class CutlassMoeRouterTest(unittest.TestCase):
         self.assertTrue(torch.equal(expert_ids, expected_ids))
         torch.testing.assert_close(weights, expected_weights)
 
+    def test_topk_repeated_launches_are_deterministic(self):
+        generator = torch.Generator(device="cuda")
+        generator.manual_seed(20260901)
+        logits = torch.randn(
+            (1024, QWEN3_MOE_EXPERTS),
+            dtype=torch.float16,
+            device="cuda",
+            generator=generator,
+        )
+        expected_weights, expected_ids = (
+            _launch_cutlass_moe_router_topk(logits)
+        )
+        torch.cuda.synchronize()
+
+        for _ in range(10):
+            actual_weights, actual_ids = (
+                _launch_cutlass_moe_router_topk(logits)
+            )
+            torch.cuda.synchronize()
+            self.assertTrue(torch.equal(actual_ids, expected_ids))
+            self.assertTrue(
+                torch.equal(actual_weights, expected_weights)
+            )
+
     def test_public_api_rejects_cpu_inputs(self):
         hidden_states = torch.zeros(
             (1, QWEN3_MOE_HIDDEN_SIZE),

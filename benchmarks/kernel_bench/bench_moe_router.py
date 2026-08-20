@@ -40,9 +40,9 @@ DTYPES = {
 ROUTER_WEIGHT_STD = 0.0625
 PHASE_KERNEL_NAMES = {
     "pytorch": "pytorch_qwen3_moe_router_reference",
-    "cutlass_gemm": "cutlass_qwen3_moe_router_gemm_v0",
-    "cutlass_topk": "cuda_qwen3_moe_router_softmax_topk_v0",
-    "cutlass_full": "cutlass_qwen3_moe_router_v0",
+    "cutlass_gemm": "cutlass_qwen3_moe_router_gemm_v1",
+    "cutlass_topk": "cuda_qwen3_moe_router_softmax_topk_v1",
+    "cutlass_full": "cutlass_qwen3_moe_router_v1",
 }
 REQUIRED_RESULT_FIELDS = {
     "kernel_name",
@@ -78,7 +78,7 @@ class RouterCase:
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Benchmark Qwen3-MoE PyTorch Router and CUTLASS V0 phases."
+            "Benchmark Qwen3-MoE PyTorch Router and CUTLASS V1 phases."
         )
     )
     parser.add_argument(
