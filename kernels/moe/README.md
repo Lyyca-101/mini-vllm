@@ -120,3 +120,24 @@ W4A16 主 kernel 和 1 个 SwiGLU kernel。
 /root/miniconda3/bin/python -B \
   benchmarks/kernel_bench/bench_moe_expert_compute.py --list-cases
 ```
+
+## MoE Router
+
+`moe_router_reference` 实现真实 Qwen3-MoE Router：FP16/BF16 linear 输出
+`[T,128]` logits，FP32 softmax，top-k(8)，selected-weight normalization，
+最后将 routing weights 转回 logits dtype。它与 synthetic routing workload
+生成器分离。
+
+`router_topk_match` 分别报告 per-token top-k set 和 order match rate。
+无卡期间运行：
+
+```bash
+/root/miniconda3/bin/python -B \
+  -m unittest tests.kernels.test_moe_router_reference -v
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_router.py --list-cases
+```
+
+CUDA/CuTe 接口与两阶段 V0 设计记录在
+`docs/kernel_notes/moe_router_cutlass_design.md`；当前没有伪造未编译的 CUDA
+实现或性能结果。

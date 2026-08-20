@@ -14,6 +14,19 @@ RoutingDistribution = Literal["uniform", "skewed"]
 
 
 @dataclass(frozen=True)
+class MoeRouterOutput:
+    router_logits: torch.Tensor
+    router_weights: torch.Tensor
+    expert_ids: torch.Tensor
+
+
+@dataclass(frozen=True)
+class RouterTopKMatch:
+    set_match_rate: float
+    order_match_rate: float
+
+
+@dataclass(frozen=True)
 class MoeWorkload:
     hidden_states: torch.Tensor
     expert_ids: torch.Tensor
@@ -30,6 +43,104 @@ class DispatchedTokens:
     route_positions: torch.Tensor
     router_weights: torch.Tensor
     expert_offsets: torch.Tensor
+
+
+def moe_router_reference(
+    hidden_states: torch.Tensor,
+    router_weight: torch.Tensor,
+    top_k: int = QWEN3_MOE_TOP_K,
+    normalize_topk: bool = True,
+) -> MoeRouterOutput:
+    """Run the Qwen3-MoE FP32-softmax top-k router reference."""
+    if hidden_states.ndim != 2:
+        raise ValueError("hidden_states must be 2-D [T, H]")
+    if router_weight.ndim != 2:
+        raise ValueError("router_weight must be 2-D [E, H]")
+    if hidden_states.shape[1] != router_weight.shape[1]:
+        raise ValueError("hidden H must match router weight H")
+    if hidden_states.shape[0] == 0:
+        raise ValueError("hidden_states must contain at least one token")
+    if (
+        not hidden_states.is_floating_point()
+        or not router_weight.is_floating_point()
+    ):
+        raise TypeError(
+            "hidden_states and router_weight must be floating point"
+        )
+    if hidden_states.dtype != router_weight.dtype:
+        raise TypeError(
+            "hidden_states and router_weight must have the same dtype"
+        )
+    if hidden_states.device != router_weight.device:
+        raise ValueError(
+            "hidden_states and router_weight must be on the same device"
+        )
+    num_experts = router_weight.shape[0]
+    if not 0 < top_k <= num_experts:
+        raise ValueError("top_k must be in [1, num_experts]")
+    if not isinstance(normalize_topk, bool):
+        raise TypeError("normalize_topk must be bool")
+
+    router_logits = torch.nn.functional.linear(
+        hidden_states,
+        router_weight,
+    )
+    router_probs = torch.softmax(
+        router_logits,
+        dtype=torch.float32,
+        dim=-1,
+    )
+    router_weights, expert_ids = torch.topk(
+        router_probs,
+        top_k,
+        dim=-1,
+    )
+    if normalize_topk:
+        router_weights = router_weights / router_weights.sum(
+            dim=-1,
+            keepdim=True,
+        )
+    router_weights = router_weights.to(router_logits.dtype)
+    return MoeRouterOutput(
+        router_logits=router_logits,
+        router_weights=router_weights,
+        expert_ids=expert_ids,
+    )
+
+
+def router_topk_match(
+    reference_ids: torch.Tensor,
+    candidate_ids: torch.Tensor,
+) -> RouterTopKMatch:
+    """Measure per-token top-k set and exact-order agreement."""
+    if reference_ids.ndim != 2 or candidate_ids.ndim != 2:
+        raise ValueError("top-k ids must be 2-D [T, top_k]")
+    if reference_ids.shape != candidate_ids.shape:
+        raise ValueError(
+            "reference and candidate ids must have the same shape"
+        )
+    if reference_ids.shape[0] == 0 or reference_ids.shape[1] == 0:
+        raise ValueError("top-k ids must be non-empty")
+    if reference_ids.dtype not in (torch.int32, torch.int64):
+        raise TypeError("reference ids must be int32 or int64")
+    if candidate_ids.dtype not in (torch.int32, torch.int64):
+        raise TypeError("candidate ids must be int32 or int64")
+    if reference_ids.device != candidate_ids.device:
+        raise ValueError(
+            "reference and candidate ids must be on the same device"
+        )
+
+    reference = reference_ids.to(torch.int64)
+    candidate = candidate_ids.to(torch.int64)
+    set_matches = torch.eq(
+        torch.sort(reference, dim=1).values,
+        torch.sort(candidate, dim=1).values,
+    ).all(dim=1)
+    order_matches = torch.eq(reference, candidate).all(dim=1)
+    return RouterTopKMatch(
+        set_match_rate=set_matches.to(torch.float32).mean().item(),
+        order_match_rate=order_matches.to(torch.float32).mean().item(),
+    )
 
 
 def _validate_dispatch_inputs(

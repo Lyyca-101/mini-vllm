@@ -20,3 +20,5 @@ profiling 结论。性能数字只有在输入 shape、GPU 和测量方法完整
   `K=768,N=2048` 的正确性与 A800 基线。
 - `moe_expert_compute_cutlass_v0.md`：完整 gate/up、SwiGLU、down Expert
   Compute 的分阶段 A800 基线。
+- `moe_router_cutlass_design.md`：Router reference、top-k correctness
+  contract、A800 PyTorch baseline 与 CUDA/CuTe V0 接口设计。

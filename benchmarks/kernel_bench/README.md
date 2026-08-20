@@ -219,3 +219,22 @@ OMP_NUM_THREADS=1 \
 完整 8-case grid 在计时前逐阶段进行 correctness comparison。结果记录原
 token/assignment throughput、三次 projection 的 TFLOPS、expert token range
 和误差；SwiGLU 的 TFLOPS 与所有阶段的 bandwidth 保持 `null`。
+
+## MoE Router
+
+`bench_moe_router.py` 固定真实 Router shape：`H=2048,E=128,top_k=8`，
+执行 FP16/BF16 linear、FP32 softmax、top-k 与 selected-weight normalization。
+默认 case 为 `T=1,4,16,128,512,2048,4096`，覆盖 decode 与
+prefill/larger-batch；synthetic Router weight 使用与真实 checkpoint
+layer-0 标准差接近的 `std=0.0625`。
+
+无卡时可以验证 manifest：
+
+```bash
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_router.py --list-cases
+```
+
+正式计时使用 CUDA Event；无 CUDA 时明确失败，不输出伪造结果。结构化结果额外
+记录 top-k set/order match rate，`tflops` 只计算 Router GEMM FLOPs，
+`bandwidth_gb_per_s` 保持 `null`。
