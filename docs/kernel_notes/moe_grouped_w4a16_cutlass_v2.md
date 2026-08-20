@@ -90,3 +90,24 @@ activation load 有一部分可以被当前 tile dequant 隐藏，但它不是�
 thread stride 为 128，而 `BLOCK_N=64`，所以每个线程始终处理
 `local_n = tid % 64`。可让每个线程把对应 zero/scale 各读取一次并保存在寄存器，
 以少量重复 global loads 换掉 shared arrays、shared reads 和一次 CTA barrier。
+
+## Follow-up：dequant broadcast 消融（2026-08-21）
+
+在提交 `86ab3b4` 上重跑同机 V2 baseline，并验证了三种替代实现。所有实验均
+通过 grouped gate/up、down、完整 expert compute 和 indexed 路径的 7 个 CUDA
+correctness tests，但性能都没有超过 V2，因此相关 kernel 改动均未保留。
+
+| 实验 | T=128 uniform P50 | T=4096 uniform P50 | 8-case 结论 |
+|---|---:|---:|---|
+| V2 shared broadcast | 1.020928 ms | 4.161536 ms | baseline |
+| 每线程重复读取 zero/scale | 1.081344 ms | 4.290560 ms | 回退 3.1%--12.4% |
+| `half2` unpack/dequant | 1.021440 ms | 4.169216 ms | 回退 0.05%--1.3% |
+| 64-thread per-column dequant | 1.218560 ms | 4.539392 ms | 回退 9.1%--24.1% |
+
+第一种方案移除了 barrier，但把 scale global load 从每列一次增加到每列两次；
+第二种方案说明编译器生成的标量 unpack/convert 已接近 `half2` 显式写法；第三种
+方案保留每列一次 scale load，但只让两个 warp 执行 dequant，指令级并行度不足。
+
+因此 V2 的 128-thread dequant + shared zero/scale broadcast 是当前 tile 形状下
+更好的实现。下一轮不再围绕该 barrier 做局部替换，应转向 block M/N tile 几何、
+weight dequant 跨 row tile 复用，或更高层的 expert pipeline 融合。
