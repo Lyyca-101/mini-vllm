@@ -39,7 +39,7 @@ def _extension_name() -> str:
         character if character.isalnum() else "_"
         for character in torch.__version__
     )
-    return f"cutlass_moe_grouped_w4a16_{torch_tag}"
+    return f"cutlass_moe_grouped_w4a16_v3_{torch_tag}"
 
 
 def _get_module():
@@ -78,6 +78,28 @@ def _launch_cutlass_grouped_w4a16(
     with torch.cuda.device(hidden_states.device):
         return _get_module().grouped_w4a16(
             hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+        )
+
+
+def _launch_cutlass_grouped_w4a16_indexed(
+    hidden_states: torch.Tensor,
+    token_indices: torch.Tensor,
+    qweight: torch.Tensor,
+    qzeros: torch.Tensor,
+    scales: torch.Tensor,
+    g_idx: torch.Tensor,
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Launch validated original-token hidden states with sorted indices."""
+    with torch.cuda.device(hidden_states.device):
+        return _get_module().grouped_w4a16_indexed(
+            hidden_states,
+            token_indices,
             qweight,
             qzeros,
             scales,
@@ -191,6 +213,103 @@ def cutlass_grouped_w4a16(
         g_idx = g_idx.to(torch.int32)
     return _launch_cutlass_grouped_w4a16(
         hidden_states.contiguous(),
+        qweight.contiguous(),
+        qzeros.contiguous(),
+        scales.contiguous(),
+        g_idx.contiguous(),
+        expert_offsets.to(torch.int32).contiguous(),
+    )
+
+
+def cutlass_grouped_w4a16_indexed(
+    hidden_states: torch.Tensor,
+    token_indices: torch.Tensor,
+    qweight: torch.Tensor,
+    qzeros: torch.Tensor,
+    scales: torch.Tensor,
+    g_idx: torch.Tensor,
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Run gate/up W4A16 by indexing original token hidden states."""
+    if hidden_states.ndim != 2:
+        raise ValueError("hidden_states must be 2-D [T, K]")
+    if token_indices.ndim != 1:
+        raise ValueError("token_indices must be 1-D [assignments]")
+    if token_indices.dtype not in (torch.int32, torch.int64):
+        raise TypeError("token_indices must be int32 or int64")
+    if not hidden_states.is_cuda or not token_indices.is_cuda:
+        raise ValueError(
+            "hidden_states and token_indices must be CUDA tensors"
+        )
+    if hidden_states.device != token_indices.device:
+        raise ValueError(
+            "hidden_states and token_indices must be on the same device"
+        )
+    assignments = token_indices.numel()
+    if hidden_states.shape[0] == 0 or assignments == 0:
+        raise ValueError("tokens and assignments must be positive")
+    if torch.any(token_indices < 0).item():
+        raise ValueError("token_indices contains a negative token")
+    if torch.any(token_indices >= hidden_states.shape[0]).item():
+        raise ValueError("token_indices contains an out-of-range token")
+
+    # Reuse the packed-layout validator with a zero-allocation shape-only view.
+    validation_hidden = hidden_states[:1].expand(assignments, -1)
+    _validate_grouped_w4a16_inputs(
+        validation_hidden,
+        qweight,
+        qzeros,
+        scales,
+        g_idx,
+        expert_offsets,
+    )
+    if hidden_states.dtype != torch.float16:
+        raise TypeError(
+            "indexed grouped W4A16 requires float16 hidden states"
+        )
+    if scales.dtype != torch.float16:
+        raise TypeError("indexed grouped W4A16 requires float16 scales")
+
+    experts, groups, output_size = scales.shape
+    input_size = hidden_states.shape[1]
+    if experts != QWEN3_MOE_EXPERTS:
+        raise ValueError(
+            f"indexed grouped W4A16 requires {QWEN3_MOE_EXPERTS} experts"
+        )
+    if input_size != QWEN3_MOE_HIDDEN_SIZE:
+        raise ValueError(
+            f"indexed grouped W4A16 requires K={QWEN3_MOE_HIDDEN_SIZE}"
+        )
+    if output_size != QWEN3_MOE_INTERMEDIATE_SIZE:
+        raise ValueError(
+            "indexed grouped W4A16 requires "
+            f"N={QWEN3_MOE_INTERMEDIATE_SIZE}"
+        )
+    expected_groups = input_size // _QWEN3_GROUP_SIZE
+    if groups != expected_groups:
+        raise ValueError(
+            "indexed grouped W4A16 requires group_size=128, "
+            f"so G must be {expected_groups}"
+        )
+
+    canonical_g_idx = (
+        torch.arange(
+            input_size,
+            dtype=g_idx.dtype,
+            device=g_idx.device,
+        )
+        // _QWEN3_GROUP_SIZE
+    ).expand(experts, -1)
+    if not torch.equal(g_idx, canonical_g_idx):
+        raise ValueError(
+            "indexed grouped W4A16 requires desc_act=false canonical g_idx"
+        )
+
+    if g_idx.dtype == torch.int64:
+        g_idx = g_idx.to(torch.int32)
+    return _launch_cutlass_grouped_w4a16_indexed(
+        hidden_states.contiguous(),
+        token_indices.to(torch.int32).contiguous(),
         qweight.contiguous(),
         qzeros.contiguous(),
         scales.contiguous(),
@@ -366,5 +485,6 @@ __all__ = [
     "cutlass_grouped_w4a16",
     "cutlass_grouped_w4a16_down",
     "cutlass_grouped_w4a16_expert",
+    "cutlass_grouped_w4a16_indexed",
     "cutlass_moe_swiglu",
 ]

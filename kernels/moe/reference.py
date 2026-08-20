@@ -45,6 +45,16 @@ class DispatchedTokens:
     expert_offsets: torch.Tensor
 
 
+@dataclass(frozen=True)
+class IndexedDispatchMetadata:
+    expert_ids: torch.Tensor
+    token_indices: torch.Tensor
+    route_indices: torch.Tensor
+    route_positions: torch.Tensor
+    router_weights: torch.Tensor
+    expert_offsets: torch.Tensor
+
+
 def moe_router_reference(
     hidden_states: torch.Tensor,
     router_weight: torch.Tensor,

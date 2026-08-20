@@ -209,6 +209,7 @@ extern "C" void cutlass_moe_scatter_launch(
     int32_t* route_indices_ptr,
     int32_t* route_positions_ptr,
     void* sorted_router_weights_ptr,
+    bool copy_hidden_states,
     bool router_weights_fp16,
     int64_t assignments,
     int64_t assignment_blocks,
@@ -249,13 +250,15 @@ extern "C" void cutlass_moe_scatter_launch(
         assignments,
         assignment_blocks);
   }
-  hidden_scatter_kernel<<<
-      static_cast<unsigned>(assignments),
-      kVectorsPerHidden,
-      0,
-      cuda_stream>>>(
-      static_cast<const uint4*>(hidden_states_ptr),
-      route_positions_ptr,
-      static_cast<uint4*>(dispatched_hidden_ptr),
-      assignments);
+  if (copy_hidden_states) {
+    hidden_scatter_kernel<<<
+        static_cast<unsigned>(assignments),
+        kVectorsPerHidden,
+        0,
+        cuda_stream>>>(
+        static_cast<const uint4*>(hidden_states_ptr),
+        route_positions_ptr,
+        static_cast<uint4*>(dispatched_hidden_ptr),
+        assignments);
+  }
 }

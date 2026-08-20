@@ -13,6 +13,7 @@ from .reference import (
     QWEN3_MOE_HIDDEN_SIZE,
     QWEN3_MOE_TOP_K,
     DispatchedTokens,
+    IndexedDispatchMetadata,
     _validate_dispatch_inputs,
 )
 
@@ -39,7 +40,7 @@ def _extension_name() -> str:
         character if character.isalnum() else "_"
         for character in torch.__version__
     )
-    return f"cutlass_moe_dispatch_v1_{torch_tag}"
+    return f"cutlass_moe_dispatch_v2_{torch_tag}"
 
 
 def _get_module():
@@ -98,6 +99,38 @@ def _launch_cutlass_moe_scatter(
                 expert_offsets,
             )
         )
+
+
+def _launch_cutlass_moe_route_metadata(
+    expert_ids: torch.Tensor,
+    router_weights: torch.Tensor,
+    block_offsets: torch.Tensor,
+    expert_offsets: torch.Tensor,
+) -> tuple[torch.Tensor, ...]:
+    with torch.cuda.device(expert_ids.device):
+        return tuple(
+            _get_module().route_metadata(
+                expert_ids,
+                router_weights,
+                block_offsets,
+                expert_offsets,
+            )
+        )
+
+
+def _launch_cutlass_moe_indexed_dispatch(
+    expert_ids: torch.Tensor,
+    router_weights: torch.Tensor,
+) -> IndexedDispatchMetadata:
+    block_counts = _launch_cutlass_moe_histogram(expert_ids)
+    block_offsets, expert_offsets = _launch_cutlass_moe_prefix(block_counts)
+    outputs = _launch_cutlass_moe_route_metadata(
+        expert_ids,
+        router_weights,
+        block_offsets,
+        expert_offsets,
+    )
+    return IndexedDispatchMetadata(*outputs, expert_offsets=expert_offsets)
 
 
 def _launch_cutlass_moe_dispatch(
@@ -159,4 +192,63 @@ def cutlass_moe_dispatch(
     )
 
 
-__all__ = ["cutlass_moe_dispatch"]
+def cutlass_moe_indexed_dispatch(
+    expert_ids: torch.Tensor,
+    router_weights: torch.Tensor,
+    num_experts: int = QWEN3_MOE_EXPERTS,
+) -> IndexedDispatchMetadata:
+    """Build stable expert-grouped route metadata without copying hidden."""
+    if not expert_ids.is_cuda or not router_weights.is_cuda:
+        raise ValueError("expert_ids and router_weights must be CUDA tensors")
+    if expert_ids.ndim != 2 or router_weights.ndim != 2:
+        raise ValueError(
+            "expert_ids and router_weights must be 2-D [T, top_k]"
+        )
+    if expert_ids.shape != router_weights.shape:
+        raise ValueError(
+            "expert_ids and router_weights must have the same shape"
+        )
+    if expert_ids.shape[0] == 0:
+        raise ValueError("routing tensors must contain at least one token")
+    if expert_ids.shape[1] != QWEN3_MOE_TOP_K:
+        raise ValueError(
+            f"CuTe indexed dispatch requires top_k={QWEN3_MOE_TOP_K}"
+        )
+    if num_experts != QWEN3_MOE_EXPERTS:
+        raise ValueError(
+            f"CuTe indexed dispatch requires {QWEN3_MOE_EXPERTS} experts"
+        )
+    if expert_ids.dtype not in (torch.int32, torch.int64):
+        raise TypeError("expert_ids must be int32 or int64")
+    if router_weights.dtype not in (torch.float16, torch.float32):
+        raise TypeError(
+            "CuTe indexed dispatch requires float16 or float32 router_weights"
+        )
+    if expert_ids.device != router_weights.device:
+        raise ValueError(
+            "expert_ids and router_weights must be on the same device"
+        )
+    if torch.any(expert_ids < 0).item():
+        raise ValueError("expert_ids contains a negative expert")
+    if torch.any(expert_ids >= num_experts).item():
+        raise ValueError(
+            f"expert_ids contains an expert >= {num_experts}"
+        )
+    if not torch.isfinite(router_weights).all().item():
+        raise ValueError("router_weights must be finite")
+    if torch.any(router_weights < 0).item():
+        raise ValueError("router_weights must be non-negative")
+    sorted_ids = torch.sort(expert_ids.to(torch.int64), dim=1).values
+    if torch.any(sorted_ids[:, 1:] == sorted_ids[:, :-1]).item():
+        raise ValueError("each token must route to distinct experts")
+
+    return _launch_cutlass_moe_indexed_dispatch(
+        expert_ids.to(torch.int32).contiguous(),
+        router_weights.contiguous(),
+    )
+
+
+__all__ = [
+    "cutlass_moe_dispatch",
+    "cutlass_moe_indexed_dispatch",
+]

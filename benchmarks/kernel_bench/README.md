@@ -277,3 +277,20 @@ OMP_NUM_THREADS=1 \
   --bench-iters 100 \
   --json-out docs/kernel_notes/results/moe_router_cutlass_v1_a800.json
 ```
+
+## MoE Indexed Dispatch → grouped W4A16
+
+`bench_moe_indexed_dispatch.py` 对比物化与索引式两条路径，分别计时 dispatch、
+gate projection 和完整 dispatch + gate projection。每个 case 要求 route metadata
+以及 grouped W4A16 输出逐元素完全一致。
+
+```bash
+env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_indexed_dispatch.py \
+  --warmup-iters 20 \
+  --bench-iters 100 \
+  --json-out docs/kernel_notes/results/moe_indexed_dispatch_v0_a800.json
+```
+
+`logical_dispatch_hidden_copy_bytes` 只描述算法上移除的 hidden read+write，不冒充
+实测 DRAM 流量；`bandwidth_gb_per_s` 仍为 `null`。

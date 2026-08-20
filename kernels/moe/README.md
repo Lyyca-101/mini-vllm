@@ -172,3 +172,16 @@ weights、metadata 精确一致性：
 ```bash
 /root/miniconda3/bin/python -B benchmarks/kernel_bench/bench_moe_router_dispatch.py --list-cases
 ```
+
+## Indexed Dispatch → grouped W4A16 V0
+
+`cutlass_moe_indexed_dispatch` 保留 stable expert/token/route metadata，但不再物化
+`[T * 8, 2048]` dispatched hidden。随后
+`cutlass_grouped_w4a16_indexed` 用排序后的 `token_indices` 直接读取原始
+`[T, 2048]` hidden states。原 materialized dispatch 接口保持不变，便于回归和
+基准对照。
+
+该路径目前是显式实验接口，不默认启用。A800 实测只在 `T=4096` 获得
+`0.35%--0.61%` 的 dispatch + gate projection P50 改善；`T<=512` 回退约
+`1.4%--1.6%`。完整结果与决策见
+`docs/kernel_notes/moe_indexed_dispatch_cutlass_v0.md`。

@@ -70,9 +70,11 @@ __global__ void grouped_w4a16_metadata_kernel(
   }
 }
 
-template <bool kPredequantized, int kInputSize, int kOutputSize>
+template <
+    bool kPredequantized, bool kIndexed, int kInputSize, int kOutputSize>
 __global__ void grouped_w4a16_kernel(
     const cute::half_t* __restrict__ hidden_states_ptr,
+    const int32_t* __restrict__ token_indices_ptr,
     const int32_t* __restrict__ qweight_ptr,
     const int32_t* __restrict__ qzeros_ptr,
     const cute::half_t* __restrict__ scales_ptr,
@@ -181,8 +183,12 @@ __global__ void grouped_w4a16_kernel(
       const int64_t global_m = bm0 + local_m;
       const bool valid = global_m < row_end;
       const int64_t safe_m = valid ? global_m : row_begin;
+      int64_t source_m = safe_m;
+      if constexpr (kIndexed) {
+        source_m = token_indices_ptr[safe_m];
+      }
       const auto source = reinterpret_cast<const uint4*>(
-          hidden_states_ptr + safe_m * kInputSize + kb + local_k);
+          hidden_states_ptr + source_m * kInputSize + kb + local_k);
       auto destination = reinterpret_cast<uint4*>(
           hidden_storage + local_m * kBlockK + local_k);
       cute::SM80_CP_ASYNC_CACHEGLOBAL_ZFILL<uint4>::copy(
@@ -298,9 +304,11 @@ __global__ void moe_swiglu_kernel(
 }
 
 
-template <bool kPredequantized, int kInputSize, int kOutputSize>
+template <
+    bool kPredequantized, bool kIndexed, int kInputSize, int kOutputSize>
 void launch_grouped_w4a16(
     const void* hidden_states_ptr,
+    const int32_t* token_indices_ptr,
     const int32_t* qweight_ptr,
     const int32_t* qzeros_ptr,
     const void* scales_ptr,
@@ -317,9 +325,11 @@ void launch_grouped_w4a16(
   const int64_t row_tile_upper_bound =
       (assignments + kBlockM - 1) / kBlockM + kNumExperts;
   const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
-  grouped_w4a16_kernel<kPredequantized, kInputSize, kOutputSize><<<
+  grouped_w4a16_kernel<
+      kPredequantized, kIndexed, kInputSize, kOutputSize><<<
       static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
       static_cast<const cute::half_t*>(hidden_states_ptr),
+      token_indices_ptr,
       qweight_ptr,
       qzeros_ptr,
       static_cast<const cute::half_t*>(scales_ptr),
@@ -345,8 +355,37 @@ extern "C" void cutlass_grouped_w4a16_launch(
     void* stream_ptr) {
   auto stream = static_cast<cudaStream_t>(stream_ptr);
   static_cast<void>(g_idx_ptr);  // Canonical mapping is validated in Python.
-  launch_grouped_w4a16<false, 2048, 768>(
+  launch_grouped_w4a16<false, false, 2048, 768>(
       hidden_states_ptr,
+      nullptr,
+      qweight_ptr,
+      qzeros_ptr,
+      scales_ptr,
+      nullptr,
+      expert_offsets_ptr,
+      expert_tile_offsets_ptr,
+      output_ptr,
+      assignments,
+      stream);
+}
+
+extern "C" void cutlass_grouped_w4a16_indexed_launch(
+    const void* hidden_states_ptr,
+    const int32_t* token_indices_ptr,
+    const int32_t* qweight_ptr,
+    const int32_t* qzeros_ptr,
+    const void* scales_ptr,
+    const int32_t* g_idx_ptr,
+    const int32_t* expert_offsets_ptr,
+    int32_t* expert_tile_offsets_ptr,
+    float* output_ptr,
+    int64_t assignments,
+    void* stream_ptr) {
+  auto stream = static_cast<cudaStream_t>(stream_ptr);
+  static_cast<void>(g_idx_ptr);  // Canonical mapping is validated in Python.
+  launch_grouped_w4a16<false, true, 2048, 768>(
+      hidden_states_ptr,
+      token_indices_ptr,
       qweight_ptr,
       qzeros_ptr,
       scales_ptr,
@@ -371,8 +410,9 @@ extern "C" void cutlass_grouped_w4a16_down_launch(
     void* stream_ptr) {
   auto stream = static_cast<cudaStream_t>(stream_ptr);
   static_cast<void>(g_idx_ptr);  // Canonical mapping is validated in Python.
-  launch_grouped_w4a16<false, 768, 2048>(
+  launch_grouped_w4a16<false, false, 768, 2048>(
       hidden_states_ptr,
+      nullptr,
       qweight_ptr,
       qzeros_ptr,
       scales_ptr,
@@ -393,8 +433,9 @@ extern "C" void cutlass_grouped_w4a16_predequantized_launch(
     int64_t assignments,
     void* stream_ptr) {
   auto stream = static_cast<cudaStream_t>(stream_ptr);
-  launch_grouped_w4a16<true, 2048, 768>(
+  launch_grouped_w4a16<true, false, 2048, 768>(
       hidden_states_ptr,
+      nullptr,
       nullptr,
       nullptr,
       nullptr,

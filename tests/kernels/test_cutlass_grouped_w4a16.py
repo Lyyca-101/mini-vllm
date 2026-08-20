@@ -8,9 +8,13 @@ from kernels.moe import (
     QWEN3_MOE_HIDDEN_SIZE,
     QWEN3_MOE_INTERMEDIATE_SIZE,
     cutlass_grouped_w4a16,
+    cutlass_grouped_w4a16_indexed,
     cutlass_grouped_w4a16_down,
     cutlass_grouped_w4a16_expert,
+    cutlass_moe_dispatch,
+    cutlass_moe_indexed_dispatch,
     cutlass_moe_swiglu,
+    generate_qwen3_moe_workload,
     grouped_w4a16_expert_reference,
     grouped_w4a16_reference,
 )
@@ -124,6 +128,71 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
                 noncanonical_g_idx,
                 expert_offsets,
             )
+
+    def test_indexed_dispatch_matches_materialized_gate_projection(self):
+        qweight, qzeros, scales, g_idx = self._make_weights(20260906)
+        for case_index, num_tokens in enumerate((1, 33, 129)):
+            workload = generate_qwen3_moe_workload(
+                num_tokens,
+                routing_distribution=(
+                    "uniform" if case_index != 1 else "skewed"
+                ),
+                seed=20260907 + case_index,
+                dtype=torch.float16,
+                device="cuda",
+            )
+            materialized = cutlass_moe_dispatch(
+                workload.hidden_states,
+                workload.expert_ids,
+                workload.router_weights,
+            )
+            indexed = cutlass_moe_indexed_dispatch(
+                workload.expert_ids,
+                workload.router_weights,
+            )
+            torch.cuda.synchronize()
+
+            for actual, expected in (
+                (indexed.expert_ids, materialized.expert_ids),
+                (indexed.token_indices, materialized.token_indices),
+                (indexed.route_indices, materialized.route_indices),
+                (indexed.route_positions, materialized.route_positions),
+                (indexed.router_weights, materialized.router_weights),
+                (indexed.expert_offsets, materialized.expert_offsets),
+            ):
+                torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+            materialized_output = cutlass_grouped_w4a16(
+                materialized.hidden_states,
+                qweight,
+                qzeros,
+                scales,
+                g_idx,
+                materialized.expert_offsets,
+            )
+            indexed_output = cutlass_grouped_w4a16_indexed(
+                workload.hidden_states,
+                indexed.token_indices,
+                qweight,
+                qzeros,
+                scales,
+                g_idx,
+                indexed.expert_offsets,
+            )
+            torch.cuda.synchronize()
+            error = (indexed_output - materialized_output).abs()
+            print(
+                f"indexed grouped W4A16 T={num_tokens}: "
+                f"max_error={error.max().item():.6f}, "
+                f"mean_error={error.mean().item():.6f}"
+            )
+            torch.testing.assert_close(
+                indexed_output,
+                materialized_output,
+                atol=0,
+                rtol=0,
+            )
+
 
     def test_down_projection_matches_reference(self):
         input_size = QWEN3_MOE_INTERMEDIATE_SIZE
