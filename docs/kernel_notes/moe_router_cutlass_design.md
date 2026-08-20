@@ -3,8 +3,8 @@
 ## 状态
 
 本文固定 Router 的 correctness contract、公开接口、kernel 边界和 benchmark
-方法。设计阶段最初处于无卡环境，因此没有添加未经编译验证的 CUDA/C++ source；
-GPU 恢复后已在 A800 上补充 PyTorch CUDA baseline，但 CUTLASS/CUDA V0 尚未实现。
+方法。设计阶段最初处于无卡环境；GPU 恢复后已在 A800 上完成 CUTLASS/CUDA
+V0 的编译、正确性回归、分阶段 benchmark 和正式 baseline。
 
 已经完成：
 
@@ -12,12 +12,15 @@ GPU 恢复后已在 A800 上补充 PyTorch CUDA baseline，但 CUTLASS/CUDA V0 �
 - 独立 argsort oracle、top-k set/order 一致性指标和 CPU tests。
 - GPU benchmark CLI、case manifest 和结构化结果 schema。
 - A800 FP16 PyTorch CUDA baseline 与原始 JSON。
+- CUTLASS SM80 FP16 Tensor Core Router GEMM，FP32 accumulate、FP16 logits。
+- CUDA FP32 softmax、确定性 top-k(8) 和 selected-weight normalization。
+- full/GEMM/softmax-top-k 三个独立 launcher、CUDA tests 和 A800 baseline。
 
-尚未完成：
+下一步：
 
-- CUTLASS FP16 Router GEMM。
-- CUDA FP32 softmax、top-k(8) 与 selected-weight normalization。
-- CUDA correctness、A800 benchmark 和 profiling note。
+- 并行化 top-k，替换 thread 0 对 128 experts 的 8 次串行扫描。
+- 根据优化后数据决定是否融合 Router GEMM epilogue 与 routing reduction。
+- 接入 dispatch 热路径并测量 Decoder Block 级影响。
 
 ## 真实语义
 
@@ -90,7 +93,7 @@ std::vector<torch::Tensor> cutlass_moe_router_op(
 建议 CUDA launcher：
 
 ```cpp
-extern "C" void cutlass_moe_router_launch(
+extern "C" int cutlass_moe_router_launch(
     const void* hidden_states,
     const void* router_weight,
     void* router_logits,
@@ -101,7 +104,10 @@ extern "C" void cutlass_moe_router_launch(
 ```
 
 Wrapper 分配输出、验证 shape/dtype/device/contiguity 并使用 current CUDA
-stream；launcher 不分配内存、不触发 host synchronization。
+stream；launcher 不分配内存、不触发 host synchronization。实际 binding 还暴露
+`moe_router_gemm` 和 `moe_router_topk` 两个内部入口，使两阶段可以单独计时；
+公开 Python API 仍只暴露完整 `cutlass_moe_router`，避免把中间接口当成稳定
+推理契约。
 
 ## A800 PyTorch CUDA baseline
 
@@ -158,6 +164,41 @@ GEMM 与 routing reduction 能独立计时和定位误差。
 - decode small-T 的 persistent/direct-dot kernel。
 - 将 Router 输出直接接入 dispatch，减少 metadata 转换和中间 launch。
 
+## A800 CUTLASS/CUDA V0 baseline
+
+环境与 PyTorch baseline 相同；base commit 为
+`ec912cd90ea74a419d270a00ed6c13bd4e89e117`，工作区包含本 V0 未提交改动。
+每个阶段使用 20 次 warmup 和 100 次 CUDA Event samples。下表使用 P50：
+
+| T | PyTorch full (ms) | CUTLASS GEMM (ms) | CUDA top-k (ms) | CUTLASS full (ms) | full speedup |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0.095232 | 0.029696 | 0.034816 | 0.055296 | 1.722x |
+| 4 | 0.098304 | 0.029696 | 0.034816 | 0.056320 | 1.745x |
+| 16 | 0.103424 | 0.030720 | 0.034816 | 0.057344 | 1.804x |
+| 128 | 0.100352 | 0.032768 | 0.035840 | 0.059392 | 1.690x |
+| 512 | 0.100352 | 0.032768 | 0.037888 | 0.061440 | 1.633x |
+| 2048 | 0.102400 | 0.032768 | 0.066560 | 0.090112 | 1.136x |
+| 4096 | 0.113664 | 0.032768 | 0.100352 | 0.124928 | 0.910x |
+
+`T<=512` 的 full path 比 PyTorch 快 1.63--1.80 倍；`T=2048` 的优势缩小，
+`T=4096` 已慢于 PyTorch。分阶段数据表明 GEMM P50 在大多数 case 约为
+0.030--0.033 ms，而一-token/CTA kernel 中由 thread 0 执行的 8 次串行 expert
+扫描随 token 数增长到 0.100352 ms。因此下一轮优先并行化 top-k，而不是继续
+调整 GEMM tile。
+
+全部 case 的 CUDA routing stage 相对自身 CUTLASS logits 的 stable argsort
+oracle 均达到 set/order match 1.0。相对 PyTorch GEMM 的端到端 top-k set match
+最低为 0.998047；这是 FP16 GEMM 不同累加顺序在 top-k 边界造成的选择差异，
+不是 routing reduction 错误。logits max absolute error 不超过 0.0078125，
+routing-stage weights max absolute error 不超过 0.0001221。
+
+实现过程中发现并修复了 max reduction 后共享数组复用造成的 warp race；
+回归测试用同一 4096-token 输入连续运行 10 次，错误 token 数均为 0。
+
+原始结构化结果位于
+`results/moe_router_cutlass_v0_a800.json`。组件阶段单独测量时包含各自输出
+allocation/launch，其 P50 不要求严格相加等于 full P50。
+
 ## Top-k correctness
 
 非 tie 输入要求：
@@ -180,15 +221,18 @@ order，避免把集合正确但顺序不同混为数值错误。
   benchmarks/kernel_bench/bench_moe_router.py --list-cases
 ```
 
-恢复 GPU 后运行 PyTorch CUDA baseline：
+运行 PyTorch 和 CUTLASS/CUDA 四阶段 baseline：
 
 ```bash
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
 OMP_NUM_THREADS=1 \
 /root/miniconda3/bin/python -B \
   benchmarks/kernel_bench/bench_moe_router.py \
+  --phase pytorch cutlass_gemm cutlass_topk cutlass_full \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/moe_router_pytorch_a800.json
+  --json-out docs/kernel_notes/results/moe_router_cutlass_v0_a800.json
 ```
 
 默认覆盖 `T=1,4,16,128,512,2048,4096`，同时包含 decode small-T 与

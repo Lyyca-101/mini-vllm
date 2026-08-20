@@ -223,10 +223,17 @@ token/assignment throughput、三次 projection 的 TFLOPS、expert token range
 ## MoE Router
 
 `bench_moe_router.py` 固定真实 Router shape：`H=2048,E=128,top_k=8`，
-执行 FP16/BF16 linear、FP32 softmax、top-k 与 selected-weight normalization。
+执行 FP16 linear、FP32 softmax、top-k 与 selected-weight normalization。
 默认 case 为 `T=1,4,16,128,512,2048,4096`，覆盖 decode 与
 prefill/larger-batch；synthetic Router weight 使用与真实 checkpoint
 layer-0 标准差接近的 `std=0.0625`。
+
+四个独立 phase 为：
+
+- `pytorch`：PyTorch full reference。
+- `cutlass_gemm`：SM80 FP16 Tensor Core GEMM。
+- `cutlass_topk`：CUDA FP32 softmax、top-k(8) 和 selected-weight normalization。
+- `cutlass_full`：GEMM 与 routing reduction 的完整路径。
 
 无卡时可以验证 manifest：
 
@@ -236,5 +243,19 @@ layer-0 标准差接近的 `std=0.0625`。
 ```
 
 正式计时使用 CUDA Event；无 CUDA 时明确失败，不输出伪造结果。结构化结果额外
-记录 top-k set/order match rate，`tflops` 只计算 Router GEMM FLOPs，
-`bandwidth_gb_per_s` 保持 `null`。
+记录 routing-stage 和端到端 top-k set/order match rate；`tflops` 只对包含
+Router GEMM 的阶段计算，`bandwidth_gb_per_s` 保持 `null`。
+
+运行完整 A800 baseline：
+
+```bash
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
+OMP_NUM_THREADS=1 \
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_moe_router.py \
+  --phase pytorch cutlass_gemm cutlass_topk cutlass_full \
+  --warmup-iters 20 \
+  --bench-iters 100 \
+  --json-out docs/kernel_notes/results/moe_router_cutlass_v0_a800.json
+```

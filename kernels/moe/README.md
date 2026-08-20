@@ -138,6 +138,18 @@ W4A16 主 kernel 和 1 个 SwiGLU kernel。
   benchmarks/kernel_bench/bench_moe_router.py --list-cases
 ```
 
-CUDA/CuTe 接口与两阶段 V0 设计记录在
-`docs/kernel_notes/moe_router_cutlass_design.md`；当前没有伪造未编译的 CUDA
-实现或性能结果。
+`cutlass_moe_router.cu` 已实现两阶段 V0：SM80 FP16 Tensor Core GEMM 输出
+FP16 logits，随后由一-token/CTA CUDA kernel 完成 FP32 softmax、确定性 top-k(8)
+和 selected-weight normalization。公开 API 为 `cutlass_moe_router`；内部 GEMM
+与 top-k launcher 可供 benchmark 独立计时。
+
+运行 CUDA correctness tests：
+
+```bash
+OMP_NUM_THREADS=1 \
+/root/miniconda3/bin/python -B \
+  -m unittest tests.kernels.test_cutlass_moe_router -v
+```
+
+接口、A800 分阶段 baseline 与下一优化方向记录在
+`docs/kernel_notes/moe_router_cutlass_design.md`。

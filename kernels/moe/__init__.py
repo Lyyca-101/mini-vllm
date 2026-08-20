@@ -7,6 +7,7 @@ from .cutlass_grouped_w4a16_loader import (
 )
 from .cutlass_moe_combine_loader import cutlass_moe_combine
 from .cutlass_moe_dispatch_loader import cutlass_moe_dispatch
+from .cutlass_moe_router_loader import cutlass_moe_router
 from .grouped_w4a16_reference import (
     grouped_w4a16_expert_reference,
     grouped_w4a16_reference,
@@ -47,6 +48,7 @@ __all__ = [
     "cutlass_moe_swiglu",
     "cutlass_moe_combine",
     "cutlass_moe_dispatch",
+    "cutlass_moe_router",
     "expert_grouped_gemm_reference",
     "expert_token_histogram",
     "generate_qwen3_moe_workload",

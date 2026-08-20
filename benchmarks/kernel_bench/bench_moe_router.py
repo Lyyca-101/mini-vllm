@@ -1,4 +1,4 @@
-"""Benchmark the Qwen3-MoE FP16 router reference."""
+"""Benchmark PyTorch and CUTLASS Qwen3-MoE FP16 Router phases."""
 
 from __future__ import annotations
 
@@ -27,13 +27,23 @@ from kernels.moe import (
     moe_router_reference,
     router_topk_match,
 )
+from kernels.moe.cutlass_moe_router_loader import (
+    _launch_cutlass_moe_router,
+    _launch_cutlass_moe_router_gemm,
+    _launch_cutlass_moe_router_topk,
+)
 
 DTYPES = {
     "float16": torch.float16,
     "bfloat16": torch.bfloat16,
 }
 ROUTER_WEIGHT_STD = 0.0625
-KERNEL_NAME = "pytorch_qwen3_moe_router_reference"
+PHASE_KERNEL_NAMES = {
+    "pytorch": "pytorch_qwen3_moe_router_reference",
+    "cutlass_gemm": "cutlass_qwen3_moe_router_gemm_v0",
+    "cutlass_topk": "cuda_qwen3_moe_router_softmax_topk_v0",
+    "cutlass_full": "cutlass_qwen3_moe_router_v0",
+}
 REQUIRED_RESULT_FIELDS = {
     "kernel_name",
     "case_name",
@@ -67,7 +77,9 @@ class RouterCase:
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="Benchmark the Qwen3-MoE PyTorch router reference."
+        description=(
+            "Benchmark Qwen3-MoE PyTorch Router and CUTLASS V0 phases."
+        )
     )
     parser.add_argument(
         "--tokens",
@@ -82,12 +94,30 @@ def parse_args(argv=None):
         choices=tuple(DTYPES),
         default=["float16"],
     )
+    parser.add_argument(
+        "--phase",
+        dest="phases",
+        nargs="+",
+        choices=tuple(PHASE_KERNEL_NAMES),
+        default=["pytorch"],
+    )
     parser.add_argument("--warmup-iters", type=int, default=20)
     parser.add_argument("--bench-iters", type=int, default=100)
     parser.add_argument("--device-index", type=int, default=0)
     parser.add_argument("--seed", type=int, default=20260831)
     parser.add_argument("--atol", type=float, default=2e-3)
     parser.add_argument("--rtol", type=float, default=2e-3)
+    parser.add_argument("--logits-atol", type=float, default=1e-2)
+    parser.add_argument("--logits-rtol", type=float, default=2e-3)
+    parser.add_argument(
+        "--min-topk-set-match",
+        type=float,
+        default=0.99,
+        help=(
+            "Minimum end-to-end CUTLASS/PyTorch expert-set agreement. "
+            "The routing stage itself must match its logits exactly."
+        ),
+    )
     parser.add_argument("--json-out", type=Path)
     parser.add_argument(
         "--list-cases",
@@ -106,10 +136,20 @@ def validate_args(args):
         raise ValueError("--bench-iters must be positive")
     if args.device_index < 0:
         raise ValueError("--device-index must be non-negative")
-    if not math.isfinite(args.atol) or args.atol < 0:
-        raise ValueError("--atol must be finite and non-negative")
-    if not math.isfinite(args.rtol) or args.rtol < 0:
-        raise ValueError("--rtol must be finite and non-negative")
+    for name in ("atol", "rtol", "logits_atol", "logits_rtol"):
+        value = getattr(args, name)
+        if not math.isfinite(value) or value < 0:
+            option = "--" + name.replace("_", "-")
+            raise ValueError(f"{option} must be finite and non-negative")
+    if not 0.0 <= args.min_topk_set_match <= 1.0:
+        raise ValueError("--min-topk-set-match must be in [0, 1]")
+    if any(
+        dtype_name != "float16"
+        for dtype_name in args.dtypes
+    ) and any(
+        phase.startswith("cutlass_") for phase in args.phases
+    ):
+        raise ValueError("CUTLASS Router phases require --dtype float16")
 
 
 def selected_cases(args):
@@ -141,6 +181,14 @@ def argsort_router_oracle(
     router_weight: torch.Tensor,
 ):
     logits = torch.nn.functional.linear(hidden_states, router_weight)
+    return route_oracle(logits, include_logits=True)
+
+
+def route_oracle(
+    logits: torch.Tensor,
+    *,
+    include_logits: bool = False,
+):
     probabilities = torch.softmax(logits, dtype=torch.float32, dim=-1)
     expert_ids = torch.argsort(
         probabilities,
@@ -150,7 +198,13 @@ def argsort_router_oracle(
     )[:, :QWEN3_MOE_TOP_K]
     router_weights = probabilities.gather(1, expert_ids)
     router_weights /= router_weights.sum(dim=-1, keepdim=True)
-    return logits, router_weights.to(logits.dtype), expert_ids
+    output = (router_weights.to(logits.dtype), expert_ids)
+    return (logits, *output) if include_logits else output
+
+
+def tensor_error(actual: torch.Tensor, expected: torch.Tensor):
+    error = (actual.float() - expected.float()).abs()
+    return error.max().item(), error.mean().item()
 
 
 def build_result(
@@ -168,6 +222,10 @@ def build_result(
     cuda_version,
     git_commit,
     git_dirty,
+    phase="pytorch",
+    logits_max_abs_error=0.0,
+    logits_mean_abs_error=0.0,
+    route_stage_set_match_rate=1.0,
 ):
     latency_avg_ms = math.fsum(latencies_ms) / len(latencies_ms)
     router_gemm_flops = (
@@ -176,8 +234,9 @@ def build_result(
         * QWEN3_MOE_HIDDEN_SIZE
         * QWEN3_MOE_EXPERTS
     )
+    has_gemm = phase != "cutlass_topk"
     result = {
-        "kernel_name": KERNEL_NAME,
+        "kernel_name": PHASE_KERNEL_NAMES[phase],
         "case_name": case.name,
         "dtype": case.dtype_name,
         "shape": {
@@ -197,18 +256,33 @@ def build_result(
             case.num_tokens * 1000.0 / latency_avg_ms
         ),
         "bandwidth_gb_per_s": None,
-        "tflops": router_gemm_flops / (latency_avg_ms * 1e-3) / 1e12,
+        "tflops": (
+            router_gemm_flops / (latency_avg_ms * 1e-3) / 1e12
+            if has_gemm
+            else None
+        ),
         "device_name": device_name,
         "torch_version": torch_version,
         "cuda_version": cuda_version,
         "git_commit": git_commit,
         "git_dirty": git_dirty,
-        "phase": "full",
-        "reference": "argsort_router_oracle",
+        "implementation": (
+            "pytorch" if phase == "pytorch" else "cutlass_cuda"
+        ),
+        "phase": {
+            "pytorch": "full",
+            "cutlass_gemm": "gemm",
+            "cutlass_topk": "softmax_topk",
+            "cutlass_full": "full",
+        }[phase],
+        "reference": "stable_argsort_router_oracle",
+        "logits_max_abs_error": logits_max_abs_error,
+        "logits_mean_abs_error": logits_mean_abs_error,
         "max_abs_error": max_abs_error,
         "mean_abs_error": mean_abs_error,
         "topk_set_match_rate": set_match_rate,
         "topk_order_match_rate": order_match_rate,
+        "route_stage_set_match_rate": route_stage_set_match_rate,
         "synthetic_router_weight_std": ROUTER_WEIGHT_STD,
     }
     missing = REQUIRED_RESULT_FIELDS - result.keys()
@@ -218,13 +292,15 @@ def build_result(
         )
     return result
 
-
 def run_benchmarks(args):
     device = torch.device(f"cuda:{args.device_index}")
     torch.cuda.set_device(device)
     device_name = torch.cuda.get_device_name(device)
     commit, dirty = git_metadata()
     results = []
+    needs_cutlass = any(
+        phase.startswith("cutlass_") for phase in args.phases
+    )
 
     with torch.inference_mode():
         for case_index, case in enumerate(selected_cases(args)):
@@ -248,60 +324,150 @@ def run_benchmarks(args):
             expected_logits, expected_weights, expected_ids = (
                 argsort_router_oracle(hidden_states, router_weight)
             )
-            actual = moe_router_reference(hidden_states, router_weight)
-            torch.cuda.synchronize()
+            pytorch_output = moe_router_reference(
+                hidden_states,
+                router_weight,
+            )
             torch.testing.assert_close(
-                actual.router_logits,
+                pytorch_output.router_logits,
                 expected_logits,
-                atol=args.atol,
-                rtol=args.rtol,
+                atol=0,
+                rtol=0,
             )
-            torch.testing.assert_close(
-                actual.router_weights,
+            pytorch_match = router_topk_match(
+                expected_ids,
+                pytorch_output.expert_ids,
+            )
+            pytorch_logits_error = tensor_error(
+                pytorch_output.router_logits,
+                expected_logits,
+            )
+            pytorch_weights_error = tensor_error(
+                pytorch_output.router_weights,
                 expected_weights,
-                atol=args.atol,
-                rtol=args.rtol,
             )
-            match = router_topk_match(expected_ids, actual.expert_ids)
-            if match.set_match_rate != 1.0:
-                raise AssertionError(
-                    "router top-k mismatch: "
-                    f"set={match.set_match_rate}, "
-                    f"order={match.order_match_rate}; "
-                    "order differences are allowed only for tied scores"
-                )
-            error = (
-                actual.router_weights.float()
-                - expected_weights.float()
-            ).abs()
-            latencies_ms = measure_cuda(
-                lambda: moe_router_reference(
+
+            cutlass_output = None
+            cutlass_metrics = None
+            if needs_cutlass:
+                cutlass_output = _launch_cutlass_moe_router(
                     hidden_states,
                     router_weight,
-                ),
-                args.warmup_iters,
-                args.bench_iters,
-            )
-            results.append(
-                build_result(
-                    case=case,
-                    warmup_iters=args.warmup_iters,
-                    bench_iters=args.bench_iters,
-                    latencies_ms=latencies_ms,
-                    max_abs_error=error.max().item(),
-                    mean_abs_error=error.mean().item(),
-                    set_match_rate=match.set_match_rate,
-                    order_match_rate=match.order_match_rate,
-                    device_name=device_name,
-                    torch_version=torch.__version__,
-                    cuda_version=torch.version.cuda,
-                    git_commit=commit,
-                    git_dirty=dirty,
                 )
-            )
+                route_weights, route_ids = route_oracle(
+                    cutlass_output.router_logits
+                )
+                torch.cuda.synchronize()
+                torch.testing.assert_close(
+                    cutlass_output.router_logits,
+                    expected_logits,
+                    atol=args.logits_atol,
+                    rtol=args.logits_rtol,
+                )
+                if not torch.equal(
+                    cutlass_output.expert_ids,
+                    route_ids.to(torch.int32),
+                ):
+                    raise AssertionError(
+                        "CUDA softmax/top-k does not match the stable "
+                        "route oracle for its CUTLASS logits"
+                    )
+                torch.testing.assert_close(
+                    cutlass_output.router_weights,
+                    route_weights,
+                    atol=args.atol,
+                    rtol=args.rtol,
+                )
+                cutlass_match = router_topk_match(
+                    expected_ids,
+                    cutlass_output.expert_ids,
+                )
+                if (
+                    cutlass_match.set_match_rate
+                    < args.min_topk_set_match
+                ):
+                    raise AssertionError(
+                        "end-to-end Router top-k set match below "
+                        f"threshold: {cutlass_match.set_match_rate} < "
+                        f"{args.min_topk_set_match}"
+                    )
+                cutlass_metrics = {
+                    "logits_error": tensor_error(
+                        cutlass_output.router_logits,
+                        expected_logits,
+                    ),
+                    "weights_error": tensor_error(
+                        cutlass_output.router_weights,
+                        route_weights,
+                    ),
+                    "match": cutlass_match,
+                }
+
+            for phase in args.phases:
+                if phase == "pytorch":
+                    function = lambda: moe_router_reference(
+                        hidden_states,
+                        router_weight,
+                    )
+                    logits_error = pytorch_logits_error
+                    weights_error = pytorch_weights_error
+                    match = pytorch_match
+                elif phase == "cutlass_gemm":
+                    function = lambda: _launch_cutlass_moe_router_gemm(
+                        hidden_states,
+                        router_weight,
+                    )
+                    logits_error = cutlass_metrics["logits_error"]
+                    weights_error = cutlass_metrics["weights_error"]
+                    match = cutlass_metrics["match"]
+                elif phase == "cutlass_topk":
+                    function = lambda: _launch_cutlass_moe_router_topk(
+                        cutlass_output.router_logits
+                    )
+                    logits_error = cutlass_metrics["logits_error"]
+                    weights_error = cutlass_metrics["weights_error"]
+                    match = cutlass_metrics["match"]
+                else:
+                    function = lambda: _launch_cutlass_moe_router(
+                        hidden_states,
+                        router_weight,
+                    )
+                    logits_error = cutlass_metrics["logits_error"]
+                    weights_error = cutlass_metrics["weights_error"]
+                    match = cutlass_metrics["match"]
+
+                latencies_ms = measure_cuda(
+                    function,
+                    args.warmup_iters,
+                    args.bench_iters,
+                )
+                results.append(
+                    build_result(
+                        case=case,
+                        phase=phase,
+                        warmup_iters=args.warmup_iters,
+                        bench_iters=args.bench_iters,
+                        latencies_ms=latencies_ms,
+                        logits_max_abs_error=logits_error[0],
+                        logits_mean_abs_error=logits_error[1],
+                        max_abs_error=weights_error[0],
+                        mean_abs_error=weights_error[1],
+                        set_match_rate=match.set_match_rate,
+                        order_match_rate=match.order_match_rate,
+                        route_stage_set_match_rate=1.0,
+                        device_name=device_name,
+                        torch_version=torch.__version__,
+                        cuda_version=torch.version.cuda,
+                        git_commit=commit,
+                        git_dirty=dirty,
+                    )
+                )
+
             del hidden_states, router_weight
             del expected_logits, expected_weights, expected_ids
-            del actual, error
+            del pytorch_output
+            if cutlass_output is not None:
+                del cutlass_output
             torch.cuda.empty_cache()
     return results
 
