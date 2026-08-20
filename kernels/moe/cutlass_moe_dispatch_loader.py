@@ -39,7 +39,7 @@ def _extension_name() -> str:
         character if character.isalnum() else "_"
         for character in torch.__version__
     )
-    return f"cutlass_moe_dispatch_{torch_tag}"
+    return f"cutlass_moe_dispatch_v1_{torch_tag}"
 
 
 def _get_module():
@@ -134,21 +134,23 @@ def cutlass_moe_dispatch(
     )
     if num_experts != QWEN3_MOE_EXPERTS:
         raise ValueError(
-            f"CuTe dispatch V0 requires {QWEN3_MOE_EXPERTS} experts"
+            f"CuTe dispatch V1 requires {QWEN3_MOE_EXPERTS} experts"
         )
     if hidden_states.dtype != torch.float16:
-        raise TypeError("CuTe dispatch V0 requires float16 hidden_states")
+        raise TypeError("CuTe dispatch V1 requires float16 hidden_states")
     if hidden_states.shape[1] != QWEN3_MOE_HIDDEN_SIZE:
         raise ValueError(
-            "CuTe dispatch V0 requires "
+            "CuTe dispatch V1 requires "
             f"hidden_size={QWEN3_MOE_HIDDEN_SIZE}"
         )
     if expert_ids.shape[1] != QWEN3_MOE_TOP_K:
         raise ValueError(
-            f"CuTe dispatch V0 requires top_k={QWEN3_MOE_TOP_K}"
+            f"CuTe dispatch V1 requires top_k={QWEN3_MOE_TOP_K}"
         )
-    if router_weights.dtype != torch.float32:
-        raise TypeError("CuTe dispatch V0 requires float32 router_weights")
+    if router_weights.dtype not in (torch.float16, torch.float32):
+        raise TypeError(
+            "CuTe dispatch V1 requires float16 or float32 router_weights"
+        )
 
     return _launch_cutlass_moe_dispatch(
         hidden_states.contiguous(),

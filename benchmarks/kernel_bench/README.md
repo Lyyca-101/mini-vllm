@@ -113,7 +113,7 @@ routing。三个独立阶段为：
 
 - `dispatch`：已校验输入上的 PyTorch stable-sort dispatch reference。
 - `combine`：已校验输入上的 PyTorch gather + FP32 sum reference。
-- `cutlass_histogram`：CuTe dispatch V0 的 per-block expert counts。
+- `cutlass_histogram`：CuTe dispatch V1 的 per-block expert counts。
 - `cutlass_prefix`：expert/block offsets scan。
 - `cutlass_scatter`：stable metadata + vectorized hidden-state scatter。
 - `cutlass_dispatch`：上述三个阶段的完整公开输出。
@@ -130,11 +130,29 @@ OMP_NUM_THREADS=1 \
   benchmarks/kernel_bench/bench_moe_dispatch.py \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/moe_dispatch_v0_a800.json
+  --json-out docs/kernel_notes/results/moe_dispatch_v1_a800.json
 ```
 
 `bandwidth_gb_per_s` 保持 `null`；在无法取得 NCU 硬件计数器时，不用理论输入
 字节数冒充实际 DRAM 流量。
+
+## MoE Router → Dispatch
+
+`bench_moe_router_dispatch.py` 固定 Qwen3-30B-A3B 的
+`H=2048,E=128,top-k=8` 和 FP16，覆盖 1、4、16、128、512、2048、4096
+tokens。四个阶段为：
+
+- `pytorch`：PyTorch Router 加 stable-sort dispatch reference。
+- `router`：CUTLASS Router V1。
+- `dispatch`：预先生成 routing 上的 CuTe dispatch V1，权重保持 FP16。
+- `full`：Router V1 直接连接 dispatch V1。
+
+每个 case 在计时前验证 Router logits、top-k 和 route weights，并要求 dispatch
+hidden、weights 与全部 metadata 和基于实际 Router 输出的 reference 一致。
+
+```bash
+env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B benchmarks/kernel_bench/bench_moe_router_dispatch.py --warmup-iters 20 --bench-iters 100 --json-out docs/kernel_notes/results/moe_router_dispatch_v1_a800.json
+```
 
 ## MoE grouped GEMM
 

@@ -30,7 +30,7 @@ extern "C" void cutlass_moe_prefix_launch(
 extern "C" void cutlass_moe_scatter_launch(
     const void* hidden_states_ptr,
     const int32_t* expert_ids_ptr,
-    const float* router_weights_ptr,
+    const void* router_weights_ptr,
     const int32_t* block_offsets_ptr,
     const int32_t* expert_offsets_ptr,
     void* dispatched_hidden_ptr,
@@ -38,7 +38,8 @@ extern "C" void cutlass_moe_scatter_launch(
     int32_t* token_indices_ptr,
     int32_t* route_indices_ptr,
     int32_t* route_positions_ptr,
-    float* sorted_router_weights_ptr,
+    void* sorted_router_weights_ptr,
+    bool router_weights_fp16,
     int64_t assignments,
     int64_t assignment_blocks,
     void* stream);
@@ -53,7 +54,7 @@ torch::Tensor cutlass_moe_histogram_op(torch::Tensor expert_ids) {
   TORCH_CHECK(expert_ids.size(0) > 0, "num_tokens must be positive");
   TORCH_CHECK(
       expert_ids.size(1) == kTopK,
-      "CuTe dispatch V0 requires top_k=8");
+      "CuTe dispatch V1 requires top_k=8");
 
   const int64_t assignments = expert_ids.numel();
   const int64_t assignment_blocks =
@@ -85,7 +86,7 @@ std::vector<torch::Tensor> cutlass_moe_prefix_op(
       block_counts.size(0) > 0, "assignment_blocks must be positive");
   TORCH_CHECK(
       block_counts.size(1) == kNumExperts,
-      "CuTe dispatch V0 requires 128 experts");
+      "CuTe dispatch V1 requires 128 experts");
 
   auto block_offsets = torch::empty_like(block_counts);
   auto expert_offsets = torch::empty(
@@ -121,8 +122,9 @@ std::vector<torch::Tensor> cutlass_moe_scatter_op(
   TORCH_CHECK(
       expert_ids.scalar_type() == at::kInt, "expert_ids must be int32");
   TORCH_CHECK(
-      router_weights.scalar_type() == at::kFloat,
-      "router_weights must be float32");
+      router_weights.scalar_type() == at::kHalf ||
+          router_weights.scalar_type() == at::kFloat,
+      "router_weights must be float16 or float32");
   TORCH_CHECK(
       block_offsets.scalar_type() == at::kInt &&
           expert_offsets.scalar_type() == at::kInt,
@@ -146,7 +148,7 @@ std::vector<torch::Tensor> cutlass_moe_scatter_op(
   TORCH_CHECK(num_tokens > 0, "num_tokens must be positive");
   TORCH_CHECK(
       hidden_states.size(1) == kHiddenSize,
-      "CuTe dispatch V0 requires hidden_size=2048");
+      "CuTe dispatch V1 requires hidden_size=2048");
   TORCH_CHECK(
       expert_ids.size(0) == num_tokens && expert_ids.size(1) == kTopK,
       "routing shape must be [T, 8]");
@@ -172,7 +174,7 @@ std::vector<torch::Tensor> cutlass_moe_scatter_op(
   cutlass_moe_scatter_launch(
       hidden_states.data_ptr(),
       expert_ids.data_ptr<int32_t>(),
-      router_weights.data_ptr<float>(),
+      router_weights.data_ptr(),
       block_offsets.data_ptr<int32_t>(),
       expert_offsets.data_ptr<int32_t>(),
       dispatched_hidden.data_ptr(),
@@ -180,7 +182,8 @@ std::vector<torch::Tensor> cutlass_moe_scatter_op(
       token_indices.data_ptr<int32_t>(),
       route_indices.data_ptr<int32_t>(),
       route_positions.data_ptr<int32_t>(),
-      sorted_router_weights.data_ptr<float>(),
+      sorted_router_weights.data_ptr(),
+      router_weights.scalar_type() == at::kHalf,
       assignments,
       assignment_blocks,
       stream);

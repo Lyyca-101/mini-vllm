@@ -42,14 +42,15 @@ TORCH_CUDA_ARCH_LIST=8.0 \
   -m unittest tests.kernels.test_cutlass_moe_combine -v
 ```
 
-`cutlass_moe_dispatch.cu` 是 stable dispatch V0，拆分为：
+`cutlass_moe_dispatch.cu` 是 stable dispatch V1，拆分为：
 
 - 256 assignments/block 的 128-expert histogram。
 - expert offsets 与 block-local offsets prefix scan。
 - stable route metadata scatter 和 128-bit hidden-state scatter。
 
 公开接口输出与 PyTorch stable-sort reference 相同的 expert/token/route 顺序；
-metadata 使用 INT32。CUDA tests 覆盖单 token、恰好/非恰好 256 assignments、
+metadata 使用 INT32，Router weights 直接接受 FP16 或 FP32 并保持输入 dtype。
+CUDA tests 覆盖单 token、恰好/非恰好 256 assignments、
 uniform/skewed routing。
 
 独立 benchmark 入口为
@@ -153,3 +154,21 @@ OMP_NUM_THREADS=1 \
 
 接口、A800 分阶段 baseline 与下一优化方向记录在
 `docs/kernel_notes/moe_router_cutlass_design.md`。
+
+## Router → Dispatch V1
+
+`cutlass_moe_router_dispatch` 将 Router V1 的 INT32 expert ids 和 FP16
+router weights 直接交给 stable dispatch V1，不插入 dtype conversion 或 host
+synchronization。联合 CUDA tests 同时检查 Router 精度和 dispatch 的 hidden、
+weights、metadata 精确一致性：
+
+```bash
+/root/miniconda3/bin/python -B -m unittest tests.kernels.test_cutlass_moe_router_dispatch -v
+```
+
+联合 benchmark 分别测 PyTorch reference、Router、FP16-weight dispatch 和完整
+链路：
+
+```bash
+/root/miniconda3/bin/python -B benchmarks/kernel_bench/bench_moe_router_dispatch.py --list-cases
+```

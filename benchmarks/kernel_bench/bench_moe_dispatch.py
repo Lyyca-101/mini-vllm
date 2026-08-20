@@ -48,10 +48,10 @@ PHASE_KERNEL_NAMES = {
     "dispatch": "pytorch_moe_dispatch_reference",
     "combine": "pytorch_moe_combine_reference",
     "cutlass_combine": "cutlass_moe_combine_v0",
-    "cutlass_histogram": "cutlass_moe_dispatch_v0_histogram",
-    "cutlass_prefix": "cutlass_moe_dispatch_v0_prefix",
-    "cutlass_scatter": "cutlass_moe_dispatch_v0_scatter",
-    "cutlass_dispatch": "cutlass_moe_dispatch_v0",
+    "cutlass_histogram": "cutlass_moe_dispatch_v1_histogram",
+    "cutlass_prefix": "cutlass_moe_dispatch_v1_prefix",
+    "cutlass_scatter": "cutlass_moe_dispatch_v1_scatter",
+    "cutlass_dispatch": "cutlass_moe_dispatch_v1",
 }
 
 CUTLASS_DISPATCH_PHASES = {

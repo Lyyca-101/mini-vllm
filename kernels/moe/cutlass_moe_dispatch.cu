@@ -1,4 +1,4 @@
-// Stable Qwen3-MoE dispatch V0 implemented with CuTe tensor views.
+// Stable Qwen3-MoE dispatch V1 implemented with CuTe tensor views.
 //
 // The pipeline builds per-assignment-block expert histograms, scans them into
 // expert/block offsets, computes stable route positions, and finally performs
@@ -100,16 +100,17 @@ __global__ void block_prefix_kernel(
   expert_offsets_ptr[expert + 1] = inclusive_counts[expert];
 }
 
+template <typename RouterWeight>
 __global__ void route_position_kernel(
     const int32_t* __restrict__ expert_ids_ptr,
-    const float* __restrict__ router_weights_ptr,
+    const RouterWeight* __restrict__ router_weights_ptr,
     const int32_t* __restrict__ block_offsets_ptr,
     const int32_t* __restrict__ expert_offsets_ptr,
     int32_t* __restrict__ sorted_expert_ids_ptr,
     int32_t* __restrict__ token_indices_ptr,
     int32_t* __restrict__ route_indices_ptr,
     int32_t* __restrict__ route_positions_ptr,
-    float* __restrict__ sorted_router_weights_ptr,
+    RouterWeight* __restrict__ sorted_router_weights_ptr,
     int64_t assignments,
     int64_t assignment_blocks) {
   using namespace cute;
@@ -199,7 +200,7 @@ extern "C" void cutlass_moe_prefix_launch(
 extern "C" void cutlass_moe_scatter_launch(
     const void* hidden_states_ptr,
     const int32_t* expert_ids_ptr,
-    const float* router_weights_ptr,
+    const void* router_weights_ptr,
     const int32_t* block_offsets_ptr,
     const int32_t* expert_offsets_ptr,
     void* dispatched_hidden_ptr,
@@ -207,27 +208,47 @@ extern "C" void cutlass_moe_scatter_launch(
     int32_t* token_indices_ptr,
     int32_t* route_indices_ptr,
     int32_t* route_positions_ptr,
-    float* sorted_router_weights_ptr,
+    void* sorted_router_weights_ptr,
+    bool router_weights_fp16,
     int64_t assignments,
     int64_t assignment_blocks,
     void* stream) {
   auto cuda_stream = static_cast<cudaStream_t>(stream);
-  route_position_kernel<<<
-      static_cast<unsigned>(assignment_blocks),
-      kAssignmentsPerBlock,
-      0,
-      cuda_stream>>>(
-      expert_ids_ptr,
-      router_weights_ptr,
-      block_offsets_ptr,
-      expert_offsets_ptr,
-      sorted_expert_ids_ptr,
-      token_indices_ptr,
-      route_indices_ptr,
-      route_positions_ptr,
-      sorted_router_weights_ptr,
-      assignments,
-      assignment_blocks);
+  if (router_weights_fp16) {
+    route_position_kernel<__half><<<
+        static_cast<unsigned>(assignment_blocks),
+        kAssignmentsPerBlock,
+        0,
+        cuda_stream>>>(
+        expert_ids_ptr,
+        static_cast<const __half*>(router_weights_ptr),
+        block_offsets_ptr,
+        expert_offsets_ptr,
+        sorted_expert_ids_ptr,
+        token_indices_ptr,
+        route_indices_ptr,
+        route_positions_ptr,
+        static_cast<__half*>(sorted_router_weights_ptr),
+        assignments,
+        assignment_blocks);
+  } else {
+    route_position_kernel<float><<<
+        static_cast<unsigned>(assignment_blocks),
+        kAssignmentsPerBlock,
+        0,
+        cuda_stream>>>(
+        expert_ids_ptr,
+        static_cast<const float*>(router_weights_ptr),
+        block_offsets_ptr,
+        expert_offsets_ptr,
+        sorted_expert_ids_ptr,
+        token_indices_ptr,
+        route_indices_ptr,
+        route_positions_ptr,
+        static_cast<float*>(sorted_router_weights_ptr),
+        assignments,
+        assignment_blocks);
+  }
   hidden_scatter_kernel<<<
       static_cast<unsigned>(assignments),
       kVectorsPerHidden,
