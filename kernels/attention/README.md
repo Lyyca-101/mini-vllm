@@ -6,6 +6,16 @@
 
 - paged_decode_attention_reference：PyTorch FP32 correctness oracle。
 - paged_decode_attention_cutlass：CUTLASS/CuTe FP16 CUDA V1g。
+- qk_norm_rope_reference：Qwen3 Q/K RMSNorm + rotate-half RoPE correctness
+  reference，支持真实 QKV split 的非连续 view。
+- cutlass_qk_norm_rope：Qwen3 FP16 融合 Q/K RMSNorm + RoPE CuTe V0。
+
+融合 V0 固定 `Hq=32,Hkv=4,D=128`。输入 Q/K 为 `[T,H,D]`，每个 head
+内部必须连续，但 token stride 可以来自原始宽度 5120 的 QKV projection split；
+输出 Q/K 均连续。公开 Python API 校验 shape、dtype、device、stride 和 position
+范围；benchmark 的内部 launch 仅用于已验证输入。每个 128-thread CTA 处理一个
+Q 或 K head row，使用 FP32 RMS reduction、FP16 weight scaling 和 FP32
+rotate-half 运算。
 
 输入契约：
 

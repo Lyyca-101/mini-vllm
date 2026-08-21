@@ -1,5 +1,29 @@
 # Kernel Microbenchmarks
 
+## Q/K RMSNorm + RoPE
+
+`bench_qk_norm_rope.py` 固定 Qwen3 的 `Hq=32,Hkv=4,D=128`，并从宽度为
+5120 的 QKV projection 输出切出非连续 Q/K view，覆盖
+`T=1,4,16,128,512,2048`。它比较两条未融合路径与融合 V0：
+
+- `compiled`：`torch.compile` RMSNorm + compiled rotate-half RoPE。
+- `cutlass_norm`：CuTe RMSNorm（包含 Q/K materialize）+ compiled RoPE。
+- `cutlass_fused`：直接读取 QKV split stride、单 kernel 完成 Q/K RMSNorm 与
+  rotate-half RoPE 的 CuTe FP16 V0。
+
+输入生成、首次编译和 reference correctness comparison 均在计时区间外：
+
+```bash
+env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_qk_norm_rope.py \
+  --warmup-iters 50 \
+  --bench-iters 200 \
+  --json-out docs/kernel_notes/results/qk_norm_rope_v0_a800.json
+```
+
+`bandwidth_gb_per_s` 和 `tflops` 保持 `null`。A800 结果和结论记录在
+`docs/kernel_notes/qk_norm_rope_cutlass_v0.md`。
+
 ## RMSNorm
 
 `bench_rms_norm.py` 固定 Qwen3 的两类真实宽度：hidden RMSNorm 使用
