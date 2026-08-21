@@ -71,6 +71,20 @@ class RMSNormBenchmarkTest(unittest.TestCase):
             (["--device-index", "-1"], "device-index"),
             (["--atol", "nan"], "atol"),
             (["--rtol", "-1"], "rtol"),
+            (
+                [
+                    "--dtype", "bfloat16",
+                    "--phase", "cutlass_rms",
+                ],
+                "float16",
+            ),
+            (
+                [
+                    "--hidden-size", "64",
+                    "--phase", "cutlass_add_rms",
+                ],
+                "H=128 or H=2048",
+            ),
         ):
             with self.subTest(argv=argv):
                 with self.assertRaisesRegex(ValueError, message):
@@ -105,6 +119,30 @@ class RMSNormBenchmarkTest(unittest.TestCase):
         self.assertIsNone(result["bandwidth_gb_per_s"])
         self.assertIsNone(result["tflops"])
 
+
+    def test_cutlass_result_records_v0_implementation(self):
+        result = build_result(
+            case=RMSNormCase(1, 128, "float16"),
+            phase="cutlass_rms",
+            eps=1e-6,
+            warmup_iters=2,
+            bench_iters=3,
+            latencies_ms=[0.01, 0.02, 0.03],
+            max_abs_error=0.001,
+            mean_abs_error=0.0001,
+            residual_max_abs_error=0.0,
+            residual_mean_abs_error=0.0,
+            device_name="test-device",
+            torch_version="test-torch",
+            cuda_version="test-cuda",
+            git_commit="test-commit",
+            git_dirty=True,
+        )
+        self.assertEqual(
+            result["kernel_name"],
+            "cute_rms_norm_fp16_v0",
+        )
+        self.assertEqual(result["implementation"], "cute_cuda")
     def test_list_cases_does_not_require_cuda(self):
         stdout = io.StringIO()
         with patch("torch.cuda.is_available", return_value=False):

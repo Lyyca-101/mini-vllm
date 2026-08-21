@@ -19,14 +19,18 @@
 - `rms_norm_reference`：不带 residual 的可读 PyTorch oracle。
 - `add_rms_norm_reference`：与现有 Decoder Layer 一致的 residual-add +
   RMSNorm oracle。
-- `benchmarks/kernel_bench/bench_rms_norm.py`：CUDA baseline benchmark，支持
-  `--json-out` 和无需 GPU 的 `--list-cases`。
+- `cutlass_rms_norm`：FP16、`H=128/2048` 的单 CTA-per-row CuTe CUDA V0。
+- `cutlass_add_rms_norm`：一次完成 FP32 residual add、RMS reduction、原 dtype
+  residual 与 normalized 双输出的融合 V0。
+- `benchmarks/kernel_bench/bench_rms_norm.py`：PyTorch/compiled/CuTe CUDA
+  benchmark，支持 `--json-out` 和无需 GPU 的 `--list-cases`。
 
 运行 CPU reference tests：
 
 ```bash
 /root/miniconda3/bin/python -m unittest \
-  tests.kernels.test_rms_norm_reference -v
+  tests.kernels.test_rms_norm_reference \
+  tests.kernels.test_cutlass_rms_norm -v
 ```
 
 列出 benchmark cases：
@@ -36,5 +40,15 @@
   benchmarks/kernel_bench/bench_rms_norm.py --list-cases
 ```
 
-下一阶段使用单 CTA-per-row 的 CUDA/CuTe kernel，在一次 hidden-state 读取中完成
-residual add、FP32 reduction、归一化和双输出写回。
+运行 V0 与 `torch.compile` 的 A800 对比：
+
+```bash
+env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_rms_norm.py \
+  --phase compiled_rms compiled_add_rms cutlass_rms cutlass_add_rms \
+  --warmup-iters 50 \
+  --bench-iters 200 \
+  --json-out docs/kernel_notes/results/rms_norm_cutlass_v0_a800.json
+```
+
+实现与实测分析见 `docs/kernel_notes/rms_norm_cutlass_v0.md`。

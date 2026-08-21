@@ -1,4 +1,4 @@
-"""Benchmark Qwen3 PyTorch RMSNorm and fused residual-add reference paths."""
+"""Benchmark Qwen3 RMSNorm reference, compiled, and CuTe CUDA paths."""
 
 from __future__ import annotations
 
@@ -27,6 +27,10 @@ from kernels.norm import (
     add_rms_norm_reference,
     rms_norm_reference,
 )
+from kernels.norm.cutlass_rms_norm_loader import (
+    _launch_cutlass_add_rms_norm,
+    _launch_cutlass_rms_norm,
+)
 
 DTYPES = {
     "float16": torch.float16,
@@ -37,6 +41,8 @@ PHASE_KERNEL_NAMES = {
     "add_rms": "pytorch_add_rms_norm_reference",
     "compiled_rms": "nanovllm_compiled_rms_norm",
     "compiled_add_rms": "nanovllm_compiled_add_rms_norm",
+    "cutlass_rms": "cute_rms_norm_fp16_v0",
+    "cutlass_add_rms": "cute_add_rms_norm_fp16_v0",
 }
 DEFAULT_TOKENS = [1, 4, 16, 128, 512, 2048]
 DEFAULT_HIDDEN_SIZES = [QWEN3_HEAD_DIM, QWEN3_HIDDEN_SIZE]
@@ -76,7 +82,7 @@ class RMSNormCase:
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="Benchmark Qwen3 PyTorch RMSNorm baseline phases."
+        description="Benchmark Qwen3 RMSNorm baseline and CuTe CUDA phases."
     )
     parser.add_argument(
         "--tokens",
@@ -140,6 +146,18 @@ def validate_args(args):
             option = "--" + name.replace("_", "-")
             raise ValueError(f"{option} must be finite and non-negative")
 
+    uses_cutlass = any(
+        phase.startswith("cutlass_") for phase in args.phases
+    )
+    if uses_cutlass and any(
+        dtype_name != "float16" for dtype_name in args.dtypes
+    ):
+        raise ValueError("CuTe RMSNorm V0 phases require --dtype float16")
+    if uses_cutlass and any(
+        hidden_size not in (QWEN3_HEAD_DIM, QWEN3_HIDDEN_SIZE)
+        for hidden_size in args.hidden_sizes
+    ):
+        raise ValueError("CuTe RMSNorm V0 phases require H=128 or H=2048")
 
 def selected_cases(args):
     return [
@@ -216,7 +234,11 @@ def build_result(
         "implementation": (
             "torch_compile"
             if phase.startswith("compiled_")
-            else "pytorch_eager"
+            else (
+                "cute_cuda"
+                if phase.startswith("cutlass_")
+                else "pytorch_eager"
+            )
         ),
         "reference": "independent_fp32_rms_norm_oracle",
         "eps": eps,
@@ -249,6 +271,9 @@ def run_benchmarks(args):
     device_name = torch.cuda.get_device_name(device)
     commit, dirty = git_metadata()
     results = []
+    needs_cutlass = any(
+        phase.startswith("cutlass_") for phase in args.phases
+    )
 
     with torch.inference_mode():
         for case_index, case in enumerate(selected_cases(args)):
@@ -297,6 +322,15 @@ def run_benchmarks(args):
             compiled_norm.weight.copy_(weight)
             compiled_rms_output = compiled_norm(x)
             compiled_add_output = compiled_norm(x, residual)
+            cutlass_rms_output = None
+            cutlass_add_output = None
+            if needs_cutlass:
+                cutlass_rms_output = _launch_cutlass_rms_norm(
+                    x, weight, args.eps
+                )
+                cutlass_add_output = _launch_cutlass_add_rms_norm(
+                    x, residual, weight, args.eps
+                )
             torch.cuda.synchronize()
             torch.testing.assert_close(
                 rms_output,
@@ -335,6 +369,26 @@ def run_benchmarks(args):
                 rtol=0,
             )
 
+            if needs_cutlass:
+                torch.testing.assert_close(
+                    cutlass_rms_output,
+                    expected_rms,
+                    atol=args.atol,
+                    rtol=args.rtol,
+                )
+                torch.testing.assert_close(
+                    cutlass_add_output[0],
+                    expected_add,
+                    atol=args.atol,
+                    rtol=args.rtol,
+                )
+                torch.testing.assert_close(
+                    cutlass_add_output[1],
+                    expected_residual,
+                    atol=0,
+                    rtol=0,
+                )
+
             for phase in args.phases:
                 if phase == "rms":
                     function = lambda: rms_norm_reference(
@@ -366,7 +420,7 @@ def run_benchmarks(args):
                         expected_rms,
                     )
                     residual_error = (0.0, 0.0)
-                else:
+                elif phase == "compiled_add_rms":
                     function = lambda: compiled_norm(x, residual)
                     output_error = tensor_error(
                         compiled_add_output[0],
@@ -374,6 +428,32 @@ def run_benchmarks(args):
                     )
                     residual_error = tensor_error(
                         compiled_add_output[1],
+                        expected_residual,
+                    )
+                elif phase == "cutlass_rms":
+                    function = lambda: _launch_cutlass_rms_norm(
+                        x,
+                        weight,
+                        args.eps,
+                    )
+                    output_error = tensor_error(
+                        cutlass_rms_output,
+                        expected_rms,
+                    )
+                    residual_error = (0.0, 0.0)
+                else:
+                    function = lambda: _launch_cutlass_add_rms_norm(
+                        x,
+                        residual,
+                        weight,
+                        args.eps,
+                    )
+                    output_error = tensor_error(
+                        cutlass_add_output[0],
+                        expected_add,
+                    )
+                    residual_error = tensor_error(
+                        cutlass_add_output[1],
                         expected_residual,
                     )
                 latencies_ms = measure_cuda(

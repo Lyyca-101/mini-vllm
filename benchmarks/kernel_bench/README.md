@@ -6,7 +6,7 @@
 `H=2048`，Q/K RMSNorm 使用 `H=128`。默认覆盖
 `T=1,4,16,128,512,2048` 和 FP16。
 
-四个 baseline phase：
+六个 phase：
 
 - `rms`：FP32 reduction 的 PyTorch RMSNorm reference。
 - `add_rms`：FP32 residual add、RMS reduction、原 dtype residual 与 normalized
@@ -15,6 +15,10 @@
   `torch.compile` 路径。
 - `compiled_add_rms`：当前 Decoder Layer 使用的 compiled fused residual-add +
   RMSNorm 路径。
+
+- `cutlass_rms`：FP16、`H=128/2048` 的单 CTA-per-row CuTe CUDA V0。
+- `cutlass_add_rms`：融合 residual-add、FP32 reduction、归一化和双输出的
+  CuTe CUDA V0。
 
 输入生成、首次编译、独立 oracle 和 correctness comparison 均在计时区间外；
 CUDA Event 区间包含所选路径的 kernel launch 和输出 allocation。
@@ -34,6 +38,20 @@ env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
 ## W4A16
 
 该目录保存 W4A16 / GPTQ kernel 的独立 CUDA microbenchmark。当前脚本支持
+
+运行 compiled baseline 与 CuTe V0 的同台对比：
+
+```bash
+env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_rms_norm.py \
+  --phase compiled_rms compiled_add_rms cutlass_rms cutlass_add_rms \
+  --warmup-iters 50 \
+  --bench-iters 200 \
+  --json-out docs/kernel_notes/results/rms_norm_cutlass_v0_a800.json
+```
+
+V0 当前只支持 FP16 和 `H=128/2048`。正式结果与静态资源分析记录在
+`docs/kernel_notes/rms_norm_cutlass_v0.md`。
 PyTorch baseline、Triton fused kernel 和 CuTe fused kernel，并让它们复用
 相同 case、计时方法和结构化输出格式。
 
