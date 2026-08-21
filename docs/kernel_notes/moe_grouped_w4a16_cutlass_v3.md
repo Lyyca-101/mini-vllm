@@ -114,6 +114,35 @@ env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
 - 完整 expert MLP 最大绝对误差：`0.143890`，最大 mean absolute error：
   `0.005772`，满足现有完整链路 tolerance。
 
+## 被拒绝的 BlockM=128 实验
+
+收尾实验保持 `BlockN=128,BlockK=128`，把 `BlockM` 从 64 扩为 128，目标是让
+一次在线反量化的 weight tile 服务两倍 rows。由于 hidden 和 weight layout 均为
+`128x128` FP16，kernel 使用 64 KiB opt-in dynamic shared memory。静态 cubin
+显示 gate/up 为 234 registers/thread、down 为 230 registers/thread，均无
+local-memory spill；相比 V3 的 126--128 registers/thread 和 48 KiB shared
+memory，资源压力明显增大。
+
+完整 Expert MLP 的 A800 P50 如下。`V3 / BlockM128` 大于 1 表示实验版本更快：
+
+| Tokens | Routing | V3 (ms) | BlockM128 (ms) | V3 / BlockM128 |
+|---:|---|---:|---:|---:|
+| 128 | uniform | 2.728960 | 3.519488 | 0.775x |
+| 128 | skewed | 2.358272 | 3.207168 | 0.735x |
+| 512 | uniform | 2.768896 | 3.565568 | 0.777x |
+| 512 | skewed | 3.302912 | 3.692032 | 0.895x |
+| 2048 | uniform | 5.825536 | 5.095936 | 1.143x |
+| 2048 | skewed | 5.771776 | 5.863424 | 0.984x |
+| 4096 | uniform | 10.413056 | 8.271360 | 1.259x |
+| 4096 | skewed | 10.518016 | 8.157696 | 1.289x |
+
+原始结果保存在
+`docs/kernel_notes/results/moe_expert_compute_blockm128_rejected_a800.json`。实验版本
+通过相同的 7 个 correctness tests，但只在 3/8 完整链路 case 提升；`T=128`
+和 `T=512` 全部回退，因此没有替换 V3。根据 tile geometry 推断，小 expert rows
+产生的 padded MMA，以及寄存器/shared-memory 增长造成的 occupancy 下降，抵消了
+weight-dequant 复用收益。由于 NCU counters 不可用，这一原因仍属于推断。
+
 ## 结论
 
 ### 已测事实
@@ -129,6 +158,5 @@ env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
 BlockN 翻倍后减少 activation 重复加载和 CTA 数量的预期。但由于无法取得 DRAM、
 L2 和 warp-stall counters，不能仅凭延迟正式判定为 memory-bound 或 launch-bound。
 
-下一轮只再评估一次 `BlockM=128` 或等价的 weight-dequant 跨 row tile 复用。
-若不能在完整 expert MLP 上稳定超过 V3，就结束 grouped W4A16 优化并进入下一个
-算子。
+`BlockM=128` 收尾实验未达到稳定提升门槛，代码已回退。grouped W4A16 的 tile
+调优在 V3 结束，下一步进入 Decoder Block 的下一个未完成算子。
