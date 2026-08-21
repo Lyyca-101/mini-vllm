@@ -192,7 +192,8 @@ OMP_NUM_THREADS=1 \
 
 `--projection gate_up` 固定 `K=2048,N=768`；`--projection down` 固定
 `K=768,N=2048`。两者均使用
-`E=128,group_size=128,top-k=8`。correctness comparison、输入校验和首次
+`E=128,group_size=128,top-k=8`。当前 grouped gate/up V3 和 down V1 使用
+`BlockM=64,BlockN=128,BlockK=128`。correctness comparison、输入校验和首次
 JIT 编译均在计时区间外；输出 allocation 和实际 kernel launch 保留在计时区间内。
 
 ```bash
@@ -204,9 +205,11 @@ OMP_NUM_THREADS=1 \
   --warmup-iters 20 \
   --bench-iters 100 \
   --projection down \
-  --json-out docs/kernel_notes/results/moe_grouped_w4a16_down_v0_a800.json
+  --json-out docs/kernel_notes/results/moe_grouped_w4a16_down_v1_a800.json
 ```
 
+gate/up 正式结果使用
+`docs/kernel_notes/results/moe_grouped_w4a16_v3_a800.json`。
 `bandwidth_gb_per_s` 保持 `null`；没有 NCU counters 时不从 packed tensor
 shape 推断实际 DRAM 流量。除原 token throughput 外，结果同时记录 assignment
 throughput、active experts、expert token range 和相对 FP32 oracle 的误差。
@@ -231,7 +234,7 @@ OMP_NUM_THREADS=1 \
   --phase per_expert_full gate_up swiglu down full \
   --warmup-iters 20 \
   --bench-iters 100 \
-  --json-out docs/kernel_notes/results/moe_expert_compute_v0_a800.json
+  --json-out docs/kernel_notes/results/moe_expert_compute_v1_a800.json
 ```
 
 完整 8-case grid 在计时前逐阶段进行 correctness comparison。结果记录原

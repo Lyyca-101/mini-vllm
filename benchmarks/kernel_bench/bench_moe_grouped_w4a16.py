@@ -46,12 +46,12 @@ GROUP_SIZE = 128
 ROUTING_DISTRIBUTIONS = ("uniform", "skewed")
 PHASE_KERNEL_NAMES = {
     "per_expert": "cutlass_per_expert_w4a16_v0",
-    "grouped": "cutlass_moe_grouped_w4a16_v2",
+    "grouped": "cutlass_moe_grouped_w4a16_v3",
     "predequantized": "cute_moe_grouped_predequantized_ablation_v0",
 }
 DOWN_PHASE_KERNEL_NAMES = {
     "per_expert": "cutlass_per_expert_w4a16_down_v0",
-    "grouped": "cutlass_moe_grouped_w4a16_down_v0",
+    "grouped": "cutlass_moe_grouped_w4a16_down_v1",
 }
 PROJECTIONS = ("gate_up", "down")
 PHASE_DTYPES = {

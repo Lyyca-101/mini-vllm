@@ -76,8 +76,8 @@ MLP。独立入口为：
 和 `g_idx [E,K]`。它逐 expert 反量化并执行 FP32 matmul，是后续 grouped
 W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N=768`。
 
-`cutlass_grouped_w4a16.cu` 共享同一套模板化 CuTe kernel，实例化 gate/up V2
-和 down V0：
+`cutlass_grouped_w4a16.cu` 共享同一套模板化 CuTe kernel，实例化 gate/up V3
+和 down V1：
 
 - 固定 `E=128,K=2048,N=768,group_size=128`，FP16 activation/scale 和
   legacy GPTQ INT4 packed weight。
@@ -85,17 +85,22 @@ W4A16 CUDA kernel 的精度 oracle；首个目标形状为 gate/up 的 `K=2048,N
   用扁平 tile id 定位 expert，不把 offsets 同步回 CPU。
 - 只接受真实 Qwen3 GPTQ checkpoint 对应的 `desc_act=false` canonical `g_idx`；
   Python 公开入口会显式校验该契约。
-- fused packed-word unpack/dequant，不物化完整 FP16 expert weight；zero/scale
-  在每个 K tile 内复用。
+- fused packed-word unpack/dequant，不物化完整 FP16 expert weight。
 - 使用 SM80 `m16n8k16` tensor-core MMA，FP32 accumulate/output。
-- activation 通过单 stage `cp.async` 写入 shared memory，并与当前 K tile 的
-  zero/scale 读取及 INT4 dequant 重叠；不增加 shared-memory footprint。
+- V3 将 N tile 从 64 扩大到 128，把每个 row tile 的 activation 重复加载次数
+  减半；hidden/weight shared layouts 分别为 `64x128` 和 `128x128`，
+  合计使用 48 KiB static shared memory。
+- `BlockN=threads=128` 使每个线程固定负责一个 N 列，zero/scale 直接保存在
+  寄存器中，不再需要 shared broadcast barrier。
+- activation 继续通过单 stage `cp.async` 写入 shared memory，并与当前 K tile
+  的 INT4 dequant 重叠。
 - down 固定 `E=128,K=768,N=2048,group_size=128`，对应真实 checkpoint 的
   `down_proj` GPTQ 权重；调度、在线反量化和 MMA 路径与 gate/up 共用。
 
 benchmark 的显式 `predequantized` phase 复用同一 scheduler/MMA，从离线
 `[E,N,K]` FP16 权重加载，用于判断在线 dequant 与额外权重流量的取舍；它不是
-公开推理接口。
+公开推理接口。V3 的设计、A800 数据和完整 expert MLP 影响记录在
+`docs/kernel_notes/moe_grouped_w4a16_cutlass_v3.md`。
 
 运行 CUDA correctness test：
 
@@ -112,7 +117,7 @@ benchmark 的显式 `predequantized` phase 复用同一 scheduler/MMA，从离�
   --projection down --list-cases
 ```
 
-完整 Expert Compute V0 依次执行 grouped gate、grouped up、vectorized CUDA
+完整 Expert Compute V1 依次执行 grouped gate、grouped up、vectorized CUDA
 SwiGLU 和 grouped down。gate/up 与 down 均输出 FP32，SwiGLU 将中间值转换为
 FP16 以满足 down 输入契约。完整路径包含 3 个 metadata kernel、3 个 grouped
 W4A16 主 kernel 和 1 个 SwiGLU kernel。

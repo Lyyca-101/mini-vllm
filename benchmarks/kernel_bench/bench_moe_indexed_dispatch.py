@@ -45,7 +45,7 @@ ROUTING_DISTRIBUTIONS = ("uniform", "skewed")
 PHASE_KERNEL_NAMES = {
     "materialized_dispatch": "cute_moe_materialized_dispatch_v1",
     "indexed_dispatch": "cute_moe_indexed_dispatch_v0",
-    "materialized_gate": "cutlass_moe_grouped_w4a16_v2",
+    "materialized_gate": "cutlass_moe_grouped_w4a16_v3",
     "indexed_gate": "cutlass_moe_grouped_w4a16_indexed_v0",
     "materialized_full": "cute_dispatch_grouped_w4a16_materialized_v1",
     "indexed_full": "cute_dispatch_grouped_w4a16_indexed_v0",
@@ -291,7 +291,7 @@ def build_result(
         "git_commit": git_commit,
         "git_dirty": git_dirty,
         "phase": phase,
-        "reference": "materialized_dispatch_grouped_w4a16_v2",
+        "reference": "materialized_dispatch_grouped_w4a16_v3",
         "routing_distribution": case.routing_distribution,
         "throughput_assignments_per_s": (
             case.assignments * 1000.0 / latency_avg_ms

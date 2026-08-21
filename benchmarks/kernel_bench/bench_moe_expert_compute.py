@@ -55,10 +55,10 @@ PHASES = (
 )
 KERNEL_NAMES = {
     "per_expert_full": "cutlass_per_expert_w4a16_mlp_v0",
-    "gate_up": "cutlass_moe_grouped_w4a16_gate_up_v2",
+    "gate_up": "cutlass_moe_grouped_w4a16_gate_up_v3",
     "swiglu": "cuda_moe_swiglu_fp32_to_fp16_v0",
-    "down": "cutlass_moe_grouped_w4a16_down_v0",
-    "full": "cutlass_moe_grouped_w4a16_expert_v0",
+    "down": "cutlass_moe_grouped_w4a16_down_v1",
+    "full": "cutlass_moe_grouped_w4a16_expert_v1",
 }
 REQUIRED_RESULT_FIELDS = {
     "kernel_name",

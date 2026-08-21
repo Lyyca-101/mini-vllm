@@ -13,10 +13,12 @@
 // Main-kernel CTAs use a flat tile id and binary-search that prefix, avoiding
 // both a device-to-host offsets sync and a max-M launch for every expert.
 //
-// V2 keeps V1's scheduler, fused GPTQ dequantization, and SM80 tensor-core
-// MMA. Single-stage cp.async activation loads overlap with the current K-tile
-// zero/scale fetch and dequantization without increasing shared-memory use.
-// A compile-time pre-dequantized branch exists only for controlled benchmarking.
+// V3 keeps V2's scheduler, single-stage cp.async activation loads, fused GPTQ
+// dequantization, and SM80 tensor-core MMA. The N tile widens from 64 to 128,
+// halving repeated activation loads. Separate 64x128 hidden and 128x128 weight
+// layouts use 48 KiB shared memory; one thread owns each N column, so zero and
+// scale stay in registers without a shared broadcast barrier. A compile-time
+// pre-dequantized branch exists only for controlled benchmarking.
 
 #include <cute/tensor.hpp>
 #include <cute/algorithm/cooperative_gemm.hpp>
@@ -32,7 +34,7 @@ namespace {
 constexpr int kNumExperts = 128;
 constexpr int kGroupSize = 128;
 constexpr int kBlockM = 64;
-constexpr int kBlockN = 64;
+constexpr int kBlockN = 128;
 constexpr int kBlockK = 128;
 constexpr int kThreads = 128;
 constexpr int kSwiGLUThreads = 256;
@@ -43,13 +45,18 @@ using TiledMma = cute::TiledMMA<
         cute::Shape<cute::_2, cute::_2, cute::_1>,
         cute::Stride<cute::_1, cute::_2, cute::_0>>,
     cute::Tile<cute::_32, cute::_16, cute::_16>>;
-using SmemLayout = cute::Layout<
+using HiddenSmemLayout = cute::Layout<
     cute::Shape<cute::_64, cute::_128>,
+    cute::Stride<cute::_128, cute::_1>>;
+using WeightSmemLayout = cute::Layout<
+    cute::Shape<cute::_128, cute::_128>,
     cute::Stride<cute::_128, cute::_1>>;
 
 static_assert(cute::size(TiledMma{}) == kThreads, "MMA thread count mismatch");
 static_assert(
     kGroupSize == kBlockK, "one K tile must equal one GPTQ group");
+static_assert(
+    kBlockN == kThreads, "BlockN=128 dequant requires one thread per column");
 
 template <int kNTiles>
 __global__ void grouped_w4a16_metadata_kernel(
@@ -156,19 +163,17 @@ __global__ void grouped_w4a16_kernel(
           make_stride(int64_t(kOutputSize), int64_t(1))));
 
   __shared__ __align__(16)
-      cute::half_t hidden_storage[cute::cosize_v<SmemLayout>];
+      cute::half_t hidden_storage[cute::cosize_v<HiddenSmemLayout>];
   __shared__ __align__(16)
-      cute::half_t weight_storage[cute::cosize_v<SmemLayout>];
-  __shared__ int dequant_zero[kBlockN];
-  __shared__ float dequant_scale[kBlockN];
+      cute::half_t weight_storage[cute::cosize_v<WeightSmemLayout>];
   auto hidden_smem =
-      make_tensor(make_smem_ptr(hidden_storage), SmemLayout{});
+      make_tensor(make_smem_ptr(hidden_storage), HiddenSmemLayout{});
   auto weight_smem =
-      make_tensor(make_smem_ptr(weight_storage), SmemLayout{});
+      make_tensor(make_smem_ptr(weight_storage), WeightSmemLayout{});
 
   TiledMma tiled_mma;
   auto thr_mma = tiled_mma.get_thread_slice(tid);
-  auto c_identity = make_identity_tensor(Shape<_64, _64>{});
+  auto c_identity = make_identity_tensor(Shape<_64, _128>{});
   auto c_coordinates = thr_mma.partition_C(c_identity);
   auto accumulator = thr_mma.make_fragment_C(c_coordinates);
   clear(accumulator);
@@ -216,23 +221,17 @@ __global__ void grouped_w4a16_kernel(
       }
     } else {
       const int group = kb / kBlockK;
-      if (tid < kBlockN) {
-        const int global_n = static_cast<int>(bn0) + tid;
-        const int32_t zword = qzeros(expert, group, global_n / 8);
-        dequant_zero[tid] =
-            ((zword >> (4 * (global_n % 8))) & 0xF) + 1;
-        dequant_scale[tid] =
-            static_cast<float>(scales(expert, group, global_n));
-      }
-      __syncthreads();
-
       constexpr int kPackedRows = kBlockK / kValuesPerPackedWord;
-      for (int linear = tid; linear < kPackedRows * kBlockN;
-           linear += kThreads) {
-        const int packed_k = linear / kBlockN;
-        const int local_n = linear % kBlockN;
+      const int local_n = tid;
+      const int global_n = static_cast<int>(bn0) + local_n;
+      const int32_t zword = qzeros(expert, group, global_n / 8);
+      const int zero =
+          ((zword >> (4 * (global_n % 8))) & 0xF) + 1;
+      const float scale =
+          static_cast<float>(scales(expert, group, global_n));
+
+      for (int packed_k = 0; packed_k < kPackedRows; ++packed_k) {
         const int global_k = kb + packed_k * kValuesPerPackedWord;
-        const int global_n = static_cast<int>(bn0) + local_n;
         const int32_t qword =
             qweight(expert, global_k / kValuesPerPackedWord, global_n);
         uint4 packed_weight = make_uint4(0, 0, 0, 0);
@@ -242,8 +241,7 @@ __global__ void grouped_w4a16_kernel(
              ++value_index) {
           const int qcode = (qword >> (4 * value_index)) & 0xF;
           unpacked_weight[value_index] = __float2half_rn(
-              static_cast<float>(qcode - dequant_zero[local_n]) *
-              dequant_scale[local_n]);
+              static_cast<float>(qcode - zero) * scale);
         }
         auto destination = reinterpret_cast<uint4*>(
             weight_storage + local_n * kBlockK +
