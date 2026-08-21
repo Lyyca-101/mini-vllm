@@ -1,5 +1,36 @@
 # Kernel Microbenchmarks
 
+## RMSNorm
+
+`bench_rms_norm.py` 固定 Qwen3 的两类真实宽度：hidden RMSNorm 使用
+`H=2048`，Q/K RMSNorm 使用 `H=128`。默认覆盖
+`T=1,4,16,128,512,2048` 和 FP16。
+
+四个 baseline phase：
+
+- `rms`：FP32 reduction 的 PyTorch RMSNorm reference。
+- `add_rms`：FP32 residual add、RMS reduction、原 dtype residual 与 normalized
+  双输出。
+- `compiled_rms`：当前 `nanovllm.layers.layernorm.RMSNorm` 的
+  `torch.compile` 路径。
+- `compiled_add_rms`：当前 Decoder Layer 使用的 compiled fused residual-add +
+  RMSNorm 路径。
+
+输入生成、首次编译、独立 oracle 和 correctness comparison 均在计时区间外；
+CUDA Event 区间包含所选路径的 kernel launch 和输出 allocation。
+
+```bash
+env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_rms_norm.py \
+  --warmup-iters 50 \
+  --bench-iters 200 \
+  --json-out docs/kernel_notes/results/rms_norm_pytorch_a800.json
+```
+
+`bandwidth_gb_per_s` 和 `tflops` 保持 `null`：baseline 由多个 PyTorch kernel
+组成，且当前平台无法取得 NCU hardware counters，不用理论字节数冒充实测带宽。
+结果与分析记录在 `docs/kernel_notes/rms_norm_pytorch_baseline.md`。
+
 ## W4A16
 
 该目录保存 W4A16 / GPTQ kernel 的独立 CUDA microbenchmark。当前脚本支持
