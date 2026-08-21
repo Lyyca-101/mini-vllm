@@ -25,6 +25,10 @@
 - `benchmarks/kernel_bench/bench_rms_norm.py`：PyTorch/compiled/CuTe CUDA
   benchmark，支持 `--json-out` 和无需 GPU 的 `--list-cases`。
 
+引擎默认保持 `rms_norm_backend="torch"`。显式设置为 `"cutlass"` 后，只有
+FP16 且模型内所有 RMSNorm 宽度均为 128/2048 时启用；否则整体回退并警告原因。
+非连续 Q/K view 会在进入 V0 前显式 materialize 为连续 tensor。
+
 运行 CPU reference tests：
 
 ```bash
@@ -48,7 +52,7 @@ env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
   --phase compiled_rms compiled_add_rms cutlass_rms cutlass_add_rms \
   --warmup-iters 50 \
   --bench-iters 200 \
-  --json-out docs/kernel_notes/results/rms_norm_cutlass_v0_a800.json
+  --json-out docs/kernel_notes/results/rms_norm_backend_a800.json
 ```
 
-实现与实测分析见 `docs/kernel_notes/rms_norm_cutlass_v0.md`。
+实现与实测分析见 `docs/kernel_notes/rms_norm_backend_integration.md`。

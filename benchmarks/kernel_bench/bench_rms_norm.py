@@ -27,10 +27,6 @@ from kernels.norm import (
     add_rms_norm_reference,
     rms_norm_reference,
 )
-from kernels.norm.cutlass_rms_norm_loader import (
-    _launch_cutlass_add_rms_norm,
-    _launch_cutlass_rms_norm,
-)
 
 DTYPES = {
     "float16": torch.float16,
@@ -322,15 +318,21 @@ def run_benchmarks(args):
             compiled_norm.weight.copy_(weight)
             compiled_rms_output = compiled_norm(x)
             compiled_add_output = compiled_norm(x, residual)
+            cutlass_norm = None
             cutlass_rms_output = None
             cutlass_add_output = None
             if needs_cutlass:
-                cutlass_rms_output = _launch_cutlass_rms_norm(
-                    x, weight, args.eps
+                cutlass_norm = RMSNorm(
+                    case.hidden_size,
+                    eps=args.eps,
+                ).to(
+                    device=device,
+                    dtype=dtype,
                 )
-                cutlass_add_output = _launch_cutlass_add_rms_norm(
-                    x, residual, weight, args.eps
-                )
+                cutlass_norm.weight.copy_(weight)
+                cutlass_norm.rms_norm_backend = "cutlass"
+                cutlass_rms_output = cutlass_norm(x)
+                cutlass_add_output = cutlass_norm(x, residual)
             torch.cuda.synchronize()
             torch.testing.assert_close(
                 rms_output,
@@ -431,23 +433,14 @@ def run_benchmarks(args):
                         expected_residual,
                     )
                 elif phase == "cutlass_rms":
-                    function = lambda: _launch_cutlass_rms_norm(
-                        x,
-                        weight,
-                        args.eps,
-                    )
+                    function = lambda: cutlass_norm(x)
                     output_error = tensor_error(
                         cutlass_rms_output,
                         expected_rms,
                     )
                     residual_error = (0.0, 0.0)
                 else:
-                    function = lambda: _launch_cutlass_add_rms_norm(
-                        x,
-                        residual,
-                        weight,
-                        args.eps,
-                    )
+                    function = lambda: cutlass_norm(x, residual)
                     output_error = tensor_error(
                         cutlass_add_output[0],
                         expected_add,

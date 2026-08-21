@@ -96,6 +96,6 @@ oracle 的最大绝对误差为 `0.00390625`，最大 mean absolute error 为
 延迟上升，可能开始受到显存流量影响。由于缺少 NCU counters，这两项仅是基于延迟
 曲线的推断，不能作为正式的 hardware-bound 分类。
 
-V0 已达到独立 kernel 的 correctness 和性能收尾标准。下一步不继续微调 RMSNorm，
-而是先接入 Decoder Block 的显式 experimental backend，做逐层/端到端精度与性能
-验证；BF16 和更通用 hidden size 留到真实 workload 需要时再扩展。
+V0 已达到独立 kernel 的 correctness 和性能收尾标准。显式 Decoder Block backend
+接入与层路径复测已经完成，见
+`docs/kernel_notes/rms_norm_backend_integration.md`。

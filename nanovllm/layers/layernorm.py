@@ -1,5 +1,61 @@
+from collections.abc import Iterable
+
 import torch
 from torch import nn
+
+
+RMS_NORM_BACKENDS = ("torch", "cutlass")
+CUTLASS_RMS_NORM_HIDDEN_SIZES = (128, 2048)
+
+
+def resolve_rms_norm_backend(
+    requested: str,
+    dtype: torch.dtype,
+    hidden_sizes: Iterable[int],
+) -> tuple[str, str | None]:
+    if requested not in RMS_NORM_BACKENDS:
+        raise ValueError(
+            f"rms_norm_backend must be one of "
+            f"{RMS_NORM_BACKENDS}, got {requested!r}"
+        )
+    if requested == "torch":
+        return requested, None
+
+    unsupported = []
+    if dtype != torch.float16:
+        unsupported.append(f"dtype={dtype}")
+    unsupported_hidden_sizes = sorted(
+        {
+            hidden_size
+            for hidden_size in hidden_sizes
+            if hidden_size not in CUTLASS_RMS_NORM_HIDDEN_SIZES
+        }
+    )
+    if unsupported_hidden_sizes:
+        unsupported.append(
+            f"hidden_sizes={unsupported_hidden_sizes}"
+        )
+    if unsupported:
+        return "torch", ", ".join(unsupported)
+    return "cutlass", None
+
+
+def _cutlass_rms_norm(x, weight, eps, residual=None):
+    from kernels.norm.cutlass_rms_norm_loader import (
+        _launch_cutlass_add_rms_norm,
+        _launch_cutlass_rms_norm,
+    )
+
+    x = x.contiguous()
+    if residual is None:
+        return _launch_cutlass_rms_norm(x, weight, eps)
+    residual = residual.contiguous()
+    return _launch_cutlass_add_rms_norm(
+        x,
+        residual,
+        weight,
+        eps,
+    )
 
 
 class RMSNorm(nn.Module):
@@ -11,13 +67,21 @@ class RMSNorm(nn.Module):
     ) -> None:
         super().__init__()
         # use eps to avoid divide-by-zero when the input is all zeros
+        self.hidden_size = hidden_size
         self.eps = eps
+        self.rms_norm_backend = "torch"
         self.weight = nn.Parameter(torch.ones(hidden_size))
 
     def rms_forward(
         self,
         x: torch.Tensor,
     ) -> torch.Tensor:
+        if self.rms_norm_backend == "cutlass":
+            return _cutlass_rms_norm(x, self.weight, self.eps)
+        if self.rms_norm_backend != "torch":
+            raise RuntimeError(
+                f"unknown RMSNorm backend {self.rms_norm_backend!r}"
+            )
         return _rms_norm_functional(x,self.weight,self.eps)
 
     # use torch.compile to ensure
@@ -43,10 +107,20 @@ class RMSNorm(nn.Module):
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         if residual is None:
             return self.rms_forward(x)
-        else:
-            # kernel fusion of add and rms norm, which can
-            # save memory and improve performance
-            return self.add_rms_forward(x, residual)
+        if self.rms_norm_backend == "cutlass":
+            return _cutlass_rms_norm(
+                x,
+                self.weight,
+                self.eps,
+                residual,
+            )
+        if self.rms_norm_backend != "torch":
+            raise RuntimeError(
+                f"unknown RMSNorm backend {self.rms_norm_backend!r}"
+            )
+        # kernel fusion of add and rms norm, which can
+        # save memory and improve performance
+        return self.add_rms_forward(x, residual)
         
 
 
@@ -70,3 +144,23 @@ def _rms_norm_functional(x: torch.Tensor,weight: torch.Tensor,eps: float):
     res = (x_fp32 * inv_rms).to(x.dtype) * weight
 
     return res.view(orig_shape)
+
+
+def configure_rms_norm_backend(
+    model: nn.Module,
+    requested: str,
+    dtype: torch.dtype,
+) -> tuple[str, str | None]:
+    norms = [
+        module
+        for module in model.modules()
+        if isinstance(module, RMSNorm)
+    ]
+    backend, fallback_reason = resolve_rms_norm_backend(
+        requested,
+        dtype,
+        (module.hidden_size for module in norms),
+    )
+    for module in norms:
+        module.rms_norm_backend = backend
+    return backend, fallback_reason

@@ -15,7 +15,6 @@
   `torch.compile` 路径。
 - `compiled_add_rms`：当前 Decoder Layer 使用的 compiled fused residual-add +
   RMSNorm 路径。
-
 - `cutlass_rms`：FP16、`H=128/2048` 的单 CTA-per-row CuTe CUDA V0。
 - `cutlass_add_rms`：融合 residual-add、FP32 reduction、归一化和双输出的
   CuTe CUDA V0。
@@ -33,13 +32,9 @@ env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
 
 `bandwidth_gb_per_s` 和 `tflops` 保持 `null`：baseline 由多个 PyTorch kernel
 组成，且当前平台无法取得 NCU hardware counters，不用理论字节数冒充实测带宽。
-结果与分析记录在 `docs/kernel_notes/rms_norm_pytorch_baseline.md`。
+baseline 记录在 `docs/kernel_notes/rms_norm_pytorch_baseline.md`。
 
-## W4A16
-
-该目录保存 W4A16 / GPTQ kernel 的独立 CUDA microbenchmark。当前脚本支持
-
-运行 compiled baseline 与 CuTe V0 的同台对比：
+CuTe phases 通过正式 `nanovllm.layers.layernorm.RMSNorm` backend 路径运行：
 
 ```bash
 env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
@@ -47,11 +42,15 @@ env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
   --phase compiled_rms compiled_add_rms cutlass_rms cutlass_add_rms \
   --warmup-iters 50 \
   --bench-iters 200 \
-  --json-out docs/kernel_notes/results/rms_norm_cutlass_v0_a800.json
+  --json-out docs/kernel_notes/results/rms_norm_backend_a800.json
 ```
 
-V0 当前只支持 FP16 和 `H=128/2048`。正式结果与静态资源分析记录在
-`docs/kernel_notes/rms_norm_cutlass_v0.md`。
+V0 当前只支持 FP16 和 `H=128/2048`。层接入结果记录在
+`docs/kernel_notes/rms_norm_backend_integration.md`。
+
+## W4A16
+
+该目录保存 W4A16 / GPTQ kernel 的独立 CUDA microbenchmark。当前脚本支持
 PyTorch baseline、Triton fused kernel 和 CuTe fused kernel，并让它们复用
 相同 case、计时方法和结构化输出格式。
 

@@ -14,6 +14,7 @@ from nanovllm.layers.attention import (
     Attention,
     resolve_decode_attention_backend,
 )
+from nanovllm.layers.layernorm import configure_rms_norm_backend
 from nanovllm.utils.context import set_context, get_context, reset_context
 from nanovllm.utils.loader import load_model
 
@@ -67,6 +68,20 @@ class ModelRunner:
                 stacklevel=2,
             )
         self.model = MODEL_REGISTRY[model_type](hf_config)
+        self.rms_norm_backend_requested = config.rms_norm_backend
+        self.rms_norm_backend, fallback_reason = (
+            configure_rms_norm_backend(
+                self.model,
+                config.rms_norm_backend,
+                hf_config.torch_dtype,
+            )
+        )
+        if fallback_reason is not None and rank == 0:
+            warnings.warn(
+                "CUTLASS RMSNorm is unsupported for "
+                f"{fallback_reason}; falling back to torch.",
+                stacklevel=2,
+            )
         for module in self.model.modules():
             if isinstance(module, Attention):
                 module.decode_attention_backend = (

@@ -31,6 +31,7 @@ class BenchmarkConfig:
     max_model_len: int = 4096
     enforce_eager: bool = False
     decode_attention_backend: str = "flash"
+    rms_norm_backend: str = "torch"
     mixed_batch: bool = True
     json_out: str | None = None
     warmup: bool = True
@@ -78,6 +79,9 @@ def make_config_echo(config: BenchmarkConfig) -> dict[str, Any]:
         "enforce_eager": config.enforce_eager,
         "decode_attention_backend_requested": (
             config.decode_attention_backend
+        ),
+        "rms_norm_backend_requested": (
+            config.rms_norm_backend
         ),
         "ignore_eos": IGNORE_EOS,
         "warmup": config.warmup,
@@ -250,6 +254,7 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             enforce_eager=config.enforce_eager,
             max_model_len=config.max_model_len,
             decode_attention_backend=config.decode_attention_backend,
+            rms_norm_backend=config.rms_norm_backend,
         )
     try:
         if not hasattr(llm.scheduler, "mixed_batch"):
@@ -382,6 +387,11 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             "decode_attention_backend",
             config.decode_attention_backend,
         )
+        config_echo["rms_norm_backend_effective"] = getattr(
+            llm.model_runner,
+            "rms_norm_backend",
+            config.rms_norm_backend,
+        )
         result = {
             "config": config_echo,
             "workload": {
@@ -491,6 +501,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--decode-attention-backend",
         choices=("flash", "cutlass"),
         default="flash",
+    )
+    parser.add_argument(
+        "--rms-norm-backend",
+        choices=("torch", "cutlass"),
+        default="torch",
     )
     parser.add_argument("--mixed-batch", dest="mixed_batch", action="store_true", default=True)
     parser.add_argument("--no-mixed-batch", dest="mixed_batch", action="store_false")

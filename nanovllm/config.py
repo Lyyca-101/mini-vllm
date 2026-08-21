@@ -18,6 +18,7 @@ class Config:
     # which can be useful for debugging and profiling
     enforce_eager: bool = False
     decode_attention_backend: str = "flash"
+    rms_norm_backend: str = "torch"
     hf_config: AutoConfig | None = None
     eos: int = -1
     kvcache_block_size: int = 256
@@ -30,6 +31,10 @@ class Config:
         if self.decode_attention_backend not in ("flash", "cutlass"):
             raise ValueError(
                 "decode_attention_backend must be \"flash\" or \"cutlass\""
+            )
+        if self.rms_norm_backend not in ("torch", "cutlass"):
+            raise ValueError(
+                "rms_norm_backend must be \"torch\" or \"cutlass\""
             )
         if (
             self.decode_attention_backend == "cutlass"
