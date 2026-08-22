@@ -7,11 +7,11 @@ from multiprocessing.shared_memory import SharedMemory
 
 from nanovllm.config import Config
 from nanovllm.engine.sequence import Sequence
-from nanovllm.models.qwen3 import (
-    Qwen3ForCausalLM,
-    configure_qk_norm_rope_backend,
+from nanovllm.models.qwen3 import configure_qk_norm_rope_backend
+from nanovllm.models.registry import (
+    QWEN3_MOE_MODEL_TYPE,
+    load_runner_model,
 )
-from nanovllm.models.llama import LlamaForCausalLM
 from nanovllm.layers.sampler import Sampler
 from nanovllm.layers.attention import (
     Attention,
@@ -21,12 +21,6 @@ from nanovllm.layers.attention import (
 )
 from nanovllm.layers.layernorm import configure_rms_norm_backend
 from nanovllm.utils.context import set_context, get_context, reset_context
-from nanovllm.utils.loader import load_model
-
-MODEL_REGISTRY = {
-    "qwen3": Qwen3ForCausalLM,
-    "llama": LlamaForCausalLM,
-}
 
 
 class ModelRunner:
@@ -46,8 +40,6 @@ class ModelRunner:
         torch.set_default_dtype(hf_config.torch_dtype)
         torch.set_default_device("cuda")
         model_type = hf_config.model_type
-        if model_type not in MODEL_REGISTRY:
-            raise ValueError(f"Unsupported model_type: {model_type}. Supported: {list(MODEL_REGISTRY.keys())}")
         head_dim = getattr(
             hf_config,
             "head_dim",
@@ -72,7 +64,7 @@ class ModelRunner:
                 f"{fallback_reason}; falling back to FlashAttention.",
                 stacklevel=2,
             )
-        self.model = MODEL_REGISTRY[model_type](hf_config)
+        self.model = load_runner_model(config, hf_config)
         self.kv_cache_write_backend_requested = (
             config.kv_cache_write_backend
         )
@@ -92,13 +84,16 @@ class ModelRunner:
         if self.kv_cache_write_backend == "cutlass":
             preload_cutlass_kv_cache_write()
         self.rms_norm_backend_requested = config.rms_norm_backend
-        self.rms_norm_backend, fallback_reason = (
-            configure_rms_norm_backend(
-                self.model,
-                config.rms_norm_backend,
-                hf_config.torch_dtype,
+        if model_type == QWEN3_MOE_MODEL_TYPE:
+            self.rms_norm_backend, fallback_reason = "cutlass", None
+        else:
+            self.rms_norm_backend, fallback_reason = (
+                configure_rms_norm_backend(
+                    self.model,
+                    config.rms_norm_backend,
+                    hf_config.torch_dtype,
+                )
             )
-        )
         if fallback_reason is not None and rank == 0:
             warnings.warn(
                 "CUTLASS RMSNorm is unsupported for "
@@ -108,13 +103,16 @@ class ModelRunner:
         self.qk_norm_rope_backend_requested = (
             config.qk_norm_rope_backend
         )
-        self.qk_norm_rope_backend, fallback_reason = (
-            configure_qk_norm_rope_backend(
-                self.model,
-                config.qk_norm_rope_backend,
-                hf_config.torch_dtype,
+        if model_type == QWEN3_MOE_MODEL_TYPE:
+            self.qk_norm_rope_backend, fallback_reason = "cutlass", None
+        else:
+            self.qk_norm_rope_backend, fallback_reason = (
+                configure_qk_norm_rope_backend(
+                    self.model,
+                    config.qk_norm_rope_backend,
+                    hf_config.torch_dtype,
+                )
             )
-        )
         if fallback_reason is not None and rank == 0:
             warnings.warn(
                 "CuTe Q/K RMSNorm + RoPE is unsupported for "
@@ -126,7 +124,6 @@ class ModelRunner:
                 module.decode_attention_backend = (
                     self.decode_attention_backend
                 )
-        load_model(self.model, config.model)
         self.sampler = Sampler()
         self.warmup_model()
         self.allocate_kv_cache()
@@ -380,11 +377,18 @@ class ModelRunner:
             input_ids, positions = self.prepare_decode(decode_seqs)
             is_prefill = False
 
-        temperatures = self.prepare_sample(all_seqs) if self.rank == 0 else None
-        logits = self.run_model(input_ids, positions, is_prefill)
-        token_ids = self.sampler(logits, temperatures).tolist() if self.rank == 0 else None
-        reset_context()
-        return token_ids
+        try:
+            temperatures = (
+                self.prepare_sample(all_seqs) if self.rank == 0 else None
+            )
+            logits = self.run_model(input_ids, positions, is_prefill)
+            return (
+                self.sampler(logits, temperatures).tolist()
+                if self.rank == 0
+                else None
+            )
+        finally:
+            reset_context()
 
     @torch.inference_mode()
     def capture_cudagraph(self):
