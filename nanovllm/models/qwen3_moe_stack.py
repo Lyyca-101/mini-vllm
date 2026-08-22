@@ -78,6 +78,7 @@ class Qwen3MoeDecoderStack:
             if observer is not None:
                 observer(layer_index, current, outputs)
             current = outputs.block_output
+            del outputs, layer
         return current
 
 

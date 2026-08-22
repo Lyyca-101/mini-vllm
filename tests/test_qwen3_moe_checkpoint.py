@@ -12,6 +12,7 @@ from nanovllm.utils.qwen3_moe_checkpoint import (
 def target_config():
     return {
         "hidden_size": 2048,
+        "vocab_size": 151936,
         "num_attention_heads": 32,
         "num_key_value_heads": 4,
         "head_dim": 128,

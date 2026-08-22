@@ -44,9 +44,17 @@ class Qwen3MoeLayerWeights:
     experts: Qwen3MoeGroupedExpertWeights
 
 
+@dataclass(frozen=True)
+class Qwen3MoeModelIOWeights:
+    embed_tokens: torch.Tensor
+    final_norm: torch.Tensor
+    lm_head: torch.Tensor
+
+
 __all__ = [
     "GPTQLinearWeights",
     "Qwen3MoeAttentionWeights",
     "Qwen3MoeGroupedExpertWeights",
     "Qwen3MoeLayerWeights",
+    "Qwen3MoeModelIOWeights",
 ]

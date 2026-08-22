@@ -14,6 +14,7 @@ from safetensors import safe_open
 @dataclass(frozen=True)
 class Qwen3MoeCheckpointSpec:
     hidden_size: int
+    vocab_size: int
     num_attention_heads: int
     num_key_value_heads: int
     head_dim: int
@@ -38,6 +39,7 @@ class Qwen3MoeCheckpointSpec:
             raise ValueError("config is missing quantization_config")
         return cls(
             hidden_size=int(config["hidden_size"]),
+            vocab_size=int(config["vocab_size"]),
             num_attention_heads=int(config["num_attention_heads"]),
             num_key_value_heads=int(config["num_key_value_heads"]),
             head_dim=int(config["head_dim"]),

@@ -12,6 +12,7 @@ from nanovllm.models.qwen3_moe import (
     Qwen3MoeAttentionWeights,
     Qwen3MoeGroupedExpertWeights,
     Qwen3MoeLayerWeights,
+    Qwen3MoeModelIOWeights,
 )
 from nanovllm.utils.qwen3_moe_checkpoint import (
     Qwen3MoeCheckpointSpec,
@@ -156,7 +157,80 @@ def load_qwen3_moe_layer_from_directory(
     return spec, weights
 
 
+def load_qwen3_moe_model_io_weights(
+    model_file: str | Path,
+    spec: Qwen3MoeCheckpointSpec,
+    device: str | torch.device = "cpu",
+) -> Qwen3MoeModelIOWeights:
+    """Validate and load embedding, final norm, and language-model head."""
+    model_file = Path(model_file)
+    if not model_file.is_file():
+        raise FileNotFoundError(f"SafeTensors model not found: {model_file}")
+
+    expected = {
+        "model.embed_tokens.weight": (
+            (spec.vocab_size, spec.hidden_size),
+            "F16",
+        ),
+        "model.norm.weight": ((spec.hidden_size,), "F16"),
+        "lm_head.weight": (
+            (spec.vocab_size, spec.hidden_size),
+            "F16",
+        ),
+    }
+    target_device = torch.device(device)
+    with safe_open(str(model_file), framework="pt", device="cpu") as tensors:
+        available = set(tensors.keys())
+        missing = sorted(expected.keys() - available)
+        if missing:
+            raise ValueError(
+                "checkpoint model I/O manifest mismatch: missing="
+                + ", ".join(missing)
+            )
+        for name, (shape, dtype) in expected.items():
+            tensor_slice = tensors.get_slice(name)
+            actual_shape = tuple(tensor_slice.get_shape())
+            actual_dtype = tensor_slice.get_dtype()
+            if actual_shape != shape or actual_dtype != dtype:
+                raise ValueError(
+                    "checkpoint model I/O tensor mismatch: "
+                    f"{name} expected shape={shape}, dtype={dtype}; "
+                    f"got shape={actual_shape}, dtype={actual_dtype}"
+                )
+
+        return Qwen3MoeModelIOWeights(
+            embed_tokens=_move(
+                tensors.get_tensor("model.embed_tokens.weight"),
+                target_device,
+            ),
+            final_norm=_move(
+                tensors.get_tensor("model.norm.weight"),
+                target_device,
+            ),
+            lm_head=_move(
+                tensors.get_tensor("lm_head.weight"),
+                target_device,
+            ),
+        )
+
+
+def load_qwen3_moe_model_io_from_directory(
+    model_dir: str | Path,
+    device: str | torch.device = "cpu",
+) -> tuple[Qwen3MoeCheckpointSpec, Qwen3MoeModelIOWeights]:
+    model_dir = Path(model_dir)
+    spec = Qwen3MoeCheckpointSpec.from_json(model_dir / "config.json")
+    weights = load_qwen3_moe_model_io_weights(
+        model_dir / "model.safetensors",
+        spec,
+        device,
+    )
+    return spec, weights
+
+
 __all__ = [
     "load_qwen3_moe_layer_from_directory",
     "load_qwen3_moe_layer_weights",
+    "load_qwen3_moe_model_io_from_directory",
+    "load_qwen3_moe_model_io_weights",
 ]

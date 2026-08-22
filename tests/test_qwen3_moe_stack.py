@@ -10,6 +10,7 @@ from nanovllm.utils.qwen3_moe_checkpoint import Qwen3MoeCheckpointSpec
 def tiny_spec():
     return Qwen3MoeCheckpointSpec(
         hidden_size=4,
+        vocab_size=8,
         num_attention_heads=1,
         num_key_value_heads=1,
         head_dim=4,
