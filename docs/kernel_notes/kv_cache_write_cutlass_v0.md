@@ -86,7 +86,7 @@ OMP_NUM_THREADS=1 \
 hardware counters，因此这里不声称已由 DRAM/L2/warp-stall 指标正式确认
 launch-bound。
 
-下一步应把 V0 接到独立的 `kv_cache_write_backend="triton|cutlass"` 实验开关，
-默认保留 Triton；先跑 Attention 层和 CUDA graph 回归，再测 decode step P50 与
-TPOT。由于单层 decode 每步只节省约 0.015 ms，端到端收益取决于 Decoder 层数和
-CUDA graph 是否捕获该写入，不从 microbenchmark 直接外推百分比。
+V0 已接到独立的 `kv_cache_write_backend="triton|cutlass"` 实验开关，默认保留
+Triton，并通过 Attention 路由和 CUDA graph capture/replay。正式 backend A800 结果
+及当前端到端验证边界见 `kv_cache_write_backend_integration.md`。单层 decode 每步
+约节省 0.015 ms，但在获得兼容模型权重前不从 microbenchmark 外推端到端百分比。

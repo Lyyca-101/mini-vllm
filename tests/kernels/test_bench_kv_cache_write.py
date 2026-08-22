@@ -60,7 +60,7 @@ class KVCacheWriteBenchmarkTest(unittest.TestCase):
     def test_structured_result_contains_required_fields(self):
         result = build_result(
             case=KVCacheWriteCase(16, 256, 2),
-            phase="triton",
+            phase="cutlass_backend",
             warmup_iters=2,
             bench_iters=3,
             latencies_ms=[1.0, 2.0, 3.0],
@@ -73,7 +73,10 @@ class KVCacheWriteBenchmarkTest(unittest.TestCase):
             git_dirty=True,
         )
         self.assertTrue(REQUIRED_RESULT_FIELDS <= result.keys())
-        self.assertEqual(result["kernel_name"], "triton_paged_kv_cache_write")
+        self.assertEqual(
+            result["kernel_name"],
+            "nanovllm_kv_cache_write_cute_backend",
+        )
         self.assertEqual(result["shape"]["key_token_stride"], 512)
         self.assertEqual(result["shape"]["value_token_stride"], 5120)
         self.assertEqual(result["latency_avg_ms"], 2.0)

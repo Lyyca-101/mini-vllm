@@ -18,6 +18,7 @@ class Config:
     # which can be useful for debugging and profiling
     enforce_eager: bool = False
     decode_attention_backend: str = "flash"
+    kv_cache_write_backend: str = "triton"
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
     hf_config: AutoConfig | None = None
@@ -32,6 +33,10 @@ class Config:
         if self.decode_attention_backend not in ("flash", "cutlass"):
             raise ValueError(
                 "decode_attention_backend must be \"flash\" or \"cutlass\""
+            )
+        if self.kv_cache_write_backend not in ("triton", "cutlass"):
+            raise ValueError(
+                "kv_cache_write_backend must be \"triton\" or \"cutlass\""
             )
         if self.rms_norm_backend not in ("torch", "cutlass"):
             raise ValueError(

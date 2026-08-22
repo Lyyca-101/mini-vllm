@@ -8,6 +8,7 @@ from nanovllm.utils.context import get_context
 
 
 DECODE_ATTENTION_BACKENDS = ("flash", "cutlass")
+KV_CACHE_WRITE_BACKENDS = ("triton", "cutlass")
 
 
 def resolve_decode_attention_backend(
@@ -39,6 +40,32 @@ def resolve_decode_attention_backend(
         unsupported.append(f"block_size={block_size}")
     if unsupported:
         return "flash", ", ".join(unsupported)
+    return "cutlass", None
+
+
+def resolve_kv_cache_write_backend(
+    requested: str,
+    dtype: torch.dtype,
+    num_kv_heads: int,
+    head_dim: int,
+) -> tuple[str, str | None]:
+    if requested not in KV_CACHE_WRITE_BACKENDS:
+        raise ValueError(
+            f"kv_cache_write_backend must be one of "
+            f"{KV_CACHE_WRITE_BACKENDS}, got {requested!r}"
+        )
+    if requested == "triton":
+        return requested, None
+
+    unsupported = []
+    if dtype != torch.float16:
+        unsupported.append(f"dtype={dtype}")
+    if num_kv_heads != 4:
+        unsupported.append(f"local_num_kv_heads={num_kv_heads}")
+    if head_dim != 128:
+        unsupported.append(f"head_dim={head_dim}")
+    if unsupported:
+        return "triton", ", ".join(unsupported)
     return "cutlass", None
 
 
@@ -87,7 +114,7 @@ def store_kvcache_kernel(
     tl.store(v_cache_ptr + cache_offsets, value)
 
 
-def store_kvcache(key: torch.Tensor, value: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor, slot_mapping: torch.Tensor):
+def _triton_store_kvcache(key: torch.Tensor, value: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor, slot_mapping: torch.Tensor):
     N, num_heads, head_dim = key.shape
     D = num_heads * head_dim
     assert key.stride(-1) == 1 and value.stride(-1) == 1
@@ -95,6 +122,47 @@ def store_kvcache(key: torch.Tensor, value: torch.Tensor, k_cache: torch.Tensor,
     assert k_cache.stride(1) == D and v_cache.stride(1) == D
     assert slot_mapping.numel() == N
     store_kvcache_kernel[(N,)](key, key.stride(0), value, value.stride(0), k_cache, v_cache, slot_mapping, D)
+
+
+def _cutlass_store_kvcache(
+    key: torch.Tensor,
+    value: torch.Tensor,
+    k_cache: torch.Tensor,
+    v_cache: torch.Tensor,
+    slot_mapping: torch.Tensor,
+):
+    from kernels.attention.cutlass_kv_cache_write_loader import (
+        _launch_cutlass_kv_cache_write,
+    )
+
+    return _launch_cutlass_kv_cache_write(
+        key, value, k_cache, v_cache, slot_mapping
+    )
+
+
+def preload_cutlass_kv_cache_write():
+    from kernels.attention.cutlass_kv_cache_write_loader import _get_module
+
+    _get_module()
+
+
+def store_kvcache(
+    key: torch.Tensor,
+    value: torch.Tensor,
+    k_cache: torch.Tensor,
+    v_cache: torch.Tensor,
+    slot_mapping: torch.Tensor,
+    backend: str = "triton",
+):
+    if backend == "cutlass":
+        return _cutlass_store_kvcache(
+            key, value, k_cache, v_cache, slot_mapping
+        )
+    if backend == "triton":
+        return _triton_store_kvcache(
+            key, value, k_cache, v_cache, slot_mapping
+        )
+    raise RuntimeError(f"unknown KV cache write backend {backend!r}")
 
 
 class Attention(nn.Module):
@@ -112,6 +180,7 @@ class Attention(nn.Module):
         self.scale = scale
         self.num_kv_heads = num_kv_heads
         self.decode_attention_backend = "flash"
+        self.kv_cache_write_backend = "triton"
         self.k_cache = self.v_cache = torch.tensor([])
 
     def decode(self, q, k_cache, v_cache, context):
@@ -138,7 +207,14 @@ class Attention(nn.Module):
         context = get_context()
         k_cache, v_cache = self.k_cache, self.v_cache
         if k_cache.numel() and v_cache.numel():
-            store_kvcache(k, v, k_cache, v_cache, context.slot_mapping)
+            store_kvcache(
+                k,
+                v,
+                k_cache,
+                v_cache,
+                context.slot_mapping,
+                self.kv_cache_write_backend,
+            )
         if context.is_prefill:
             if context.block_tables is not None:    # prefix cache
                 k, v = k_cache, v_cache
@@ -161,3 +237,41 @@ class Attention(nn.Module):
         else:    # decode
             o = self.decode(q, k_cache, v_cache, context)
         return o
+
+
+def configure_kv_cache_write_backend(
+    model: nn.Module,
+    requested: str,
+    dtype: torch.dtype,
+) -> tuple[str, str | None]:
+    if requested not in KV_CACHE_WRITE_BACKENDS:
+        raise ValueError(
+            f"kv_cache_write_backend must be one of "
+            f"{KV_CACHE_WRITE_BACKENDS}, got {requested!r}"
+        )
+    attention_modules = [
+        module
+        for module in model.modules()
+        if isinstance(module, Attention)
+    ]
+    if requested == "triton":
+        for module in attention_modules:
+            module.kv_cache_write_backend = "triton"
+        return "triton", None
+    if not attention_modules:
+        return "triton", "model has no Attention modules"
+
+    reasons = []
+    for module in attention_modules:
+        _, reason = resolve_kv_cache_write_backend(
+            requested,
+            dtype,
+            module.num_kv_heads,
+            module.head_dim,
+        )
+        if reason is not None and reason not in reasons:
+            reasons.append(reason)
+    backend = "triton" if reasons else "cutlass"
+    for module in attention_modules:
+        module.kv_cache_write_backend = backend
+    return backend, "; ".join(reasons) if reasons else None

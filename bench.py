@@ -31,6 +31,7 @@ class BenchmarkConfig:
     max_model_len: int = 4096
     enforce_eager: bool = False
     decode_attention_backend: str = "flash"
+    kv_cache_write_backend: str = "triton"
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
     mixed_batch: bool = True
@@ -80,6 +81,9 @@ def make_config_echo(config: BenchmarkConfig) -> dict[str, Any]:
         "enforce_eager": config.enforce_eager,
         "decode_attention_backend_requested": (
             config.decode_attention_backend
+        ),
+        "kv_cache_write_backend_requested": (
+            config.kv_cache_write_backend
         ),
         "rms_norm_backend_requested": (
             config.rms_norm_backend
@@ -258,6 +262,7 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             enforce_eager=config.enforce_eager,
             max_model_len=config.max_model_len,
             decode_attention_backend=config.decode_attention_backend,
+            kv_cache_write_backend=config.kv_cache_write_backend,
             rms_norm_backend=config.rms_norm_backend,
             qk_norm_rope_backend=config.qk_norm_rope_backend,
         )
@@ -392,6 +397,11 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             "decode_attention_backend",
             config.decode_attention_backend,
         )
+        config_echo["kv_cache_write_backend_effective"] = getattr(
+            llm.model_runner,
+            "kv_cache_write_backend",
+            config.kv_cache_write_backend,
+        )
         config_echo["rms_norm_backend_effective"] = getattr(
             llm.model_runner,
             "rms_norm_backend",
@@ -511,6 +521,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--decode-attention-backend",
         choices=("flash", "cutlass"),
         default="flash",
+    )
+    parser.add_argument(
+        "--kv-cache-write-backend",
+        choices=("triton", "cutlass"),
+        default="triton",
     )
     parser.add_argument(
         "--rms-norm-backend",

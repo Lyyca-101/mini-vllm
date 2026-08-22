@@ -15,6 +15,8 @@ from nanovllm.models.llama import LlamaForCausalLM
 from nanovllm.layers.sampler import Sampler
 from nanovllm.layers.attention import (
     Attention,
+    configure_kv_cache_write_backend,
+    preload_cutlass_kv_cache_write,
     resolve_decode_attention_backend,
 )
 from nanovllm.layers.layernorm import configure_rms_norm_backend
@@ -71,6 +73,24 @@ class ModelRunner:
                 stacklevel=2,
             )
         self.model = MODEL_REGISTRY[model_type](hf_config)
+        self.kv_cache_write_backend_requested = (
+            config.kv_cache_write_backend
+        )
+        self.kv_cache_write_backend, fallback_reason = (
+            configure_kv_cache_write_backend(
+                self.model,
+                config.kv_cache_write_backend,
+                hf_config.torch_dtype,
+            )
+        )
+        if fallback_reason is not None and rank == 0:
+            warnings.warn(
+                "CuTe KV cache write is unsupported for "
+                f"{fallback_reason}; falling back to Triton.",
+                stacklevel=2,
+            )
+        if self.kv_cache_write_backend == "cutlass":
+            preload_cutlass_kv_cache_write()
         self.rms_norm_backend_requested = config.rms_norm_backend
         self.rms_norm_backend, fallback_reason = (
             configure_rms_norm_backend(

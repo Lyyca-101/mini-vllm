@@ -40,11 +40,13 @@ PHASE_KERNEL_NAMES = {
     "pytorch": "pytorch_paged_kv_cache_write",
     "triton": "triton_paged_kv_cache_write",
     "cutlass": "cute_paged_kv_cache_write_fp16_v0",
+    "cutlass_backend": "nanovllm_kv_cache_write_cute_backend",
 }
 PHASE_IMPLEMENTATIONS = {
     "pytorch": "torch_advanced_index_assignment",
     "triton": "nanovllm_triton_store_kvcache",
     "cutlass": "cute_cuda_vectorized_128bit",
+    "cutlass_backend": "nanovllm_cute_backend",
 }
 REQUIRED_RESULT_FIELDS = {
     "kernel_name",
@@ -331,10 +333,21 @@ def run_benchmarks(args):
                     slot_mapping,
                 )
 
+            def cutlass_backend_path():
+                store_kvcache(
+                    key,
+                    value,
+                    *phase_caches["cutlass_backend"],
+                    slot_mapping,
+                    backend="cutlass",
+                )
+                return phase_caches["cutlass_backend"]
+
             functions = {
                 "pytorch": pytorch_path,
                 "triton": triton_path,
                 "cutlass": cutlass_path,
+                "cutlass_backend": cutlass_backend_path,
             }
             for phase in args.phases:
                 actual_key_cache, actual_value_cache = functions[phase]()

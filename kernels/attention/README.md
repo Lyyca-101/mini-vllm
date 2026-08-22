@@ -24,6 +24,11 @@ V0 仅在 FP16、无 QKV bias、本地 `Hq=32,Hkv=4,D=128` 时启用；否则模
 回退到 torch。接入与 A800 结果见
 `docs/kernel_notes/qk_norm_rope_backend_integration.md`。
 
+KV 写入实验开关为 `kv_cache_write_backend="triton|cutlass"`，默认 `triton`。
+CuTe V0 仅支持 FP16、本地 `Hkv=4,D=128`，其他 contract 整模型回退 Triton。
+ModelRunner 在 CUDA graph capture 前预加载 extension；接入、graph replay 与 A800
+结果见 `docs/kernel_notes/kv_cache_write_backend_integration.md`。
+
 输入契约：
 
 ~~~text
