@@ -14,6 +14,7 @@ from nanovllm.models.qwen3_moe import (
     Qwen3MoeLayerWeights,
     Qwen3MoeModelIOWeights,
 )
+from nanovllm.models.qwen3_moe_layer import Qwen3MoeLayerBackend
 from nanovllm.utils.qwen3_moe_checkpoint import (
     Qwen3MoeCheckpointSpec,
     read_layer_tensor_metadata,
@@ -228,9 +229,50 @@ def load_qwen3_moe_model_io_from_directory(
     return spec, weights
 
 
+def load_qwen3_moe_resident_model(
+    model_dir: str | Path,
+    backend: Qwen3MoeLayerBackend,
+    device: str | torch.device = "cpu",
+):
+    """Load all target-checkpoint weights into a resident TP=1 module."""
+    from nanovllm.models.qwen3_moe_resident import (
+        Qwen3MoeResidentForCausalLM,
+    )
+
+    model_dir = Path(model_dir)
+    spec = Qwen3MoeCheckpointSpec.from_json(model_dir / "config.json")
+    spec.validate_supported_layout()
+    model_file = model_dir / "model.safetensors"
+    model_io = load_qwen3_moe_model_io_weights(
+        model_file,
+        spec,
+        device,
+    )
+
+    def layer_weights():
+        for layer_index in range(spec.num_hidden_layers):
+            yield load_qwen3_moe_layer_weights(
+                model_file,
+                spec,
+                layer_index,
+                device,
+            )
+
+    model = Qwen3MoeResidentForCausalLM(
+        spec,
+        model_io,
+        layer_weights(),
+        backend,
+    )
+    model.to(device=torch.device(device))
+    model.eval()
+    return spec, model
+
+
 __all__ = [
     "load_qwen3_moe_layer_from_directory",
     "load_qwen3_moe_layer_weights",
     "load_qwen3_moe_model_io_from_directory",
     "load_qwen3_moe_model_io_weights",
+    "load_qwen3_moe_resident_model",
 ]
