@@ -1,0 +1,159 @@
+{
+  "device": "cuda:0",
+  "implementation": "qwen3_moe_layer_reference",
+  "layer_index": 0,
+  "model_dir": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+  "schema_version": 1,
+  "seed": 20260920,
+  "shape": {
+    "head_dim": 128,
+    "hidden_size": 2048,
+    "moe_intermediate_size": 768,
+    "num_attention_heads": 32,
+    "num_experts": 128,
+    "num_key_value_heads": 4,
+    "top_k": 8
+  },
+  "stage_out": "docs/kernel_notes/results/qwen3_moe_layer0_reference_t1.pt",
+  "stages": {
+    "attention.context": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        32,
+        128
+      ]
+    },
+    "attention.key": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        4,
+        128
+      ]
+    },
+    "attention.output": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        2048
+      ]
+    },
+    "attention.query": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        32,
+        128
+      ]
+    },
+    "attention.value": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        4,
+        128
+      ]
+    },
+    "block.output": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        2048
+      ]
+    },
+    "input.hidden_states": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        2048
+      ]
+    },
+    "input.positions": {
+      "dtype": "int64",
+      "finite": null,
+      "shape": [
+        1
+      ]
+    },
+    "moe.expert_ids": {
+      "dtype": "int64",
+      "finite": null,
+      "shape": [
+        1,
+        8
+      ]
+    },
+    "moe.expert_offsets": {
+      "dtype": "int64",
+      "finite": null,
+      "shape": [
+        129
+      ]
+    },
+    "moe.expert_outputs": {
+      "dtype": "float32",
+      "finite": true,
+      "shape": [
+        8,
+        2048
+      ]
+    },
+    "moe.output": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        2048
+      ]
+    },
+    "moe.router_logits": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        128
+      ]
+    },
+    "moe.router_weights": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        8
+      ]
+    },
+    "norm.input_normalized": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        2048
+      ]
+    },
+    "norm.post_attention_normalized": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        2048
+      ]
+    },
+    "residual.attention": {
+      "dtype": "float16",
+      "finite": true,
+      "shape": [
+        1,
+        2048
+      ]
+    }
+  },
+  "tokens": 1
+}

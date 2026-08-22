@@ -1,0 +1,157 @@
+"""CUTLASS-backed stages for one experimental Qwen3-MoE decoder layer."""
+
+from __future__ import annotations
+
+import torch
+
+from kernels.attention.cutlass_qk_norm_rope_loader import (
+    cutlass_qk_norm_rope,
+)
+from kernels.moe.cutlass_grouped_w4a16_loader import (
+    cutlass_grouped_w4a16_expert,
+)
+from kernels.moe.cutlass_moe_combine_loader import cutlass_moe_combine
+from kernels.moe.cutlass_moe_dispatch_loader import cutlass_moe_dispatch
+from kernels.moe.cutlass_moe_router_loader import cutlass_moe_router
+from kernels.norm.cutlass_rms_norm_loader import (
+    cutlass_add_rms_norm,
+    cutlass_rms_norm,
+)
+from kernels.quant_gemm.cutlass_loader import w4a16_gptq_cutlass
+from nanovllm.models.qwen3_moe import (
+    GPTQLinearWeights,
+    Qwen3MoeAttentionWeights,
+    Qwen3MoeGroupedExpertWeights,
+)
+from nanovllm.models.qwen3_moe_attention import (
+    causal_gqa_attention_reference,
+)
+from nanovllm.models.qwen3_moe_layer import (
+    Qwen3MoeAttentionStageOutputs,
+    Qwen3MoeStageOutputs,
+)
+from nanovllm.utils.qwen3_moe_checkpoint import Qwen3MoeCheckpointSpec
+
+
+def _linear(
+    x: torch.Tensor,
+    weights: GPTQLinearWeights,
+) -> torch.Tensor:
+    return w4a16_gptq_cutlass(x, *weights.as_tuple()).to(x.dtype)
+
+
+def _validate_target_spec(spec: Qwen3MoeCheckpointSpec):
+    actual = (
+        spec.hidden_size,
+        spec.num_attention_heads,
+        spec.num_key_value_heads,
+        spec.head_dim,
+        spec.num_experts,
+        spec.num_experts_per_tok,
+        spec.moe_intermediate_size,
+    )
+    expected = (2048, 32, 4, 128, 128, 8, 768)
+    if actual != expected:
+        raise ValueError(
+            "Qwen3-MoE CUTLASS backend requires "
+            "H=2048, Hq=32, Hkv=4, D=128, E=128, top_k=8, I=768"
+        )
+
+
+class Qwen3MoeCutlassBackend:
+    """Compose existing CUTLASS kernels behind the layer backend protocol.
+
+    The attention core remains the shared PyTorch causal-GQA reference because
+    the existing custom attention kernel is decode-only and requires paged KV
+    cache inputs. All surrounding projections, Q/K normalization and RoPE,
+    norms, routing, dispatch, expert compute, and combine use CUDA extensions.
+    """
+
+    def rms_norm(self, x, weight, eps):
+        return cutlass_rms_norm(x.contiguous(), weight, eps)
+
+    def add_rms_norm(self, branch, residual, weight, eps):
+        return cutlass_add_rms_norm(
+            branch.contiguous(),
+            residual.contiguous(),
+            weight,
+            eps,
+        )
+
+    def attention(
+        self,
+        hidden_states: torch.Tensor,
+        positions: torch.Tensor,
+        cos_sin_cache: torch.Tensor,
+        weights: Qwen3MoeAttentionWeights,
+        spec: Qwen3MoeCheckpointSpec,
+        eps: float,
+    ) -> Qwen3MoeAttentionStageOutputs:
+        _validate_target_spec(spec)
+        tokens = hidden_states.shape[0]
+        query = _linear(hidden_states, weights.q_proj).view(
+            tokens, spec.num_attention_heads, spec.head_dim
+        )
+        key = _linear(hidden_states, weights.k_proj).view(
+            tokens, spec.num_key_value_heads, spec.head_dim
+        )
+        value = _linear(hidden_states, weights.v_proj).view(
+            tokens, spec.num_key_value_heads, spec.head_dim
+        )
+        query, key = cutlass_qk_norm_rope(
+            query,
+            key,
+            weights.q_norm,
+            weights.k_norm,
+            positions,
+            cos_sin_cache,
+            eps,
+        )
+        context = causal_gqa_attention_reference(query, key, value)
+        output = _linear(context.flatten(1), weights.o_proj)
+        return Qwen3MoeAttentionStageOutputs(
+            query=query,
+            key=key,
+            value=value,
+            context=context,
+            output=output,
+        )
+
+    def moe(
+        self,
+        hidden_states: torch.Tensor,
+        router_weight: torch.Tensor,
+        weights: Qwen3MoeGroupedExpertWeights,
+        spec: Qwen3MoeCheckpointSpec,
+    ) -> Qwen3MoeStageOutputs:
+        _validate_target_spec(spec)
+        router = cutlass_moe_router(hidden_states, router_weight)
+        dispatched = cutlass_moe_dispatch(
+            hidden_states,
+            router.expert_ids,
+            router.router_weights,
+            spec.num_experts,
+        )
+        expert_outputs = cutlass_grouped_w4a16_expert(
+            dispatched.hidden_states,
+            weights.gate_proj.as_tuple(),
+            weights.up_proj.as_tuple(),
+            weights.down_proj.as_tuple(),
+            dispatched.expert_offsets,
+        )
+        output = cutlass_moe_combine(
+            expert_outputs.to(hidden_states.dtype),
+            dispatched.route_positions,
+            router.router_weights.float(),
+        )
+        return Qwen3MoeStageOutputs(
+            router_logits=router.router_logits,
+            router_weights=router.router_weights,
+            expert_ids=router.expert_ids,
+            expert_offsets=dispatched.expert_offsets,
+            expert_outputs=expert_outputs,
+            output=output,
+        )
+
+
+__all__ = ["Qwen3MoeCutlassBackend"]

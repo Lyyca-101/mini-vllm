@@ -1,0 +1,165 @@
+{
+  "atol": 0.2,
+  "attention_core": "pytorch_causal_gqa_prefill",
+  "candidate": "qwen3_moe_layer_cutlass_composed_v0",
+  "device": "NVIDIA A800 80GB PCIe",
+  "expert_ids_equal": true,
+  "expert_offsets_equal": true,
+  "layer_index": 0,
+  "model_dir": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+  "passed": true,
+  "reference": "qwen3_moe_layer_reference",
+  "rtol": 0.1,
+  "schema_version": 1,
+  "seed": 20260920,
+  "stages": {
+    "attention.context": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 1.6689300537109375e-05,
+      "mean_abs_error": 1.0427429515402764e-06,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        32,
+        128
+      ]
+    },
+    "attention.key": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 0.03125,
+      "mean_abs_error": 0.00025181943783536553,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        4,
+        128
+      ]
+    },
+    "attention.output": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 0.0001220703125,
+      "mean_abs_error": 2.707114617805928e-06,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        2048
+      ]
+    },
+    "attention.query": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 0.015625,
+      "mean_abs_error": 0.00020633060194086283,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        32,
+        128
+      ]
+    },
+    "attention.value": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 1.52587890625e-05,
+      "mean_abs_error": 6.28206180408597e-07,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        4,
+        128
+      ]
+    },
+    "block.output": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 0.001953125,
+      "mean_abs_error": 5.1662500482052565e-06,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        2048
+      ]
+    },
+    "moe.expert_outputs": {
+      "allclose": true,
+      "candidate_dtype": "float32",
+      "max_abs_error": 8.556246757507324e-05,
+      "mean_abs_error": 4.410477231431287e-06,
+      "reference_dtype": "float32",
+      "shape": [
+        64,
+        2048
+      ]
+    },
+    "moe.output": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 6.103515625e-05,
+      "mean_abs_error": 2.083121216855943e-06,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        2048
+      ]
+    },
+    "moe.router_logits": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 0.0009765625,
+      "mean_abs_error": 1.5136552974581718e-05,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        128
+      ]
+    },
+    "moe.router_weights": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 6.103515625e-05,
+      "mean_abs_error": 2.86102294921875e-06,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        8
+      ]
+    },
+    "norm.input_normalized": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 0.0,
+      "mean_abs_error": 0.0,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        2048
+      ]
+    },
+    "norm.post_attention_normalized": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 0.00048828125,
+      "mean_abs_error": 5.850415618624538e-07,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        2048
+      ]
+    },
+    "residual.attention": {
+      "allclose": true,
+      "candidate_dtype": "float16",
+      "max_abs_error": 0.001953125,
+      "mean_abs_error": 2.9664370231330395e-06,
+      "reference_dtype": "float16",
+      "shape": [
+        8,
+        2048
+      ]
+    }
+  },
+  "tokens": 8
+}

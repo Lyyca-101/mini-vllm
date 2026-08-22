@@ -1,0 +1,162 @@
+"""Minimal SafeTensors loader for one Qwen3-MoE GPTQ decoder layer."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import torch
+from safetensors import safe_open
+
+from nanovllm.models.qwen3_moe import (
+    GPTQLinearWeights,
+    Qwen3MoeAttentionWeights,
+    Qwen3MoeGroupedExpertWeights,
+    Qwen3MoeLayerWeights,
+)
+from nanovllm.utils.qwen3_moe_checkpoint import (
+    Qwen3MoeCheckpointSpec,
+    read_layer_tensor_metadata,
+    validate_layer_tensor_metadata,
+)
+
+
+def _move(tensor: torch.Tensor, device: torch.device) -> torch.Tensor:
+    return tensor.to(device=device).contiguous()
+
+
+def _load_projection(
+    tensors,
+    prefix: str,
+    device: torch.device,
+) -> GPTQLinearWeights:
+    return GPTQLinearWeights(
+        qweight=_move(tensors.get_tensor(f"{prefix}.qweight"), device),
+        qzeros=_move(tensors.get_tensor(f"{prefix}.qzeros"), device),
+        scales=_move(tensors.get_tensor(f"{prefix}.scales"), device),
+        g_idx=_move(tensors.get_tensor(f"{prefix}.g_idx"), device),
+    )
+
+
+def _load_grouped_projection(
+    tensors,
+    expert_prefixes: list[str],
+    projection: str,
+    device: torch.device,
+) -> GPTQLinearWeights:
+    def stack_field(field: str):
+        values = [
+            tensors.get_tensor(f"{prefix}.{projection}.{field}")
+            for prefix in expert_prefixes
+        ]
+        return _move(torch.stack(values, dim=0), device)
+
+    return GPTQLinearWeights(
+        qweight=stack_field("qweight"),
+        qzeros=stack_field("qzeros"),
+        scales=stack_field("scales"),
+        g_idx=stack_field("g_idx"),
+    )
+
+
+def load_qwen3_moe_layer_weights(
+    model_file: str | Path,
+    spec: Qwen3MoeCheckpointSpec,
+    layer_index: int,
+    device: str | torch.device = "cpu",
+) -> Qwen3MoeLayerWeights:
+    """Validate and load exactly one decoder layer into grouped structures."""
+    model_file = Path(model_file)
+    if not model_file.is_file():
+        raise FileNotFoundError(f"SafeTensors model not found: {model_file}")
+    spec.validate_supported_layout()
+    actual = read_layer_tensor_metadata(model_file, layer_index)
+    report = validate_layer_tensor_metadata(spec, layer_index, actual)
+    if not report.ok:
+        raise ValueError(
+            "checkpoint layer manifest mismatch: "
+            f"missing={len(report.missing)}, "
+            f"unexpected={len(report.unexpected)}, "
+            f"mismatched={len(report.mismatched)}"
+        )
+
+    target_device = torch.device(device)
+    layer = f"model.layers.{layer_index}"
+    expert_prefixes = [
+        f"{layer}.mlp.experts.{expert_index}"
+        for expert_index in range(spec.num_experts)
+    ]
+    with safe_open(str(model_file), framework="pt", device="cpu") as tensors:
+        attention_prefix = f"{layer}.self_attn"
+        attention = Qwen3MoeAttentionWeights(
+            q_proj=_load_projection(
+                tensors, f"{attention_prefix}.q_proj", target_device
+            ),
+            k_proj=_load_projection(
+                tensors, f"{attention_prefix}.k_proj", target_device
+            ),
+            v_proj=_load_projection(
+                tensors, f"{attention_prefix}.v_proj", target_device
+            ),
+            o_proj=_load_projection(
+                tensors, f"{attention_prefix}.o_proj", target_device
+            ),
+            q_norm=_move(
+                tensors.get_tensor(f"{attention_prefix}.q_norm.weight"),
+                target_device,
+            ),
+            k_norm=_move(
+                tensors.get_tensor(f"{attention_prefix}.k_norm.weight"),
+                target_device,
+            ),
+        )
+        experts = Qwen3MoeGroupedExpertWeights(
+            gate_proj=_load_grouped_projection(
+                tensors, expert_prefixes, "gate_proj", target_device
+            ),
+            up_proj=_load_grouped_projection(
+                tensors, expert_prefixes, "up_proj", target_device
+            ),
+            down_proj=_load_grouped_projection(
+                tensors, expert_prefixes, "down_proj", target_device
+            ),
+        )
+        return Qwen3MoeLayerWeights(
+            input_layernorm=_move(
+                tensors.get_tensor(f"{layer}.input_layernorm.weight"),
+                target_device,
+            ),
+            attention=attention,
+            post_attention_layernorm=_move(
+                tensors.get_tensor(
+                    f"{layer}.post_attention_layernorm.weight"
+                ),
+                target_device,
+            ),
+            router=_move(
+                tensors.get_tensor(f"{layer}.mlp.gate.weight"),
+                target_device,
+            ),
+            experts=experts,
+        )
+
+
+def load_qwen3_moe_layer_from_directory(
+    model_dir: str | Path,
+    layer_index: int,
+    device: str | torch.device = "cpu",
+) -> tuple[Qwen3MoeCheckpointSpec, Qwen3MoeLayerWeights]:
+    model_dir = Path(model_dir)
+    spec = Qwen3MoeCheckpointSpec.from_json(model_dir / "config.json")
+    weights = load_qwen3_moe_layer_weights(
+        model_dir / "model.safetensors",
+        spec,
+        layer_index,
+        device,
+    )
+    return spec, weights
+
+
+__all__ = [
+    "load_qwen3_moe_layer_from_directory",
+    "load_qwen3_moe_layer_weights",
+]
