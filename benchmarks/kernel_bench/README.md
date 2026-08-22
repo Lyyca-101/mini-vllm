@@ -1,5 +1,26 @@
 # Kernel Microbenchmarks
 
+## Paged KV cache write
+
+`bench_kv_cache_write.py` 固定 Qwen3 的 FP16 `Hkv=4,D=128`，使用连续 key、
+QKV split stride 5120 的 value、随机唯一 slot 和 block size 256。它比较
+PyTorch advanced-index reference、当前 Triton kernel 与 64-thread、128-bit
+vectorized CuTe V0。
+
+```bash
+CUTLASS_HOME=/root/CUTLASS \
+TORCH_CUDA_ARCH_LIST=8.0 \
+OMP_NUM_THREADS=1 \
+/root/miniconda3/bin/python -B \
+  benchmarks/kernel_bench/bench_kv_cache_write.py \
+  --phase triton cutlass \
+  --warmup-iters 50 --bench-iters 200 \
+  --json-out docs/kernel_notes/results/kv_cache_write_cutlass_v0_a800.json
+```
+
+A800 correctness、baseline 和 CuTe V0 结果见
+`docs/kernel_notes/kv_cache_write_cutlass_v0.md`。
+
 ## Q/K RMSNorm + RoPE
 
 `bench_qk_norm_rope.py` 固定 Qwen3 的 `Hq=32,Hkv=4,D=128`，并从宽度为

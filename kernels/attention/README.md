@@ -9,6 +9,8 @@
 - qk_norm_rope_reference：Qwen3 Q/K RMSNorm + rotate-half RoPE correctness
   reference，支持真实 QKV split 的非连续 view。
 - cutlass_qk_norm_rope：Qwen3 FP16 融合 Q/K RMSNorm + RoPE CuTe V0。
+- kv_cache_write_reference：paged K/V cache 原地写入 correctness reference。
+- cutlass_kv_cache_write：Qwen3 FP16、128-bit vectorized CuTe V0。
 
 融合 V0 固定 `Hq=32,Hkv=4,D=128`。输入 Q/K 为 `[T,H,D]`，每个 head
 内部必须连续，但 token stride 可以来自原始宽度 5120 的 QKV projection split；
