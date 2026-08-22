@@ -3,6 +3,7 @@ from .cutlass_grouped_w4a16_loader import (
     cutlass_grouped_w4a16,
     cutlass_grouped_w4a16_down,
     cutlass_grouped_w4a16_expert,
+    cutlass_grouped_w4a16_gate_up_swiglu,
     cutlass_grouped_w4a16_indexed,
     cutlass_moe_swiglu,
 )
@@ -56,6 +57,7 @@ __all__ = [
     "cutlass_grouped_w4a16",
     "cutlass_grouped_w4a16_down",
     "cutlass_grouped_w4a16_expert",
+    "cutlass_grouped_w4a16_gate_up_swiglu",
     "cutlass_grouped_w4a16_indexed",
     "cutlass_moe_swiglu",
     "cutlass_moe_combine",

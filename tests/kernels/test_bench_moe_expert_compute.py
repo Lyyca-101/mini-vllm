@@ -65,7 +65,20 @@ class MoeExpertComputeBenchmarkTest(unittest.TestCase):
         assignments = 1024
         down = phase_flops("down", assignments)
         self.assertEqual(phase_flops("gate_up", assignments), 2 * down)
+        self.assertEqual(
+            phase_flops("gate_up_swiglu", assignments),
+            2 * down,
+        )
+        self.assertEqual(
+            phase_flops("fused_gate_up_swiglu", assignments),
+            2 * down,
+        )
+        self.assertEqual(
+            phase_flops("staged_gate_up_swiglu", assignments),
+            2 * down,
+        )
         self.assertEqual(phase_flops("full", assignments), 3 * down)
+        self.assertEqual(phase_flops("fused_full", assignments), 3 * down)
         self.assertEqual(
             phase_flops("per_expert_full", assignments),
             3 * down,
@@ -93,7 +106,7 @@ class MoeExpertComputeBenchmarkTest(unittest.TestCase):
         self.assertTrue(REQUIRED_RESULT_FIELDS <= result.keys())
         self.assertEqual(
             result["kernel_name"],
-            "cutlass_moe_grouped_w4a16_expert_v0",
+            "cutlass_moe_grouped_w4a16_expert_v1",
         )
         self.assertEqual(result["shape"]["assignments"], 4096)
         self.assertEqual(result["shape"]["H"], 2048)

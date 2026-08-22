@@ -28,6 +28,9 @@ from kernels.moe.cutlass_grouped_w4a16_loader import (
     _launch_cutlass_grouped_w4a16,
     _launch_cutlass_grouped_w4a16_down,
     _launch_cutlass_grouped_w4a16_expert,
+    _launch_cutlass_grouped_w4a16_expert_fused,
+    _launch_cutlass_grouped_w4a16_gate_up_swiglu,
+    _launch_cutlass_grouped_w4a16_gate_up_swiglu_staged,
     _launch_cutlass_moe_swiglu,
 )
 from kernels.moe.grouped_w4a16_reference import (
@@ -49,16 +52,24 @@ from kernels.quant_gemm.cutlass_loader import (
 PHASES = (
     "per_expert_full",
     "gate_up",
+    "gate_up_swiglu",
+    "fused_gate_up_swiglu",
+    "staged_gate_up_swiglu",
     "swiglu",
     "down",
     "full",
+    "fused_full",
 )
 KERNEL_NAMES = {
     "per_expert_full": "cutlass_per_expert_w4a16_mlp_v0",
     "gate_up": "cutlass_moe_grouped_w4a16_gate_up_v3",
+    "gate_up_swiglu": "cutlass_moe_gate_up_swiglu_unfused_v0",
+    "fused_gate_up_swiglu": "cutlass_moe_gate_up_swiglu_fused_v0",
+    "staged_gate_up_swiglu": "cutlass_moe_gate_up_swiglu_staged_v1",
     "swiglu": "cuda_moe_swiglu_fp32_to_fp16_v0",
     "down": "cutlass_moe_grouped_w4a16_down_v1",
     "full": "cutlass_moe_grouped_w4a16_expert_v1",
+    "fused_full": "cutlass_moe_grouped_w4a16_expert_fused_v0",
 }
 REQUIRED_RESULT_FIELDS = {
     "kernel_name",
@@ -180,11 +191,14 @@ def phase_flops(phase, assignments):
         * QWEN3_MOE_HIDDEN_SIZE
         * QWEN3_MOE_INTERMEDIATE_SIZE
     )
-    if phase == "gate_up":
+    if phase in (
+        "gate_up", "gate_up_swiglu", "fused_gate_up_swiglu",
+        "staged_gate_up_swiglu"
+    ):
         return 2.0 * projection_flops
     if phase == "down":
         return projection_flops
-    if phase in ("per_expert_full", "full"):
+    if phase in ("per_expert_full", "full", "fused_full"):
         return 3.0 * projection_flops
     return None
 
@@ -261,6 +275,21 @@ def build_result(
             f"benchmark result is missing fields: {sorted(missing)}"
         )
     return result
+
+
+def grouped_gate_up_swiglu(
+    hidden_states,
+    gate_weights,
+    up_weights,
+    expert_offsets,
+):
+    gate = _launch_cutlass_grouped_w4a16(
+        hidden_states, *gate_weights, expert_offsets
+    )
+    up = _launch_cutlass_grouped_w4a16(
+        hidden_states, *up_weights, expert_offsets
+    )
+    return _launch_cutlass_moe_swiglu(gate, up)
 
 
 def per_expert_full(
@@ -394,6 +423,31 @@ def run_benchmarks(args):
                 down_weights,
                 int_offsets,
             )
+            fused_intermediate_actual = (
+                _launch_cutlass_grouped_w4a16_gate_up_swiglu(
+                    hidden_states,
+                    gate_weights,
+                    up_weights,
+                    int_offsets,
+                )
+            )
+            staged_intermediate_actual = (
+                _launch_cutlass_grouped_w4a16_gate_up_swiglu_staged(
+                    hidden_states,
+                    gate_weights,
+                    up_weights,
+                    int_offsets,
+                )
+            )
+            fused_full_actual = (
+                _launch_cutlass_grouped_w4a16_expert_fused(
+                    hidden_states,
+                    gate_weights,
+                    up_weights,
+                    down_weights,
+                    int_offsets,
+                )
+            )
             per_expert_actual = per_expert_full(
                 hidden_states,
                 gate_weights,
@@ -414,20 +468,39 @@ def run_benchmarks(args):
                     max(gate_error[0], up_error[0]),
                     (gate_error[1] + up_error[1]) / 2.0,
                 ),
+                "gate_up_swiglu": error_stats(
+                    intermediate_actual,
+                    swiglu_expected,
+                ),
+                "fused_gate_up_swiglu": error_stats(
+                    fused_intermediate_actual,
+                    swiglu_expected,
+                ),
+                "staged_gate_up_swiglu": error_stats(
+                    staged_intermediate_actual,
+                    swiglu_expected,
+                ),
                 "swiglu": error_stats(
                     intermediate_actual,
                     swiglu_expected,
                 ),
                 "down": error_stats(down_actual, down_expected),
                 "full": error_stats(full_actual, expected),
+                "fused_full": error_stats(
+                    fused_full_actual,
+                    expected,
+                ),
             }
             for actual, oracle in (
                 (gate_actual, gate_expected),
                 (up_actual, up_expected),
                 (intermediate_actual, swiglu_expected),
+                (fused_intermediate_actual, swiglu_expected),
+                (staged_intermediate_actual, swiglu_expected),
                 (down_actual, down_expected),
                 (per_expert_actual, expected),
                 (full_actual, expected),
+                (fused_full_actual, expected),
             ):
                 torch.testing.assert_close(
                     actual,
@@ -456,6 +529,28 @@ def run_benchmarks(args):
                         int_offsets,
                     ),
                 ),
+                "gate_up_swiglu": lambda: grouped_gate_up_swiglu(
+                    hidden_states,
+                    gate_weights,
+                    up_weights,
+                    int_offsets,
+                ),
+                "fused_gate_up_swiglu": lambda: (
+                    _launch_cutlass_grouped_w4a16_gate_up_swiglu(
+                        hidden_states,
+                        gate_weights,
+                        up_weights,
+                        int_offsets,
+                    )
+                ),
+                "staged_gate_up_swiglu": lambda: (
+                    _launch_cutlass_grouped_w4a16_gate_up_swiglu_staged(
+                        hidden_states,
+                        gate_weights,
+                        up_weights,
+                        int_offsets,
+                    )
+                ),
                 "swiglu": lambda: _launch_cutlass_moe_swiglu(
                     gate_actual,
                     up_actual,
@@ -471,6 +566,15 @@ def run_benchmarks(args):
                     up_weights,
                     down_weights,
                     int_offsets,
+                ),
+                "fused_full": lambda: (
+                    _launch_cutlass_grouped_w4a16_expert_fused(
+                        hidden_states,
+                        gate_weights,
+                        up_weights,
+                        down_weights,
+                        int_offsets,
+                    )
                 ),
             }
 
@@ -507,7 +611,9 @@ def run_benchmarks(args):
             del gate_expected, up_expected, swiglu_expected
             del down_expected, expected
             del gate_actual, up_actual, intermediate_actual, down_actual
-            del full_actual, per_expert_actual, counts, active_counts
+            del full_actual, fused_intermediate_actual
+            del staged_intermediate_actual
+            del fused_full_actual, per_expert_actual, counts, active_counts
             torch.cuda.empty_cache()
     return results
 

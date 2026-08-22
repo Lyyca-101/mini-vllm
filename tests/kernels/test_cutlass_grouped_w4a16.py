@@ -11,6 +11,7 @@ from kernels.moe import (
     cutlass_grouped_w4a16_indexed,
     cutlass_grouped_w4a16_down,
     cutlass_grouped_w4a16_expert,
+    cutlass_grouped_w4a16_gate_up_swiglu,
     cutlass_moe_dispatch,
     cutlass_moe_indexed_dispatch,
     cutlass_moe_swiglu,
@@ -248,6 +249,59 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
             expected,
             rtol=2e-2,
             atol=2e-2,
+        )
+
+    def test_fused_gate_up_swiglu_matches_unfused_boundary_case(self):
+        gate_weights = self._make_weights(20260914)
+        up_weights = self._make_weights(20260915)
+        counts = torch.zeros(QWEN3_MOE_EXPERTS, dtype=torch.int32)
+        counts[3] = 65
+        counts[100] = 3
+        expert_offsets = torch.zeros(
+            QWEN3_MOE_EXPERTS + 1,
+            dtype=torch.int32,
+            device="cuda",
+        )
+        expert_offsets[1:] = counts.cumsum(0).cuda()
+        hidden_states = torch.randn(
+            (68, QWEN3_MOE_HIDDEN_SIZE),
+            dtype=torch.float16,
+            device="cuda",
+            generator=torch.Generator(device="cuda").manual_seed(20260916),
+        )
+        hidden_states.mul_(0.25)
+
+        gate = cutlass_grouped_w4a16(
+            hidden_states,
+            *gate_weights,
+            expert_offsets,
+        )
+        up = cutlass_grouped_w4a16(
+            hidden_states,
+            *up_weights,
+            expert_offsets,
+        )
+        expected = cutlass_moe_swiglu(gate, up)
+        actual = cutlass_grouped_w4a16_gate_up_swiglu(
+            hidden_states,
+            gate_weights,
+            up_weights,
+            expert_offsets,
+        )
+        torch.cuda.synchronize()
+        error = (actual.float() - expected.float()).abs()
+        print(
+            "fused gate/up SwiGLU sparse experts with M_e=65: "
+            f"max_error={error.max().item():.6f}, "
+            f"mean_error={error.mean().item():.6f}"
+        )
+        self.assertEqual(actual.shape, expected.shape)
+        self.assertEqual(actual.dtype, torch.float16)
+        torch.testing.assert_close(
+            actual,
+            expected,
+            rtol=2e-3,
+            atol=2e-3,
         )
 
     def test_full_expert_compute_matches_reference(self):

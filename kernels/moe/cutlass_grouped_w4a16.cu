@@ -445,6 +445,68 @@ extern "C" void cutlass_grouped_w4a16_predequantized_launch(
       stream);
 }
 
+extern "C" void cutlass_grouped_w4a16_gate_up_swiglu_staged_launch(
+    const void* hidden_states_ptr,
+    const int32_t* gate_qweight_ptr,
+    const int32_t* gate_qzeros_ptr,
+    const void* gate_scales_ptr,
+    const int32_t* up_qweight_ptr,
+    const int32_t* up_qzeros_ptr,
+    const void* up_scales_ptr,
+    const int32_t* expert_offsets_ptr,
+    int32_t* expert_tile_offsets_ptr,
+    float* gate_output_ptr,
+    float* up_output_ptr,
+    void* output_ptr,
+    int64_t assignments,
+    void* stream_ptr) {
+  constexpr int kInputSize = 2048;
+  constexpr int kOutputSize = 768;
+  constexpr int kNTiles = kOutputSize / kBlockN;
+  auto stream = static_cast<cudaStream_t>(stream_ptr);
+
+  grouped_w4a16_metadata_kernel<kNTiles><<<1, 1, 0, stream>>>(
+      expert_offsets_ptr, expert_tile_offsets_ptr);
+  const int64_t row_tile_upper_bound =
+      (assignments + kBlockM - 1) / kBlockM + kNumExperts;
+  const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
+
+  grouped_w4a16_kernel<false, false, kInputSize, kOutputSize><<<
+      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
+      static_cast<const cute::half_t*>(hidden_states_ptr),
+      nullptr,
+      gate_qweight_ptr,
+      gate_qzeros_ptr,
+      static_cast<const cute::half_t*>(gate_scales_ptr),
+      nullptr,
+      expert_offsets_ptr,
+      expert_tile_offsets_ptr,
+      gate_output_ptr,
+      assignments);
+  grouped_w4a16_kernel<false, false, kInputSize, kOutputSize><<<
+      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
+      static_cast<const cute::half_t*>(hidden_states_ptr),
+      nullptr,
+      up_qweight_ptr,
+      up_qzeros_ptr,
+      static_cast<const cute::half_t*>(up_scales_ptr),
+      nullptr,
+      expert_offsets_ptr,
+      expert_tile_offsets_ptr,
+      up_output_ptr,
+      assignments);
+
+  const int64_t vectors = assignments * kOutputSize / 4;
+  const int64_t blocks =
+      (vectors + kSwiGLUThreads - 1) / kSwiGLUThreads;
+  moe_swiglu_kernel<<<
+      static_cast<unsigned>(blocks), kSwiGLUThreads, 0, stream>>>(
+      gate_output_ptr,
+      up_output_ptr,
+      static_cast<__half*>(output_ptr),
+      vectors);
+}
+
 extern "C" void cutlass_moe_swiglu_launch(
     const float* gate_ptr,
     const float* up_ptr,

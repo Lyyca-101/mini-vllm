@@ -14,6 +14,59 @@ constexpr int64_t kDownOutputSize = 2048;
 constexpr int64_t kDownGroups = 6;
 constexpr int64_t kOutputSize = 768;
 constexpr int64_t kGroups = 16;
+
+void validate_gate_up_weight_set(
+    const torch::Tensor& qweight,
+    const torch::Tensor& qzeros,
+    const torch::Tensor& scales,
+    const torch::Tensor& g_idx,
+    const torch::Tensor& hidden_states,
+    const char* name) {
+  TORCH_CHECK(
+      qweight.is_cuda() && qzeros.is_cuda() && scales.is_cuda() &&
+          g_idx.is_cuda(),
+      name, " weights must be CUDA tensors");
+  TORCH_CHECK(
+      qweight.scalar_type() == at::kInt &&
+          qzeros.scalar_type() == at::kInt &&
+          scales.scalar_type() == at::kHalf &&
+          g_idx.scalar_type() == at::kInt,
+      name, " requires int32 qweight/qzeros/g_idx and float16 scales");
+  TORCH_CHECK(
+      qweight.device() == hidden_states.device() &&
+          qzeros.device() == hidden_states.device() &&
+          scales.device() == hidden_states.device() &&
+          g_idx.device() == hidden_states.device(),
+      name, " weights must be on the hidden_states CUDA device");
+  TORCH_CHECK(
+      qweight.is_contiguous() && qzeros.is_contiguous() &&
+          scales.is_contiguous() && g_idx.is_contiguous(),
+      name, " weights must be contiguous");
+  TORCH_CHECK(
+      qweight.dim() == 3 &&
+          qweight.size(0) == kNumExperts &&
+          qweight.size(1) == kInputSize / 8 &&
+          qweight.size(2) == kOutputSize,
+      name, " qweight must have shape [128, 256, 768]");
+  TORCH_CHECK(
+      qzeros.dim() == 3 &&
+          qzeros.size(0) == kNumExperts &&
+          qzeros.size(1) == kGroups &&
+          qzeros.size(2) == kOutputSize / 8,
+      name, " qzeros must have shape [128, 16, 96]");
+  TORCH_CHECK(
+      scales.dim() == 3 &&
+          scales.size(0) == kNumExperts &&
+          scales.size(1) == kGroups &&
+          scales.size(2) == kOutputSize,
+      name, " scales must have shape [128, 16, 768]");
+  TORCH_CHECK(
+      g_idx.dim() == 2 &&
+          g_idx.size(0) == kNumExperts &&
+          g_idx.size(1) == kInputSize,
+      name, " g_idx must have shape [128, 2048]");
+}
+
 }  // namespace
 
 extern "C" void cutlass_grouped_w4a16_launch(
@@ -50,6 +103,36 @@ extern "C" void cutlass_grouped_w4a16_down_launch(
     const int32_t* expert_offsets_ptr,
     int32_t* expert_tile_offsets_ptr,
     float* output_ptr,
+    int64_t assignments,
+    void* stream_ptr);
+
+extern "C" void cutlass_grouped_w4a16_gate_up_swiglu_staged_launch(
+    const void* hidden_states_ptr,
+    const int32_t* gate_qweight_ptr,
+    const int32_t* gate_qzeros_ptr,
+    const void* gate_scales_ptr,
+    const int32_t* up_qweight_ptr,
+    const int32_t* up_qzeros_ptr,
+    const void* up_scales_ptr,
+    const int32_t* expert_offsets_ptr,
+    int32_t* expert_tile_offsets_ptr,
+    float* gate_output_ptr,
+    float* up_output_ptr,
+    void* output_ptr,
+    int64_t assignments,
+    void* stream_ptr);
+
+extern "C" void cutlass_grouped_w4a16_gate_up_swiglu_launch(
+    const void* hidden_states_ptr,
+    const int32_t* gate_qweight_ptr,
+    const int32_t* gate_qzeros_ptr,
+    const void* gate_scales_ptr,
+    const int32_t* up_qweight_ptr,
+    const int32_t* up_qzeros_ptr,
+    const void* up_scales_ptr,
+    const int32_t* expert_offsets_ptr,
+    int32_t* expert_tile_offsets_ptr,
+    void* output_ptr,
     int64_t assignments,
     void* stream_ptr);
 
@@ -353,6 +436,132 @@ torch::Tensor cutlass_grouped_w4a16_down_op(
   return output;
 }
 
+torch::Tensor cutlass_grouped_w4a16_gate_up_swiglu_staged_op(
+    torch::Tensor hidden_states,
+    torch::Tensor gate_qweight,
+    torch::Tensor gate_qzeros,
+    torch::Tensor gate_scales,
+    torch::Tensor gate_g_idx,
+    torch::Tensor up_qweight,
+    torch::Tensor up_qzeros,
+    torch::Tensor up_scales,
+    torch::Tensor up_g_idx,
+    torch::Tensor expert_offsets) {
+  TORCH_CHECK(
+      hidden_states.is_cuda() && hidden_states.dim() == 2 &&
+          hidden_states.size(0) > 0 &&
+          hidden_states.size(1) == kInputSize,
+      "staged gate/up SwiGLU requires CUDA hidden shape "
+      "[assignments, 2048]");
+  TORCH_CHECK(
+      hidden_states.scalar_type() == at::kHalf &&
+          hidden_states.is_contiguous(),
+      "hidden_states must be contiguous float16");
+  TORCH_CHECK(
+      expert_offsets.is_cuda() &&
+          expert_offsets.device() == hidden_states.device() &&
+          expert_offsets.scalar_type() == at::kInt &&
+          expert_offsets.is_contiguous() &&
+          expert_offsets.numel() == kNumExperts + 1,
+      "expert_offsets must be contiguous CUDA int32 with 129 entries");
+  validate_gate_up_weight_set(
+      gate_qweight, gate_qzeros, gate_scales, gate_g_idx,
+      hidden_states, "gate");
+  validate_gate_up_weight_set(
+      up_qweight, up_qzeros, up_scales, up_g_idx,
+      hidden_states, "up");
+
+  const int64_t assignments = hidden_states.size(0);
+  auto float_options = hidden_states.options().dtype(at::kFloat);
+  auto gate_output = torch::empty(
+      {assignments, kOutputSize}, float_options);
+  auto up_output = torch::empty(
+      {assignments, kOutputSize}, float_options);
+  auto output = torch::empty(
+      {assignments, kOutputSize}, hidden_states.options());
+  auto expert_tile_offsets = torch::empty(
+      {kNumExperts + 1}, expert_offsets.options());
+  void* stream = static_cast<void*>(
+      c10::cuda::getCurrentCUDAStream().stream());
+  cutlass_grouped_w4a16_gate_up_swiglu_staged_launch(
+      hidden_states.data_ptr(),
+      gate_qweight.data_ptr<int32_t>(),
+      gate_qzeros.data_ptr<int32_t>(),
+      gate_scales.data_ptr(),
+      up_qweight.data_ptr<int32_t>(),
+      up_qzeros.data_ptr<int32_t>(),
+      up_scales.data_ptr(),
+      expert_offsets.data_ptr<int32_t>(),
+      expert_tile_offsets.data_ptr<int32_t>(),
+      gate_output.data_ptr<float>(),
+      up_output.data_ptr<float>(),
+      output.data_ptr(),
+      assignments,
+      stream);
+  return output;
+}
+
+torch::Tensor cutlass_grouped_w4a16_gate_up_swiglu_op(
+    torch::Tensor hidden_states,
+    torch::Tensor gate_qweight,
+    torch::Tensor gate_qzeros,
+    torch::Tensor gate_scales,
+    torch::Tensor gate_g_idx,
+    torch::Tensor up_qweight,
+    torch::Tensor up_qzeros,
+    torch::Tensor up_scales,
+    torch::Tensor up_g_idx,
+    torch::Tensor expert_offsets) {
+  TORCH_CHECK(
+      hidden_states.is_cuda(), "hidden_states must be a CUDA tensor");
+  TORCH_CHECK(
+      hidden_states.dim() == 2 && hidden_states.size(0) > 0 &&
+          hidden_states.size(1) == kInputSize,
+      "fused gate/up SwiGLU requires hidden shape [assignments, 2048]");
+  TORCH_CHECK(
+      hidden_states.scalar_type() == at::kHalf,
+      "hidden_states must be float16");
+  TORCH_CHECK(
+      hidden_states.is_contiguous(), "hidden_states must be contiguous");
+  TORCH_CHECK(
+      expert_offsets.is_cuda() &&
+          expert_offsets.device() == hidden_states.device(),
+      "expert_offsets must be on the hidden_states CUDA device");
+  TORCH_CHECK(
+      expert_offsets.scalar_type() == at::kInt &&
+          expert_offsets.is_contiguous() &&
+          expert_offsets.numel() == kNumExperts + 1,
+      "expert_offsets must be contiguous int32 with 129 entries");
+  validate_gate_up_weight_set(
+      gate_qweight, gate_qzeros, gate_scales, gate_g_idx,
+      hidden_states, "gate");
+  validate_gate_up_weight_set(
+      up_qweight, up_qzeros, up_scales, up_g_idx,
+      hidden_states, "up");
+
+  const int64_t assignments = hidden_states.size(0);
+  auto output = torch::empty(
+      {assignments, kOutputSize}, hidden_states.options());
+  auto expert_tile_offsets = torch::empty(
+      {kNumExperts + 1}, expert_offsets.options());
+  void* stream = static_cast<void*>(
+      c10::cuda::getCurrentCUDAStream().stream());
+  cutlass_grouped_w4a16_gate_up_swiglu_launch(
+      hidden_states.data_ptr(),
+      gate_qweight.data_ptr<int32_t>(),
+      gate_qzeros.data_ptr<int32_t>(),
+      gate_scales.data_ptr(),
+      up_qweight.data_ptr<int32_t>(),
+      up_qzeros.data_ptr<int32_t>(),
+      up_scales.data_ptr(),
+      expert_offsets.data_ptr<int32_t>(),
+      expert_tile_offsets.data_ptr<int32_t>(),
+      output.data_ptr(),
+      assignments,
+      stream);
+  return output;
+}
+
 torch::Tensor cutlass_moe_swiglu_op(
     torch::Tensor gate,
     torch::Tensor up) {
@@ -477,6 +686,14 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
       "grouped_w4a16_predequantized",
       &cutlass_grouped_w4a16_predequantized_op,
       "Qwen3-MoE grouped pre-dequantized ablation (CUDA)");
+  module.def(
+      "grouped_w4a16_gate_up_swiglu_staged",
+      &cutlass_grouped_w4a16_gate_up_swiglu_staged_op,
+      "Qwen3-MoE staged grouped W4A16 gate/up + SwiGLU (CUDA)");
+  module.def(
+      "grouped_w4a16_gate_up_swiglu",
+      &cutlass_grouped_w4a16_gate_up_swiglu_op,
+      "Qwen3-MoE fused grouped W4A16 gate/up + SwiGLU (CUDA)");
   module.def(
       "moe_swiglu",
       &cutlass_moe_swiglu_op,
