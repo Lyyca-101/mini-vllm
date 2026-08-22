@@ -27,6 +27,7 @@ from nanovllm.models.qwen3_moe_attention import (
     causal_gqa_attention_reference,
 )
 from nanovllm.models.qwen3_moe_layer import (
+    Qwen3MoeAttentionExecutor,
     Qwen3MoeAttentionStageOutputs,
     Qwen3MoeStageOutputs,
 )
@@ -61,11 +62,14 @@ def _validate_target_spec(spec: Qwen3MoeCheckpointSpec):
 class Qwen3MoeCutlassBackend:
     """Compose existing CUTLASS kernels behind the layer backend protocol.
 
-    The attention core remains the shared PyTorch causal-GQA reference because
-    the existing custom attention kernel is decode-only and requires paged KV
-    cache inputs. All surrounding projections, Q/K normalization and RoPE,
-    norms, routing, dispatch, expert compute, and combine use CUDA extensions.
+    Standalone execution keeps the shared PyTorch causal-GQA reference.
+    Resident execution can inject mini-vLLM Attention, which uses
+    FlashAttention for prefill and CUTLASS paged attention for decode. All
+    surrounding projections, Q/K normalization and RoPE, norms, routing,
+    dispatch, expert compute, and combine use CUDA extensions.
     """
+
+    supports_context_attention = True
 
     def rms_norm(self, x, weight, eps):
         return cutlass_rms_norm(x.contiguous(), weight, eps)
@@ -86,6 +90,7 @@ class Qwen3MoeCutlassBackend:
         weights: Qwen3MoeAttentionWeights,
         spec: Qwen3MoeCheckpointSpec,
         eps: float,
+        attention_executor: Qwen3MoeAttentionExecutor | None = None,
     ) -> Qwen3MoeAttentionStageOutputs:
         _validate_target_spec(spec)
         tokens = hidden_states.shape[0]
@@ -107,7 +112,11 @@ class Qwen3MoeCutlassBackend:
             cos_sin_cache,
             eps,
         )
-        context = causal_gqa_attention_reference(query, key, value)
+        context = (
+            causal_gqa_attention_reference(query, key, value)
+            if attention_executor is None
+            else attention_executor(query, key, value)
+        )
         output = _linear(context.flatten(1), weights.o_proj)
         return Qwen3MoeAttentionStageOutputs(
             query=query,

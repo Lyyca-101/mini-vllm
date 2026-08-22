@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 
 from nanovllm.models.qwen3_moe_cutlass import Qwen3MoeCutlassBackend
 from nanovllm.models.qwen3_moe_reference import Qwen3MoeReferenceBackend
+from nanovllm.utils.context import reset_context, set_context
 from nanovllm.utils.qwen3_moe_loader import (
     load_qwen3_moe_resident_model,
 )
@@ -116,6 +117,18 @@ def main(argv=None):
     )
     forward_ms = []
     last_logits = None
+    cu_seqlens = torch.tensor(
+        [0, input_ids.numel()],
+        dtype=torch.int32,
+        device=device,
+    )
+    set_context(
+        True,
+        cu_seqlens_q=cu_seqlens,
+        cu_seqlens_k=cu_seqlens,
+        max_seqlen_q=input_ids.numel(),
+        max_seqlen_k=input_ids.numel(),
+    )
     try:
         with torch.inference_mode():
             for _ in range(args.repeats):
@@ -129,6 +142,8 @@ def main(argv=None):
     except (KeyError, RuntimeError, TypeError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
+    finally:
+        reset_context()
 
     if last_logits is None or not torch.isfinite(last_logits).all().item():
         print("error: LM head produced non-finite logits", file=sys.stderr)
@@ -142,7 +157,7 @@ def main(argv=None):
     payload = {
         "schema_version": 1,
         "implementation": f"qwen3_moe_resident_{args.backend}_v0",
-        "attention_core": "pytorch_causal_gqa_prefill",
+        "attention_core": "flash_attention_varlen_prefill",
         "execution_mode": "tp1_eager_resident",
         "model_dir": str(args.model_dir),
         "device": (

@@ -9,6 +9,7 @@ import torch.distributed as dist
 import torch.nn.functional as F
 from torch import nn
 
+from nanovllm.layers.attention import Attention
 from nanovllm.layers.rotary_embedding import RotaryEmbedding
 from nanovllm.models.qwen3_moe import (
     GPTQLinearWeights,
@@ -89,6 +90,15 @@ class Qwen3MoeResidentDecoderLayer(nn.Module):
         super().__init__()
         self.spec = spec
         self.backend = backend
+        self.attn = Attention(
+            spec.num_attention_heads,
+            spec.head_dim,
+            spec.head_dim ** -0.5,
+            spec.num_key_value_heads,
+        )
+        if getattr(backend, "supports_context_attention", False):
+            self.attn.decode_attention_backend = "cutlass"
+            self.attn.kv_cache_write_backend = "cutlass"
         self.attention = ResidentAttentionWeights(weights.attention)
         self.experts = ResidentGroupedExpertWeights(weights.experts)
         self.register_buffer("input_layernorm", weights.input_layernorm)
@@ -118,6 +128,15 @@ class Qwen3MoeResidentDecoderLayer(nn.Module):
             self.as_weights(),
             self.backend,
             eps=self.spec.rms_norm_eps,
+            attention_executor=(
+                self.attn
+                if getattr(
+                    self.backend,
+                    "supports_context_attention",
+                    False,
+                )
+                else None
+            ),
         )
         return layer(hidden_states, positions, cos_sin_cache)
 

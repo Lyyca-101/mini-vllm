@@ -135,6 +135,14 @@ class PassthroughBackend:
         )
 
 
+class ContextPassthroughBackend(PassthroughBackend):
+    supports_context_attention = True
+
+    def attention(self, *args, attention_executor=None, **kwargs):
+        self.attention_executor = attention_executor
+        return super().attention(*args, **kwargs)
+
+
 class Qwen3MoeResidentModelTest(unittest.TestCase):
     def setUp(self):
         self.backend = PassthroughBackend()
@@ -184,6 +192,26 @@ class Qwen3MoeResidentModelTest(unittest.TestCase):
                 [],
                 self.backend,
             )
+
+    def test_context_backend_receives_per_layer_attention_module(self):
+        backend = ContextPassthroughBackend()
+        model = Qwen3MoeResidentForCausalLM(
+            tiny_spec(),
+            model_io(),
+            [layer_weights()],
+            backend,
+        )
+        model(torch.tensor([0]), torch.tensor([0]))
+
+        self.assertIs(backend.attention_executor, model.layers[0].attn)
+        self.assertEqual(
+            model.layers[0].attn.decode_attention_backend,
+            "cutlass",
+        )
+        self.assertEqual(
+            model.layers[0].attn.kv_cache_write_backend,
+            "cutlass",
+        )
 
     @patch("nanovllm.utils.qwen3_moe_loader.load_qwen3_moe_layer_weights")
     @patch("nanovllm.utils.qwen3_moe_loader.load_qwen3_moe_model_io_weights")

@@ -44,6 +44,15 @@ class Qwen3MoeLayerStageOutputs:
     block_output: torch.Tensor
 
 
+class Qwen3MoeAttentionExecutor(Protocol):
+    def __call__(
+        self,
+        query: torch.Tensor,
+        key: torch.Tensor,
+        value: torch.Tensor,
+    ) -> torch.Tensor: ...
+
+
 class Qwen3MoeLayerBackend(Protocol):
     def rms_norm(
         self,
@@ -68,6 +77,7 @@ class Qwen3MoeLayerBackend(Protocol):
         weights: Qwen3MoeAttentionWeights,
         spec: Qwen3MoeCheckpointSpec,
         eps: float,
+        attention_executor: Qwen3MoeAttentionExecutor | None = None,
     ) -> Qwen3MoeAttentionStageOutputs: ...
 
     def moe(
@@ -93,11 +103,13 @@ class Qwen3MoeDecoderLayer:
         weights: Qwen3MoeLayerWeights,
         backend: Qwen3MoeLayerBackend,
         eps: float = 1e-6,
+        attention_executor: Qwen3MoeAttentionExecutor | None = None,
     ):
         self.spec = spec
         self.weights = weights
         self.backend = backend
         self.eps = eps
+        self.attention_executor = attention_executor
 
     def __call__(
         self,
@@ -120,7 +132,7 @@ class Qwen3MoeDecoderLayer:
             self.weights.input_layernorm,
             self.eps,
         )
-        attention = self.backend.attention(
+        attention_args = (
             input_normalized,
             positions,
             cos_sin_cache,
@@ -128,6 +140,13 @@ class Qwen3MoeDecoderLayer:
             self.spec,
             self.eps,
         )
+        if self.attention_executor is None:
+            attention = self.backend.attention(*attention_args)
+        else:
+            attention = self.backend.attention(
+                *attention_args,
+                attention_executor=self.attention_executor,
+            )
         post_attention_normalized, attention_residual = (
             self.backend.add_rms_norm(
                 attention.output,
@@ -156,6 +175,7 @@ class Qwen3MoeDecoderLayer:
 
 
 __all__ = [
+    "Qwen3MoeAttentionExecutor",
     "Qwen3MoeAttentionStageOutputs",
     "Qwen3MoeDecoderLayer",
     "Qwen3MoeLayerBackend",

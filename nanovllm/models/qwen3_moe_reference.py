@@ -29,6 +29,7 @@ from nanovllm.models.qwen3_moe import (
     Qwen3MoeGroupedExpertWeights,
 )
 from nanovllm.models.qwen3_moe_layer import (
+    Qwen3MoeAttentionExecutor,
     Qwen3MoeAttentionStageOutputs,
     Qwen3MoeStageOutputs,
 )
@@ -60,6 +61,7 @@ class Qwen3MoeReferenceBackend:
         weights: Qwen3MoeAttentionWeights,
         spec: Qwen3MoeCheckpointSpec,
         eps: float,
+        attention_executor: Qwen3MoeAttentionExecutor | None = None,
     ) -> Qwen3MoeAttentionStageOutputs:
         tokens = hidden_states.shape[0]
         query = _linear(hidden_states, weights.q_proj).view(
@@ -81,7 +83,11 @@ class Qwen3MoeReferenceBackend:
             eps,
         )
 
-        context = causal_gqa_attention_reference(query, key, value)
+        context = (
+            causal_gqa_attention_reference(query, key, value)
+            if attention_executor is None
+            else attention_executor(query, key, value)
+        )
         output = _linear(context.flatten(1), weights.o_proj)
         return Qwen3MoeAttentionStageOutputs(
             query=query,
