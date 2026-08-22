@@ -64,7 +64,7 @@ Q/K materialize、两个独立 RMSNorm launch 以及 RoPE 中间 tensor 流量�
 rate 或 warp stall 数据正式分类。基于延迟随 T 的变化，`T<=128` 为 launch-bound
 是推断；`T=2048` 的瓶颈仍需在有 profiling 权限的平台确认。
 
-下一步应先将 V0 接入 Qwen3 attention 的显式实验 backend，覆盖 eager 与 CUDA
-graph correctness，再用 decoder workload 衡量单层和端到端收益。若继续做 kernel
-优化，优先评估每 CTA 处理多个 head row，降低大 T 下的 CTA 调度与重复 cache
-读取成本。
+显式实验 backend、eager correctness 和 CUDA Graph capture/replay 已完成，见
+`docs/kernel_notes/qk_norm_rope_backend_integration.md`。当前缺少受支持的 dense
+Qwen3 FP16 checkpoint，端到端 A/B 尚未运行。若继续做 kernel 优化，优先评估每 CTA 处理多个 head row，降低大 T 下的
+CTA 调度与重复 cache 读取成本。

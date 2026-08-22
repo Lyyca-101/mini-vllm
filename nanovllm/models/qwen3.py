@@ -11,6 +11,65 @@ from nanovllm.layers.rotary_embedding import get_rope
 from nanovllm.layers.embed_head import VocabParallelEmbedding, ParallelLMHead
 
 
+QK_NORM_ROPE_BACKENDS = ("torch", "cutlass")
+
+
+def resolve_qk_norm_rope_backend(
+    requested: str,
+    dtype: torch.dtype,
+    num_heads: int,
+    num_kv_heads: int,
+    head_dim: int,
+    qkv_bias: bool,
+) -> tuple[str, str | None]:
+    if requested not in QK_NORM_ROPE_BACKENDS:
+        raise ValueError(
+            f"qk_norm_rope_backend must be one of "
+            f"{QK_NORM_ROPE_BACKENDS}, got {requested!r}"
+        )
+    if requested == "torch":
+        return requested, None
+
+    unsupported = []
+    if dtype != torch.float16:
+        unsupported.append(f"dtype={dtype}")
+    if num_heads != 32:
+        unsupported.append(f"local_num_heads={num_heads}")
+    if num_kv_heads != 4:
+        unsupported.append(f"local_num_kv_heads={num_kv_heads}")
+    if head_dim != 128:
+        unsupported.append(f"head_dim={head_dim}")
+    if qkv_bias:
+        unsupported.append("qkv_bias=True")
+    if unsupported:
+        return "torch", ", ".join(unsupported)
+    return "cutlass", None
+
+
+def _cutlass_qk_norm_rope(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    query_weight: torch.Tensor,
+    key_weight: torch.Tensor,
+    positions: torch.Tensor,
+    cos_sin_cache: torch.Tensor,
+    eps: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    from kernels.attention.cutlass_qk_norm_rope_loader import (
+        _launch_cutlass_qk_norm_rope,
+    )
+
+    return _launch_cutlass_qk_norm_rope(
+        query,
+        key,
+        query_weight,
+        key_weight,
+        positions,
+        cos_sin_cache,
+        eps,
+    )
+
+
 class Qwen3Attention(nn.Module):
 
     def __init__(
@@ -38,6 +97,7 @@ class Qwen3Attention(nn.Module):
         self.kv_size = self.num_kv_heads * self.head_dim
         self.scaling = self.head_dim ** -0.5
         self.qkv_bias = qkv_bias
+        self.qk_norm_rope_backend = "torch"
 
         self.qkv_proj = QKVParallelLinear(
             hidden_size,
@@ -68,6 +128,36 @@ class Qwen3Attention(nn.Module):
             self.q_norm = RMSNorm(self.head_dim, eps=rms_norm_eps)
             self.k_norm = RMSNorm(self.head_dim, eps=rms_norm_eps)
 
+    def apply_qk_norm_rope(
+        self,
+        positions: torch.Tensor,
+        query: torch.Tensor,
+        key: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        if self.qk_norm_rope_backend == "cutlass":
+            if self.qkv_bias:
+                raise RuntimeError(
+                    "CuTe Q/K RMSNorm + RoPE requires qkv_bias=False"
+                )
+            return _cutlass_qk_norm_rope(
+                query,
+                key,
+                self.q_norm.weight,
+                self.k_norm.weight,
+                positions,
+                self.rotary_emb.cos_sin_cache,
+                self.q_norm.eps,
+            )
+        if self.qk_norm_rope_backend != "torch":
+            raise RuntimeError(
+                "unknown Q/K RMSNorm + RoPE backend "
+                f"{self.qk_norm_rope_backend!r}"
+            )
+        if not self.qkv_bias:
+            query = self.q_norm(query)
+            key = self.k_norm(key)
+        return self.rotary_emb(positions, query, key)
+
     def forward(
         self,
         positions: torch.Tensor,
@@ -78,13 +168,50 @@ class Qwen3Attention(nn.Module):
         q = q.view(-1, self.num_heads, self.head_dim)
         k = k.view(-1, self.num_kv_heads, self.head_dim)
         v = v.view(-1, self.num_kv_heads, self.head_dim)
-        if not self.qkv_bias:
-            q = self.q_norm(q)
-            k = self.k_norm(k)
-        q, k = self.rotary_emb(positions, q, k)
+        q, k = self.apply_qk_norm_rope(positions, q, k)
         o = self.attn(q, k, v)
         output = self.o_proj(o.flatten(1, -1))
         return output
+
+
+def configure_qk_norm_rope_backend(
+    model: nn.Module,
+    requested: str,
+    dtype: torch.dtype,
+) -> tuple[str, str | None]:
+    if requested not in QK_NORM_ROPE_BACKENDS:
+        raise ValueError(
+            f"qk_norm_rope_backend must be one of "
+            f"{QK_NORM_ROPE_BACKENDS}, got {requested!r}"
+        )
+    attention_modules = [
+        module
+        for module in model.modules()
+        if isinstance(module, Qwen3Attention)
+    ]
+    if requested == "torch":
+        for module in attention_modules:
+            module.qk_norm_rope_backend = "torch"
+        return "torch", None
+    if not attention_modules:
+        return "torch", "model has no Qwen3 attention modules"
+
+    reasons = []
+    for module in attention_modules:
+        _, reason = resolve_qk_norm_rope_backend(
+            requested,
+            dtype,
+            module.num_heads,
+            module.num_kv_heads,
+            module.head_dim,
+            module.qkv_bias,
+        )
+        if reason is not None and reason not in reasons:
+            reasons.append(reason)
+    backend = "torch" if reasons else "cutlass"
+    for module in attention_modules:
+        module.qk_norm_rope_backend = backend
+    return backend, "; ".join(reasons) if reasons else None
 
 
 class Qwen3MLP(nn.Module):

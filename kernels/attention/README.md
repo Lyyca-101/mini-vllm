@@ -17,6 +17,11 @@
 Q 或 K head row，使用 FP32 RMS reduction、FP16 weight scaling 和 FP32
 rotate-half 运算。
 
+模型实验开关为 `qk_norm_rope_backend="torch|cutlass"`，默认 `torch`。CuTe
+V0 仅在 FP16、无 QKV bias、本地 `Hq=32,Hkv=4,D=128` 时启用；否则模型级
+回退到 torch。接入与 A800 结果见
+`docs/kernel_notes/qk_norm_rope_backend_integration.md`。
+
 输入契约：
 
 ~~~text

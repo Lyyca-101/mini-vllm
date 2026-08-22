@@ -10,19 +10,23 @@
 - `cutlass_norm`：CuTe RMSNorm（包含 Q/K materialize）+ compiled RoPE。
 - `cutlass_fused`：直接读取 QKV split stride、单 kernel 完成 Q/K RMSNorm 与
   rotate-half RoPE 的 CuTe FP16 V0。
+- `cutlass_backend`：通过正式 `Qwen3Attention.apply_qk_norm_rope` 分发到
+  CuTe V0。
 
 输入生成、首次编译和 reference correctness comparison 均在计时区间外：
 
 ```bash
 env OMP_NUM_THREADS=1 /root/miniconda3/bin/python -B \
   benchmarks/kernel_bench/bench_qk_norm_rope.py \
+  --phase cutlass_fused cutlass_backend \
   --warmup-iters 50 \
   --bench-iters 200 \
-  --json-out docs/kernel_notes/results/qk_norm_rope_v0_a800.json
+  --json-out docs/kernel_notes/results/qk_norm_rope_backend_a800.json
 ```
 
 `bandwidth_gb_per_s` 和 `tflops` 保持 `null`。A800 结果和结论记录在
-`docs/kernel_notes/qk_norm_rope_cutlass_v0.md`。
+`docs/kernel_notes/qk_norm_rope_cutlass_v0.md` 和
+`docs/kernel_notes/qk_norm_rope_backend_integration.md`。
 
 ## RMSNorm
 

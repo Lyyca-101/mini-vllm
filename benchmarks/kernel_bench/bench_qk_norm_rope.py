@@ -26,6 +26,7 @@ from kernels.attention.cutlass_qk_norm_rope_loader import (
 )
 from nanovllm.layers.layernorm import RMSNorm
 from nanovllm.layers.rotary_embedding import RotaryEmbedding
+from nanovllm.models.qwen3 import Qwen3Attention
 
 NUM_Q_HEADS = 32
 NUM_KV_HEADS = 4
@@ -39,6 +40,13 @@ PHASE_KERNEL_NAMES = {
     "compiled": "nanovllm_compiled_qk_rms_norm_rope",
     "cutlass_norm": "cute_rms_norm_materialize_compiled_rope",
     "cutlass_fused": "cute_qk_rms_norm_rope_fp16_v0",
+    "cutlass_backend": "nanovllm_qk_norm_rope_cute_backend",
+}
+PHASE_IMPLEMENTATIONS = {
+    "compiled": "torch_compile",
+    "cutlass_norm": "cute_cuda_plus_torch_compile",
+    "cutlass_fused": "cute_cuda",
+    "cutlass_backend": "nanovllm_cute_backend",
 }
 REQUIRED_RESULT_FIELDS = {
     "kernel_name",
@@ -201,15 +209,7 @@ def build_result(
         "git_commit": git_commit,
         "git_dirty": git_dirty,
         "phase": phase,
-        "implementation": (
-            "cute_cuda"
-            if phase == "cutlass_fused"
-            else (
-                "torch_compile"
-                if phase == "compiled"
-                else "cute_cuda_plus_torch_compile"
-            )
-        ),
+        "implementation": PHASE_IMPLEMENTATIONS[phase],
         "reference": "qk_norm_rope_reference",
         "eps": eps,
         "max_position": max_position,
@@ -305,6 +305,16 @@ def run_benchmarks(args):
             cutlass_key_norm.weight.copy_(key_weight)
             cutlass_query_norm.rms_norm_backend = "cutlass"
             cutlass_key_norm.rms_norm_backend = "cutlass"
+            model_attention = Qwen3Attention.__new__(Qwen3Attention)
+            torch.nn.Module.__init__(model_attention)
+            model_attention.num_heads = NUM_Q_HEADS
+            model_attention.num_kv_heads = NUM_KV_HEADS
+            model_attention.head_dim = HEAD_DIM
+            model_attention.qkv_bias = False
+            model_attention.qk_norm_rope_backend = "cutlass"
+            model_attention.q_norm = cutlass_query_norm
+            model_attention.k_norm = cutlass_key_norm
+            model_attention.rotary_emb = rotary
 
             expected_query, expected_key = qk_norm_rope_reference(
                 query,
@@ -341,10 +351,18 @@ def run_benchmarks(args):
                     args.eps,
                 )
 
+            def cutlass_backend_path():
+                return model_attention.apply_qk_norm_rope(
+                    positions,
+                    query,
+                    key,
+                )
+
             functions = {
                 "compiled": compiled_path,
                 "cutlass_norm": cutlass_norm_path,
                 "cutlass_fused": cutlass_fused_path,
+                "cutlass_backend": cutlass_backend_path,
             }
             outputs = {phase: functions[phase]() for phase in args.phases}
             torch.cuda.synchronize()

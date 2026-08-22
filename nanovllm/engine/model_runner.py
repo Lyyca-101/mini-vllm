@@ -7,7 +7,10 @@ from multiprocessing.shared_memory import SharedMemory
 
 from nanovllm.config import Config
 from nanovllm.engine.sequence import Sequence
-from nanovllm.models.qwen3 import Qwen3ForCausalLM
+from nanovllm.models.qwen3 import (
+    Qwen3ForCausalLM,
+    configure_qk_norm_rope_backend,
+)
 from nanovllm.models.llama import LlamaForCausalLM
 from nanovllm.layers.sampler import Sampler
 from nanovllm.layers.attention import (
@@ -79,6 +82,22 @@ class ModelRunner:
         if fallback_reason is not None and rank == 0:
             warnings.warn(
                 "CUTLASS RMSNorm is unsupported for "
+                f"{fallback_reason}; falling back to torch.",
+                stacklevel=2,
+            )
+        self.qk_norm_rope_backend_requested = (
+            config.qk_norm_rope_backend
+        )
+        self.qk_norm_rope_backend, fallback_reason = (
+            configure_qk_norm_rope_backend(
+                self.model,
+                config.qk_norm_rope_backend,
+                hf_config.torch_dtype,
+            )
+        )
+        if fallback_reason is not None and rank == 0:
+            warnings.warn(
+                "CuTe Q/K RMSNorm + RoPE is unsupported for "
                 f"{fallback_reason}; falling back to torch.",
                 stacklevel=2,
             )

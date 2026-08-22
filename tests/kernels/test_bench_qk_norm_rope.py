@@ -60,7 +60,7 @@ class QKNormRoPEBenchmarkTest(unittest.TestCase):
     def test_structured_result_contains_required_fields(self):
         result = build_result(
             case=QKNormRoPECase(16),
-            phase="compiled",
+            phase="cutlass_backend",
             eps=1e-6,
             max_position=4096,
             rope_base=1_000_000.0,
@@ -78,12 +78,16 @@ class QKNormRoPEBenchmarkTest(unittest.TestCase):
         self.assertTrue(REQUIRED_RESULT_FIELDS <= result.keys())
         self.assertEqual(
             result["kernel_name"],
-            "nanovllm_compiled_qk_rms_norm_rope",
+            "nanovllm_qk_norm_rope_cute_backend",
         )
         self.assertEqual(result["shape"]["qkv_row_stride"], 5120)
         self.assertEqual(result["latency_avg_ms"], 2.0)
         self.assertEqual(result["throughput_tokens_per_s"], 8000.0)
         self.assertEqual(result["max_abs_error"], 0.002)
+        self.assertEqual(
+            result["implementation"],
+            "nanovllm_cute_backend",
+        )
         self.assertIsNone(result["bandwidth_gb_per_s"])
         self.assertIsNone(result["tflops"])
 

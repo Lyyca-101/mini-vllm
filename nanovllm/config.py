@@ -19,6 +19,7 @@ class Config:
     enforce_eager: bool = False
     decode_attention_backend: str = "flash"
     rms_norm_backend: str = "torch"
+    qk_norm_rope_backend: str = "torch"
     hf_config: AutoConfig | None = None
     eos: int = -1
     kvcache_block_size: int = 256
@@ -35,6 +36,10 @@ class Config:
         if self.rms_norm_backend not in ("torch", "cutlass"):
             raise ValueError(
                 "rms_norm_backend must be \"torch\" or \"cutlass\""
+            )
+        if self.qk_norm_rope_backend not in ("torch", "cutlass"):
+            raise ValueError(
+                "qk_norm_rope_backend must be \"torch\" or \"cutlass\""
             )
         if (
             self.decode_attention_backend == "cutlass"
