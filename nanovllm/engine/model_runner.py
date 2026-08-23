@@ -365,12 +365,17 @@ class ModelRunner:
             graph.replay()
             return self.model.compute_logits(graph_vars["outputs"][:bs])
 
-    def run(self, prefill_seqs: list[Sequence], decode_seqs: list[Sequence]) -> list[int]:
+    def _prepare_run(
+        self,
+        prefill_seqs: list[Sequence],
+        decode_seqs: list[Sequence],
+    ) -> tuple[torch.Tensor, torch.Tensor, bool]:
         num_prefill_seqs = len(prefill_seqs)
-        all_seqs = prefill_seqs + decode_seqs
-
         if num_prefill_seqs > 0 and decode_seqs:
-            input_ids, positions = self.prepare_mixed(prefill_seqs, decode_seqs)
+            input_ids, positions = self.prepare_mixed(
+                prefill_seqs,
+                decode_seqs,
+            )
             is_prefill = False
         elif num_prefill_seqs > 0:
             input_ids, positions = self.prepare_prefill(prefill_seqs)
@@ -378,7 +383,18 @@ class ModelRunner:
         else:
             input_ids, positions = self.prepare_decode(decode_seqs)
             is_prefill = False
+        return input_ids, positions, is_prefill
 
+    def run(
+        self,
+        prefill_seqs: list[Sequence],
+        decode_seqs: list[Sequence],
+    ) -> list[int]:
+        input_ids, positions, is_prefill = self._prepare_run(
+            prefill_seqs,
+            decode_seqs,
+        )
+        all_seqs = prefill_seqs + decode_seqs
         try:
             temperatures = (
                 self.prepare_sample(all_seqs) if self.rank == 0 else None
@@ -389,6 +405,24 @@ class ModelRunner:
                 if self.rank == 0
                 else None
             )
+        finally:
+            reset_context()
+
+    def run_with_logits(
+        self,
+        prefill_seqs: list[Sequence],
+        decode_seqs: list[Sequence],
+    ) -> torch.Tensor:
+        """Return CPU FP32 logits for diagnostics without sampling."""
+        if self.world_size != 1 or self.rank != 0:
+            raise RuntimeError("run_with_logits currently requires TP=1")
+        input_ids, positions, is_prefill = self._prepare_run(
+            prefill_seqs,
+            decode_seqs,
+        )
+        try:
+            logits = self.run_model(input_ids, positions, is_prefill)
+            return logits.detach().float().cpu()
         finally:
             reset_context()
 

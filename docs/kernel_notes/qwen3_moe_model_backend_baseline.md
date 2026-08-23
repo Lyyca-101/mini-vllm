@@ -93,9 +93,57 @@ The exact generated-token gate did not pass:
 
 The workload uses random token IDs, so this observation does not by itself
 classify the difference as an implementation defect. It does mean the result
-cannot yet support an end-to-end numerical-equivalence claim. The next
-correctness check should compare pre-sampling logits and top-k margins for the
-divergent request, followed by meaningful chat prompts.
+cannot yet support an exact end-to-end numerical-equivalence claim.
+
+## Pre-sampling logits diagnostic
+
+The follow-up diagnostic forces both profiles to consume the same greedy token
+history. This prevents autoregressive divergence from changing the input seen
+by later steps. The raw result is stored in
+`results/qwen3_moe_backend_logits_a800.json`.
+
+```bash
+/root/miniconda3/bin/python \
+  scripts/diagnose_qwen3_moe_backend_logits.py \
+  /opt/models/Qwen3-30B-A3B-GPTQ-Int4 \
+  --num-seqs 4 \
+  --input-len 128 \
+  --steps 4 \
+  --top-k 5 \
+  --max-model-len 512 \
+  --max-num-batched-tokens 512 \
+  --gpu-memory-utilization 0.5 \
+  --seed 20260920 \
+  --json-out \
+  docs/kernel_notes/results/qwen3_moe_backend_logits_a800.json
+```
+
+Across 4 requests and 4 generation steps:
+
+- 15 of 16 pre-sampling top-1 tokens matched (93.75%).
+- All 4 prefill top-1 tokens matched.
+- The only mismatch was decode step 1 for workload index 3, matching the
+  original generated-token divergence.
+- Global maximum absolute logit error was 0.7266 and mean absolute error was
+  0.0491.
+
+At the mismatch, tokens 16 and 17 were nearly tied:
+
+| Profile | Top-1 | Top-1 logit | Runner-up | Runner-up logit | Margin |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| hybrid_best | 16 | 13.2969 | 17 | 13.2578 | 0.0391 |
+| all_cutlass | 17 | 13.1562 | 16 | 13.1016 | 0.0547 |
+
+The hybrid-selected token remained rank 2 in all-CUTLASS. This is consistent
+with a near-tie being reversed by accumulated numerical differences, rather
+than evidence of an unrelated token-index or scheduler-history error. The
+mismatch-row maximum and mean absolute errors were 0.7266 and 0.1248,
+respectively, so exact numerical equivalence is still not established.
+
+The next isolation should run the other two cells of the 2x2 backend matrix:
+Flash decode with CUTLASS dense W4A16, and CUTLASS decode with Triton dense
+W4A16. That will separate projection/KV-cache differences from the paged
+decode-attention difference before implementing a phase-aware policy.
 
 ## Conclusion and next measurement
 
