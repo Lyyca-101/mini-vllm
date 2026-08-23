@@ -21,6 +21,7 @@ class Config:
     kv_cache_write_backend: str = "triton"
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
+    quant_gemm_backend: str = "cutlass"
     hf_config: AutoConfig | None = None
     eos: int = -1
     kvcache_block_size: int = 256
@@ -45,6 +46,10 @@ class Config:
         if self.qk_norm_rope_backend not in ("torch", "cutlass"):
             raise ValueError(
                 "qk_norm_rope_backend must be \"torch\" or \"cutlass\""
+            )
+        if self.quant_gemm_backend not in ("triton", "cutlass"):
+            raise ValueError(
+                "quant_gemm_backend must be \"triton\" or \"cutlass\""
             )
         if (
             self.decode_attention_backend == "cutlass"

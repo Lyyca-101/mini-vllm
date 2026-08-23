@@ -28,12 +28,17 @@ class BenchmarkConfig:
     input_len: int | None = None
     output_len: int | None = None
     seed: int = 0
+    temperature: float = 0.6
     max_model_len: int = 4096
+    max_num_batched_tokens: int | None = None
+    engine_max_num_seqs: int | None = None
+    gpu_memory_utilization: float = 0.9
     enforce_eager: bool = False
     decode_attention_backend: str = "flash"
     kv_cache_write_backend: str = "triton"
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
+    quant_gemm_backend: str = "cutlass"
     mixed_batch: bool = True
     json_out: str | None = None
     warmup: bool = True
@@ -76,7 +81,11 @@ def make_config_echo(config: BenchmarkConfig) -> dict[str, Any]:
         "min_output_len": min_output,
         "max_output_len": max_output,
         "seed": config.seed,
+        "temperature": config.temperature,
         "max_model_len": config.max_model_len,
+        "max_num_batched_tokens": config.max_num_batched_tokens,
+        "engine_max_num_seqs": config.engine_max_num_seqs,
+        "gpu_memory_utilization": config.gpu_memory_utilization,
         "mixed_batch": config.mixed_batch,
         "enforce_eager": config.enforce_eager,
         "decode_attention_backend_requested": (
@@ -90,6 +99,9 @@ def make_config_echo(config: BenchmarkConfig) -> dict[str, Any]:
         ),
         "qk_norm_rope_backend_requested": (
             config.qk_norm_rope_backend
+        ),
+        "quant_gemm_backend_requested": (
+            config.quant_gemm_backend
         ),
         "ignore_eos": IGNORE_EOS,
         "warmup": config.warmup,
@@ -236,6 +248,11 @@ def validate_result(result: dict[str, Any]):
         raise AssertionError("output token total invariant failed")
 
     for req in requests:
+        if len(req["completion_token_ids"]) != req["actual_output_tokens"]:
+            raise AssertionError(
+                f"request {req['request_id']} completion token count "
+                "invariant failed"
+            )
         if not (req["finish_time_s"] >= req["first_token_time_s"] >= req["submit_time_s"]):
             raise AssertionError(f"request {req['request_id']} time ordering invariant failed")
         if req["latency_s"] < 0 or req["ttft_s"] < 0 or req["service_ttft_s"] < 0:
@@ -257,15 +274,21 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
     owns_llm = llm is None
     if llm is None:
         model_path = expand_model_path(config.model)
-        llm = LLM(
-            model_path,
-            enforce_eager=config.enforce_eager,
-            max_model_len=config.max_model_len,
-            decode_attention_backend=config.decode_attention_backend,
-            kv_cache_write_backend=config.kv_cache_write_backend,
-            rms_norm_backend=config.rms_norm_backend,
-            qk_norm_rope_backend=config.qk_norm_rope_backend,
-        )
+        llm_kwargs = {
+            "enforce_eager": config.enforce_eager,
+            "max_model_len": config.max_model_len,
+            "gpu_memory_utilization": config.gpu_memory_utilization,
+            "decode_attention_backend": config.decode_attention_backend,
+            "kv_cache_write_backend": config.kv_cache_write_backend,
+            "rms_norm_backend": config.rms_norm_backend,
+            "qk_norm_rope_backend": config.qk_norm_rope_backend,
+            "quant_gemm_backend": config.quant_gemm_backend,
+        }
+        if config.max_num_batched_tokens is not None:
+            llm_kwargs["max_num_batched_tokens"] = config.max_num_batched_tokens
+        if config.engine_max_num_seqs is not None:
+            llm_kwargs["max_num_seqs"] = config.engine_max_num_seqs
+        llm = LLM(model_path, **llm_kwargs)
     try:
         if not hasattr(llm.scheduler, "mixed_batch"):
             raise RuntimeError("Scheduler does not expose mixed_batch; cannot honor --mixed-batch/--no-mixed-batch")
@@ -277,8 +300,17 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
 
         if config.warmup:
             warmup_prompt = workload[0][0][: min(16, len(workload[0][0]))] if workload else [0]
-            llm.generate([warmup_prompt], SamplingParams(ignore_eos=True, max_tokens=1), use_tqdm=False)
-
+            warmup_prompts = [warmup_prompt] * config.num_seqs
+            llm.generate(
+                warmup_prompts,
+                SamplingParams(
+                    temperature=config.temperature,
+                    ignore_eos=True,
+                    max_tokens=2,
+                ),
+                use_tqdm=False,
+            )
+        torch.manual_seed(config.seed)
         reset_memory_stats()
         sync_cuda_if_needed(config.sync_step_timing)
 
@@ -288,7 +320,14 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
 
         for prompt, planned_output_tokens in workload:
             submit_time_s = time.perf_counter() - benchmark_start
-            seq_id = llm.add_request(prompt, SamplingParams(temperature=0.6, ignore_eos=IGNORE_EOS, max_tokens=planned_output_tokens))
+            seq_id = llm.add_request(
+                prompt,
+                SamplingParams(
+                    temperature=config.temperature,
+                    ignore_eos=IGNORE_EOS,
+                    max_tokens=planned_output_tokens,
+                ),
+            )
             request_records[seq_id] = {
                 "request_id": seq_id,
                 "submit_time_s": submit_time_s,
@@ -298,6 +337,7 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                 "prompt_tokens": len(prompt),
                 "planned_output_tokens": planned_output_tokens,
                 "actual_output_tokens": None,
+                "completion_token_ids": None,
                 "finish_reason": None,
                 "latency_s": None,
                 "queue_time_s": None,
@@ -336,6 +376,7 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                 if seq.is_finished and record["finish_time_s"] is None:
                     record["finish_time_s"] = end_time_s
                     record["actual_output_tokens"] = actual_output_tokens
+                    record["completion_token_ids"] = list(seq.completion_token_ids)
                     record["finish_reason"] = finish_reason(
                         seq,
                         getattr(llm.tokenizer, "eos_token_id", None),
@@ -411,6 +452,11 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             llm.model_runner,
             "qk_norm_rope_backend",
             config.qk_norm_rope_backend,
+        )
+        config_echo["quant_gemm_backend_effective"] = getattr(
+            llm.model_runner,
+            "quant_gemm_backend",
+            config.quant_gemm_backend,
         )
         result = {
             "config": config_echo,
@@ -515,7 +561,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--input-len", type=int, default=None)
     parser.add_argument("--output-len", type=int, default=None)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--temperature", type=float, default=0.6)
     parser.add_argument("--max-model-len", type=int, default=4096)
+    parser.add_argument("--max-num-batched-tokens", type=int, default=None)
+    parser.add_argument("--engine-max-num-seqs", type=int, default=None)
+    parser.add_argument("--gpu-memory-utilization", type=float, default=0.9)
     parser.add_argument("--enforce-eager", action="store_true")
     parser.add_argument(
         "--decode-attention-backend",
@@ -536,6 +586,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--qk-norm-rope-backend",
         choices=("torch", "cutlass"),
         default="torch",
+    )
+    parser.add_argument(
+        "--quant-gemm-backend",
+        choices=("triton", "cutlass"),
+        default="cutlass",
     )
     parser.add_argument("--mixed-batch", dest="mixed_batch", action="store_true", default=True)
     parser.add_argument("--no-mixed-batch", dest="mixed_batch", action="store_false")

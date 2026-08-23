@@ -65,6 +65,8 @@ class ModelRunner:
                 stacklevel=2,
             )
         self.model = load_runner_model(config, hf_config)
+        self.quant_gemm_backend_requested = config.quant_gemm_backend
+        self.quant_gemm_backend = config.quant_gemm_backend
         self.kv_cache_write_backend_requested = (
             config.kv_cache_write_backend
         )

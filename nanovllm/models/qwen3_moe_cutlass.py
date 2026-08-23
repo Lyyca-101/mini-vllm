@@ -18,6 +18,7 @@ from kernels.norm.cutlass_rms_norm_loader import (
     cutlass_rms_norm,
 )
 from kernels.quant_gemm.cutlass_loader import w4a16_gptq_cutlass
+from kernels.quant_gemm.triton_w4a16 import w4a16_gptq_triton
 from nanovllm.models.qwen3_moe import (
     GPTQLinearWeights,
     Qwen3MoeAttentionWeights,
@@ -32,13 +33,6 @@ from nanovllm.models.qwen3_moe_layer import (
     Qwen3MoeStageOutputs,
 )
 from nanovllm.utils.qwen3_moe_checkpoint import Qwen3MoeCheckpointSpec
-
-
-def _linear(
-    x: torch.Tensor,
-    weights: GPTQLinearWeights,
-) -> torch.Tensor:
-    return w4a16_gptq_cutlass(x, *weights.as_tuple()).to(x.dtype)
 
 
 def _validate_target_spec(spec: Qwen3MoeCheckpointSpec):
@@ -71,6 +65,25 @@ class Qwen3MoeCutlassBackend:
 
     supports_context_attention = True
 
+    def __init__(self, quant_gemm_backend: str = "cutlass"):
+        if quant_gemm_backend not in ("triton", "cutlass"):
+            raise ValueError(
+                "quant_gemm_backend must be \"triton\" or \"cutlass\""
+            )
+        self.quant_gemm_backend = quant_gemm_backend
+
+    def _linear(
+        self,
+        x: torch.Tensor,
+        weights: GPTQLinearWeights,
+    ) -> torch.Tensor:
+        kernel = (
+            w4a16_gptq_triton
+            if self.quant_gemm_backend == "triton"
+            else w4a16_gptq_cutlass
+        )
+        return kernel(x, *weights.as_tuple()).to(x.dtype)
+
     def rms_norm(self, x, weight, eps):
         return cutlass_rms_norm(x.contiguous(), weight, eps)
 
@@ -94,13 +107,13 @@ class Qwen3MoeCutlassBackend:
     ) -> Qwen3MoeAttentionStageOutputs:
         _validate_target_spec(spec)
         tokens = hidden_states.shape[0]
-        query = _linear(hidden_states, weights.q_proj).view(
+        query = self._linear(hidden_states, weights.q_proj).view(
             tokens, spec.num_attention_heads, spec.head_dim
         )
-        key = _linear(hidden_states, weights.k_proj).view(
+        key = self._linear(hidden_states, weights.k_proj).view(
             tokens, spec.num_key_value_heads, spec.head_dim
         )
-        value = _linear(hidden_states, weights.v_proj).view(
+        value = self._linear(hidden_states, weights.v_proj).view(
             tokens, spec.num_key_value_heads, spec.head_dim
         )
         query, key = cutlass_qk_norm_rope(
@@ -117,7 +130,7 @@ class Qwen3MoeCutlassBackend:
             if attention_executor is None
             else attention_executor(query, key, value)
         )
-        output = _linear(context.flatten(1), weights.o_proj)
+        output = self._linear(context.flatten(1), weights.o_proj)
         return Qwen3MoeAttentionStageOutputs(
             query=query,
             key=key,

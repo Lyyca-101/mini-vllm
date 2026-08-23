@@ -37,8 +37,6 @@ def validate_runner_model_config(config: Config) -> None:
     if not config.enforce_eager:
         unsupported.append("enforce_eager=True")
     required_backends = {
-        "decode_attention_backend": "cutlass",
-        "kv_cache_write_backend": "cutlass",
         "rms_norm_backend": "cutlass",
         "qk_norm_rope_backend": "cutlass",
     }
@@ -63,7 +61,7 @@ def load_runner_model(
         validate_runner_model_config(config)
         _, model = load_qwen3_moe_resident_model(
             config.model,
-            Qwen3MoeCutlassBackend(),
+            Qwen3MoeCutlassBackend(config.quant_gemm_backend),
             device,
         )
         return model

@@ -19,6 +19,7 @@ def make_config(**overrides):
         "kv_cache_write_backend": "cutlass",
         "rms_norm_backend": "cutlass",
         "qk_norm_rope_backend": "cutlass",
+        "quant_gemm_backend": "cutlass",
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -27,6 +28,15 @@ def make_config(**overrides):
 class RunnerModelConfigTest(unittest.TestCase):
     def test_qwen3_moe_accepts_explicit_cutlass_contract(self):
         validate_runner_model_config(make_config())
+
+    def test_qwen3_moe_accepts_hybrid_attention_and_quant_backends(self):
+        validate_runner_model_config(
+            make_config(
+                decode_attention_backend="flash",
+                kv_cache_write_backend="triton",
+                quant_gemm_backend="triton",
+            )
+        )
 
     def test_qwen3_moe_reports_every_unsupported_setting(self):
         config = make_config(
@@ -44,8 +54,6 @@ class RunnerModelConfigTest(unittest.TestCase):
         message = str(raised.exception)
         self.assertIn("tensor_parallel_size=1", message)
         self.assertIn("enforce_eager=True", message)
-        self.assertIn('decode_attention_backend="cutlass"', message)
-        self.assertIn('kv_cache_write_backend="cutlass"', message)
         self.assertIn('rms_norm_backend="cutlass"', message)
         self.assertIn('qk_norm_rope_backend="cutlass"', message)
 
@@ -78,7 +86,7 @@ class RunnerModelLoadingTest(unittest.TestCase):
         )
 
         self.assertIs(actual, expected)
-        backend_class.assert_called_once_with()
+        backend_class.assert_called_once_with("cutlass")
         resident_loader.assert_called_once_with(
             "/model",
             backend_class.return_value,
