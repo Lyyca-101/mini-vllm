@@ -152,9 +152,12 @@ The reference-selected token remains rank 2 in the CUTLASS-W4A16 profiles. The
 controlled matrix therefore localizes this token flip to accumulated dense
 W4A16 numerical differences; it does not implicate paged decode attention or
 scheduler history. This result still does not establish exact numerical
-equivalence. The next numerical investigation should compare CUTLASS dense
-W4A16 against Triton and dequantize-then-matmul references at model projection
-shapes, separately for prefill and small-M decode.
+equivalence. The completed
+projection and 48-layer follow-up is documented in
+`qwen3_moe_dense_w4a16_accuracy.md`. All 21 standalone real-weight projection
+cases pass the existing tolerance. The first discontinuity instead occurs at
+the layer-0 MoE top-8/top-9 routing boundary, where a 0.001953125 margin is
+rounded into a tie and changes one selected expert set.
 
 ## Conclusion and next measurement
 
@@ -166,13 +169,13 @@ it cannot yet attribute the 19.3% TPOT increase to either kernel.
 
 Proceed in this order:
 
-1. Run projection-level CUTLASS W4A16 correctness diagnostics against Triton
-   and dequantize-then-matmul references for QKV, O, and shared-expert shapes at
-   prefill and decode M values.
+1. Add route-set overlap and layer/logit error thresholds so exact greedy-token
+   equality is not the only model correctness gate.
 2. Extend the end-to-end benchmark to the same 2x2 matrix and repeat each
    profile at least three times for batch sizes 1, 4, and 16 with short and
    long contexts.
-3. Select a phase-aware backend policy only after the per-axis performance
-   results are available.
+3. Run semantic prompts and a small perplexity or teacher-forced
+   log-likelihood set, then select a phase-aware backend from quality and
+   per-axis performance evidence.
 4. Compare the selected mini-vLLM composition with upstream vLLM GPTQ-Marlin
    on the same checkpoint, GPU, prompts, and output lengths.

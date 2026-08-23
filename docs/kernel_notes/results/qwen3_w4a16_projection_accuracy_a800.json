@@ -1,0 +1,3793 @@
+{
+  "activation_dtype": "float16",
+  "atol": 0.02,
+  "cuda_version": "12.4",
+  "device_name": "NVIDIA A800 80GB PCIe",
+  "diagnostic": "qwen3_moe_real_projection_w4a16",
+  "diagnostic_complete": true,
+  "expert_index": 0,
+  "git_commit": "8a23ff44e21dfd76beba2182c23b548b74b7afab",
+  "layer_index": 0,
+  "m_values": [
+    1,
+    4,
+    128
+  ],
+  "model_dir": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+  "results": [
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.59375,
+        "mean": 0.028026511892676353,
+        "min": -3.515625,
+        "rms": 1.0018092393875122
+      },
+      "case_name": "q_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9951171875,
+          "max_abs_error": 0.00048828125,
+          "mean_abs_error": 6.301270332187414e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.3889388103270903e-05,
+          "rmse": 1.6001045878510922e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.991455078125,
+          "max_abs_error": 0.00048828125,
+          "mean_abs_error": 8.621718734502792e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.8330625355010852e-05,
+          "rmse": 1.8975770217366517e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9951171875,
+          "max_abs_error": 0.00048828125,
+          "mean_abs_error": 3.5148696042597294e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 1.7227705029654317e-05,
+          "rmse": 1.1539069419086445e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000244140625,
+          "max_abs_error": 0.0005292743444442749,
+          "mean_abs_error": 8.291743142763153e-05,
+          "p99_abs_error": 0.00031990415300242603,
+          "relative_l2_error": 0.00016030679398681968,
+          "rmse": 0.00010737404227256775,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009510517120361328,
+          "mean_abs_error": 9.19507147045806e-05,
+          "p99_abs_error": 0.00045967698679305613,
+          "relative_l2_error": 0.000205133474082686,
+          "rmse": 0.00013739783025812358,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00537109375,
+          "max_abs_error": 1.33514404296875e-05,
+          "mean_abs_error": 1.5993923625501338e-06,
+          "p99_abs_error": 6.318092346191406e-06,
+          "relative_l2_error": 3.192743861291092e-06,
+          "rmse": 2.138502395609976e-06,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009291172027587891,
+          "mean_abs_error": 0.00013034588482696563,
+          "p99_abs_error": 0.0005248189554549754,
+          "relative_l2_error": 0.0002609867078717798,
+          "rmse": 0.000174809800228104,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000244140625,
+          "max_abs_error": 0.0005291178822517395,
+          "mean_abs_error": 8.294371218653396e-05,
+          "p99_abs_error": 0.0003215284086763859,
+          "relative_l2_error": 0.00016035423323046416,
+          "rmse": 0.00010740580910351127,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000244140625,
+          "max_abs_error": 0.0009577274322509766,
+          "mean_abs_error": 9.194167796522379e-05,
+          "p99_abs_error": 0.0004593372577801347,
+          "relative_l2_error": 0.00020508153829723597,
+          "rmse": 0.00013736305118072778,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 2.762312412261963,
+          "mean": -0.021476231515407562,
+          "min": -3.982468605041504,
+          "rms": 0.6698026657104492
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 2.7620670795440674,
+          "mean": -0.02147686667740345,
+          "min": -3.982546091079712,
+          "rms": 0.6698034405708313
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 2.76171875,
+          "mean": -0.021473126485943794,
+          "min": -3.982421875,
+          "rms": 0.6697972416877747
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 2.762302875518799,
+          "mean": -0.021476220339536667,
+          "min": -3.982463836669922,
+          "rms": 0.6698008179664612
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 1,
+        "N": 4096
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.q_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.65234375,
+        "mean": 0.016277402639389038,
+        "min": -3.4453125,
+        "rms": 0.999334454536438
+      },
+      "case_name": "q_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.992919921875,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 9.180184861179441e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 3.307265797047876e-05,
+          "rmse": 2.154278445232194e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.98883056640625,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.5359328244812787e-06,
+          "p99_abs_error": 9.5367431640625e-07,
+          "relative_l2_error": 4.175438516540453e-05,
+          "rmse": 2.7197842427995056e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9945068359375,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 6.198570190463215e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.548898737586569e-05,
+          "rmse": 1.6602953110123053e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001220703125,
+          "max_abs_error": 0.0009857416152954102,
+          "mean_abs_error": 8.018796506803483e-05,
+          "p99_abs_error": 0.0002895897487178445,
+          "relative_l2_error": 0.0001586271246196702,
+          "rmse": 0.00010332604142604396,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 6.103515625e-05,
+          "max_abs_error": 0.0012869834899902344,
+          "mean_abs_error": 8.943115244619548e-05,
+          "p99_abs_error": 0.00045740604400634766,
+          "relative_l2_error": 0.00020702114852610976,
+          "rmse": 0.00013484891678672284,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00433349609375,
+          "max_abs_error": 1.4781951904296875e-05,
+          "mean_abs_error": 1.5467716139028198e-06,
+          "p99_abs_error": 6.318092346191406e-06,
+          "relative_l2_error": 3.1617576041753637e-06,
+          "rmse": 2.0594886791514e-06,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00018310546875,
+          "max_abs_error": 0.0014486312866210938,
+          "mean_abs_error": 0.00012633658479899168,
+          "p99_abs_error": 0.0005212235264480114,
+          "relative_l2_error": 0.0002614830737002194,
+          "rmse": 0.00017032404139172286,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00018310546875,
+          "max_abs_error": 0.000977635383605957,
+          "mean_abs_error": 8.019494998734444e-05,
+          "p99_abs_error": 0.0002886928850784898,
+          "relative_l2_error": 0.0001586508733453229,
+          "rmse": 0.00010334151738788933,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001220703125,
+          "max_abs_error": 0.0012722015380859375,
+          "mean_abs_error": 8.945292211137712e-05,
+          "p99_abs_error": 0.00045730709098279476,
+          "relative_l2_error": 0.0002070557529805228,
+          "rmse": 0.00013487145770341158,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 2.804694414138794,
+          "mean": -0.010785212740302086,
+          "min": -4.32159948348999,
+          "rms": 0.6513763666152954
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 2.8047332763671875,
+          "mean": -0.010784883052110672,
+          "min": -4.321761131286621,
+          "rms": 0.6513769030570984
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 2.8046875,
+          "mean": -0.010785313323140144,
+          "min": -4.3203125,
+          "rms": 0.6513774991035461
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 2.8046886920928955,
+          "mean": -0.010785195045173168,
+          "min": -4.321584701538086,
+          "rms": 0.6513746380805969
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 4,
+        "N": 4096
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.q_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 4.83984375,
+        "mean": 0.0014899962116032839,
+        "min": -5.03125,
+        "rms": 1.0006723403930664
+      },
+      "case_name": "q_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9882736206054688,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 1.5833005591048277e-06,
+          "p99_abs_error": 1.9073486328125e-06,
+          "relative_l2_error": 4.5065611629979685e-05,
+          "rmse": 2.938897887361236e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9882736206054688,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 1.5833005591048277e-06,
+          "p99_abs_error": 1.9073486328125e-06,
+          "relative_l2_error": 4.5065611629979685e-05,
+          "rmse": 2.938897887361236e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 1.0,
+          "max_abs_error": 0.0,
+          "mean_abs_error": 0.0,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 0.0,
+          "rmse": 0.0,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001773834228515625,
+          "max_abs_error": 0.000965118408203125,
+          "mean_abs_error": 8.09451739769429e-05,
+          "p99_abs_error": 0.0002955198287963867,
+          "relative_l2_error": 0.0001603661075932905,
+          "rmse": 0.00010458092583576217,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000148773193359375,
+          "max_abs_error": 0.0018649101257324219,
+          "mean_abs_error": 8.930509648052976e-05,
+          "p99_abs_error": 0.00045931339263916016,
+          "relative_l2_error": 0.00020749484247062355,
+          "rmse": 0.00013531518925447017,
+          "row_argmax_match_count": 127,
+          "row_argmax_match_rate": 0.9921875,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00521087646484375,
+          "max_abs_error": 1.9073486328125e-05,
+          "mean_abs_error": 1.5759609368615202e-06,
+          "p99_abs_error": 6.4373016357421875e-06,
+          "relative_l2_error": 3.2480318168381928e-06,
+          "rmse": 2.118162001352175e-06,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 9.918212890625e-05,
+          "max_abs_error": 0.0019521713256835938,
+          "mean_abs_error": 0.0001266781473532319,
+          "p99_abs_error": 0.0005280971527099609,
+          "relative_l2_error": 0.0002622983301989734,
+          "rmse": 0.00017105485312640667,
+          "row_argmax_match_count": 127,
+          "row_argmax_match_rate": 0.9921875,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00018310546875,
+          "max_abs_error": 0.000958561897277832,
+          "mean_abs_error": 8.095685188891366e-05,
+          "p99_abs_error": 0.00029540061950683594,
+          "relative_l2_error": 0.0001603849814273417,
+          "rmse": 0.00010459322220413014,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000152587890625,
+          "max_abs_error": 0.0018777847290039062,
+          "mean_abs_error": 8.928915485739708e-05,
+          "p99_abs_error": 0.0004591941833496094,
+          "relative_l2_error": 0.00020747933012899011,
+          "rmse": 0.00013530506112147123,
+          "row_argmax_match_count": 127,
+          "row_argmax_match_rate": 0.9921875,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 5.1885576248168945,
+          "mean": -0.0006813046056777239,
+          "min": -4.388376235961914,
+          "rms": 0.652138888835907
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 5.188377380371094,
+          "mean": -0.0006812082137912512,
+          "min": -4.388587474822998,
+          "rms": 0.6521385908126831
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 5.1875,
+          "mean": -0.0006815308006480336,
+          "min": -4.38671875,
+          "rms": 0.6521375775337219
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 5.188538551330566,
+          "mean": -0.0006813039071857929,
+          "min": -4.388364791870117,
+          "rms": 0.6521371006965637
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 128,
+        "N": 4096
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.q_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.2421875,
+        "mean": 0.0112991351634264,
+        "min": -3.662109375,
+        "rms": 0.9903829097747803
+      },
+      "case_name": "k_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9921875,
+          "max_abs_error": 6.103515625e-05,
+          "mean_abs_error": 1.2665987014770508e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 3.3404191981389886e-06,
+          "rmse": 2.6993732262781123e-06,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.982421875,
+          "max_abs_error": 0.00048828125,
+          "mean_abs_error": 2.1867454051971436e-06,
+          "p99_abs_error": 3.6049168556928635e-06,
+          "relative_l2_error": 3.835434836219065e-05,
+          "rmse": 3.0993840482551605e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.978515625,
+          "max_abs_error": 0.00048828125,
+          "mean_abs_error": 2.305954694747925e-06,
+          "p99_abs_error": 3.814697265625e-06,
+          "relative_l2_error": 3.849915447062813e-05,
+          "rmse": 3.111093974439427e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.00045548565685749054,
+          "mean_abs_error": 0.0001005033846013248,
+          "p99_abs_error": 0.0003499449812807143,
+          "relative_l2_error": 0.00015713809989392757,
+          "rmse": 0.0001269751082872972,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0016541481018066406,
+          "mean_abs_error": 0.00011078054376412183,
+          "p99_abs_error": 0.00047320843441411853,
+          "relative_l2_error": 0.00021577578445430845,
+          "rmse": 0.00017436716007068753,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00390625,
+          "max_abs_error": 1.2874603271484375e-05,
+          "mean_abs_error": 2.1578625819529407e-06,
+          "p99_abs_error": 8.610499207861722e-06,
+          "relative_l2_error": 3.5738532915274845e-06,
+          "rmse": 2.8878637294837972e-06,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0014986991882324219,
+          "mean_abs_error": 0.00015816961240489036,
+          "p99_abs_error": 0.0006524003692902625,
+          "relative_l2_error": 0.00026739027816802263,
+          "rmse": 0.00021606413065455854,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0004569981247186661,
+          "mean_abs_error": 0.00010028021642938256,
+          "p99_abs_error": 0.00035069131990894675,
+          "relative_l2_error": 0.00015690158761572093,
+          "rmse": 0.00012678398343268782,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.001667022705078125,
+          "mean_abs_error": 0.00011117756366729736,
+          "p99_abs_error": 0.00047220473061315715,
+          "relative_l2_error": 0.00021653456497006118,
+          "rmse": 0.00017498031957075,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 4.174127101898193,
+          "mean": 0.03300350904464722,
+          "min": -1.9884105920791626,
+          "rms": 0.8080557584762573
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 4.174282550811768,
+          "mean": 0.033005256205797195,
+          "min": -1.9883233308792114,
+          "rms": 0.8080477714538574
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 4.17578125,
+          "mean": 0.03301399201154709,
+          "min": -1.98828125,
+          "rms": 0.8080941438674927
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 4.174114227294922,
+          "mean": 0.03300349786877632,
+          "min": -1.9884029626846313,
+          "rms": 0.808053195476532
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 1,
+        "N": 512
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.k_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.765625,
+        "mean": -0.0041787768714129925,
+        "min": -4.1484375,
+        "rms": 1.002500295639038
+      },
+      "case_name": "k_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.99658203125,
+          "max_abs_error": 0.00048828125,
+          "mean_abs_error": 3.885943442583084e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 1.551253990328405e-05,
+          "rmse": 1.2091450116713531e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.990234375,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.6898848116397858e-06,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 3.83898732252419e-05,
+          "rmse": 2.992342706420459e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.98828125,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.8400605767965317e-06,
+          "p99_abs_error": 1.2064119800925255e-06,
+          "relative_l2_error": 4.023198562208563e-05,
+          "rmse": 3.135933729936369e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.000550389289855957,
+          "mean_abs_error": 9.943403711076826e-05,
+          "p99_abs_error": 0.00033177377190440893,
+          "relative_l2_error": 0.00016299396520480514,
+          "rmse": 0.00012704753316938877,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009486675262451172,
+          "mean_abs_error": 0.00010620117973303422,
+          "p99_abs_error": 0.00048477781820110977,
+          "relative_l2_error": 0.00021297443890944123,
+          "rmse": 0.00016600567323621362,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0048828125,
+          "max_abs_error": 1.8596649169921875e-05,
+          "mean_abs_error": 1.936557282533613e-06,
+          "p99_abs_error": 8.316637831740081e-06,
+          "relative_l2_error": 3.377670282134204e-06,
+          "rmse": 2.6327509203838417e-06,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0011425018310546875,
+          "mean_abs_error": 0.0001520461228210479,
+          "p99_abs_error": 0.0006204028613865376,
+          "relative_l2_error": 0.0002632061077747494,
+          "rmse": 0.0002051590709015727,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.000548243522644043,
+          "mean_abs_error": 9.951886022463441e-05,
+          "p99_abs_error": 0.00033253495348617435,
+          "relative_l2_error": 0.00016302589210681617,
+          "rmse": 0.0001270724314963445,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00048828125,
+          "max_abs_error": 0.0009558200836181641,
+          "mean_abs_error": 0.00010623985144775361,
+          "p99_abs_error": 0.0004855192091781646,
+          "relative_l2_error": 0.00021304948313627392,
+          "rmse": 0.00016606415738351643,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 4.102437973022461,
+          "mean": -0.024581555277109146,
+          "min": -2.932274580001831,
+          "rms": 0.7794598340988159
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 4.102705001831055,
+          "mean": -0.024579141288995743,
+          "min": -2.932492256164551,
+          "rms": 0.7794616222381592
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 4.1015625,
+          "mean": -0.024578535929322243,
+          "min": -2.931640625,
+          "rms": 0.7794629335403442
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 4.102419376373291,
+          "mean": -0.02458149567246437,
+          "min": -2.932262659072876,
+          "rms": 0.7794576287269592
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 4,
+        "N": 512
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.k_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 4.85546875,
+        "mean": 5.6436852901242673e-05,
+        "min": -4.09765625,
+        "rms": 1.0010532140731812
+      },
+      "case_name": "k_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9950408935546875,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 7.220423867693171e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.8483404094004072e-05,
+          "rmse": 2.207043689850252e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9879608154296875,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 2.0025845515192486e-06,
+          "p99_abs_error": 1.9073486328125e-06,
+          "relative_l2_error": 4.6324767026817426e-05,
+          "rmse": 3.589479820220731e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9887237548828125,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 1.5606665328959934e-06,
+          "p99_abs_error": 1.0314397513866425e-06,
+          "relative_l2_error": 3.860426295432262e-05,
+          "rmse": 2.99126095342217e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0002288818359375,
+          "max_abs_error": 0.0006896257400512695,
+          "mean_abs_error": 9.846375178312883e-05,
+          "p99_abs_error": 0.00034122623037546873,
+          "relative_l2_error": 0.00016273697838187218,
+          "rmse": 0.00012609752593562007,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001373291015625,
+          "max_abs_error": 0.0013728141784667969,
+          "mean_abs_error": 0.00010693303192965686,
+          "p99_abs_error": 0.0004788637161254883,
+          "relative_l2_error": 0.0002074013464152813,
+          "rmse": 0.00016070545825641602,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.004974365234375,
+          "max_abs_error": 2.4318695068359375e-05,
+          "mean_abs_error": 1.8982668734679464e-06,
+          "p99_abs_error": 7.510185241699219e-06,
+          "relative_l2_error": 3.2734699288994307e-06,
+          "rmse": 2.5364529392390978e-06,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 9.1552734375e-05,
+          "max_abs_error": 0.0016951560974121094,
+          "mean_abs_error": 0.00015303801046684384,
+          "p99_abs_error": 0.0006021209992468357,
+          "relative_l2_error": 0.0002638992154970765,
+          "rmse": 0.00020448357099667192,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001373291015625,
+          "max_abs_error": 0.0006941556930541992,
+          "mean_abs_error": 9.848643094301224e-05,
+          "p99_abs_error": 0.0003412702935747802,
+          "relative_l2_error": 0.00016279211558867246,
+          "rmse": 0.00012614025035873055,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 4.57763671875e-05,
+          "max_abs_error": 0.0013599395751953125,
+          "mean_abs_error": 0.00010694370575947687,
+          "p99_abs_error": 0.00047906069085001945,
+          "relative_l2_error": 0.00020741496700793505,
+          "rmse": 0.0001607160083949566,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 4.118560314178467,
+          "mean": -0.0028869605157524347,
+          "min": -4.74353551864624,
+          "rms": 0.7748535871505737
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 4.118872165679932,
+          "mean": -0.002886651549488306,
+          "min": -4.743882656097412,
+          "rms": 0.7748547792434692
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 4.1171875,
+          "mean": -0.0028870892710983753,
+          "min": -4.7421875,
+          "rms": 0.7748525142669678
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 4.118547439575195,
+          "mean": -0.0028869519010186195,
+          "min": -4.743511199951172,
+          "rms": 0.7748514413833618
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 128,
+        "N": 512
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.k_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.294921875,
+        "mean": 0.0293012373149395,
+        "min": -2.84375,
+        "rms": 0.9900732636451721
+      },
+      "case_name": "v_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.998046875,
+          "max_abs_error": 9.5367431640625e-07,
+          "mean_abs_error": 1.862645149230957e-09,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 6.767453442080296e-08,
+          "rmse": 4.214684778958144e-08,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.99609375,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.9371509552001953e-06,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 6.930757808731869e-05,
+          "rmse": 4.3163639929844067e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.994140625,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.9390136003494263e-06,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 6.930721428943798e-05,
+          "rmse": 4.316366175771691e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.00033730268478393555,
+          "mean_abs_error": 8.234284177888185e-05,
+          "p99_abs_error": 0.0002603249449748546,
+          "relative_l2_error": 0.00016395628335885704,
+          "rmse": 0.00010210910841124132,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0006766319274902344,
+          "mean_abs_error": 8.86796333361417e-05,
+          "p99_abs_error": 0.0004585731076076627,
+          "relative_l2_error": 0.00021349739108700305,
+          "rmse": 0.0001329634978901595,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00390625,
+          "max_abs_error": 8.821487426757812e-06,
+          "mean_abs_error": 1.550502929603681e-06,
+          "p99_abs_error": 5.7089346228167415e-06,
+          "relative_l2_error": 3.329814262542641e-06,
+          "rmse": 2.073748191833147e-06,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0007631778717041016,
+          "mean_abs_error": 0.0001270278007723391,
+          "p99_abs_error": 0.0005260795587673783,
+          "relative_l2_error": 0.0002653604024089873,
+          "rmse": 0.00016526180843356997,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.00033621490001678467,
+          "mean_abs_error": 8.237886504502967e-05,
+          "p99_abs_error": 0.0002608336217235774,
+          "relative_l2_error": 0.00016404430789407343,
+          "rmse": 0.00010216391819994897,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0006699562072753906,
+          "mean_abs_error": 8.864683331921697e-05,
+          "p99_abs_error": 0.00046596548054367304,
+          "relative_l2_error": 0.00021362659754231572,
+          "rmse": 0.00013304395542945713,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 2.0123953819274902,
+          "mean": 0.0725739598274231,
+          "min": -1.9092482328414917,
+          "rms": 0.6227836608886719
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 2.012481927871704,
+          "mean": 0.07257604598999023,
+          "min": -1.909282922744751,
+          "rms": 0.6227824687957764
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 2.01171875,
+          "mean": 0.072573721408844,
+          "min": -1.9091796875,
+          "rms": 0.6227874159812927
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 2.0123887062072754,
+          "mean": 0.07257381081581116,
+          "min": -1.9092440605163574,
+          "rms": 0.6227819323539734
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 1,
+        "N": 512
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.v_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.4453125,
+        "mean": -0.008213896304368973,
+        "min": -4.328125,
+        "rms": 0.9920884966850281
+      },
+      "case_name": "v_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9970703125,
+          "max_abs_error": 0.00048828125,
+          "mean_abs_error": 4.78146830573678e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.009768104471732e-05,
+          "rmse": 1.2652000805246644e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.98779296875,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 2.042448613792658e-06,
+          "p99_abs_error": 5.836598575115204e-06,
+          "relative_l2_error": 4.945379259879701e-05,
+          "rmse": 3.113233469775878e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9892578125,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.683511072769761e-06,
+          "p99_abs_error": 1.6171106835827231e-06,
+          "relative_l2_error": 4.559015724225901e-05,
+          "rmse": 2.8700165785267018e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.00041598081588745117,
+          "mean_abs_error": 8.025415445445105e-05,
+          "p99_abs_error": 0.0002769443381112069,
+          "relative_l2_error": 0.00016182454419322312,
+          "rmse": 0.00010187221778323874,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009007453918457031,
+          "mean_abs_error": 8.850960875861347e-05,
+          "p99_abs_error": 0.00044459462515078485,
+          "relative_l2_error": 0.00020632508676499128,
+          "rmse": 0.00012988688831683248,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00732421875,
+          "max_abs_error": 9.417533874511719e-06,
+          "mean_abs_error": 1.5566884030704387e-06,
+          "p99_abs_error": 6.2304752646014094e-06,
+          "relative_l2_error": 3.2758055112935835e-06,
+          "rmse": 2.0621903331630165e-06,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.000736236572265625,
+          "mean_abs_error": 0.00012476235860958695,
+          "p99_abs_error": 0.0004861009365413338,
+          "relative_l2_error": 0.0002603520988486707,
+          "rmse": 0.00016389755182899535,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0004177093505859375,
+          "mean_abs_error": 8.029669697862118e-05,
+          "p99_abs_error": 0.0002749358827713877,
+          "relative_l2_error": 0.00016184071137104183,
+          "rmse": 0.00010188238957198337,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.00089263916015625,
+          "mean_abs_error": 8.854654151946306e-05,
+          "p99_abs_error": 0.00044337514555081725,
+          "relative_l2_error": 0.00020641023002099246,
+          "rmse": 0.00012994049757253379,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 2.230410575866699,
+          "mean": -0.009101665578782558,
+          "min": -2.190915107727051,
+          "rms": 0.6295233368873596
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 2.2301454544067383,
+          "mean": -0.009096287190914154,
+          "min": -2.190873861312866,
+          "rms": 0.6295226216316223
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 2.23046875,
+          "mean": -0.009099739603698254,
+          "min": -2.19140625,
+          "rms": 0.6295254230499268
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 2.2304084300994873,
+          "mean": -0.009101678617298603,
+          "min": -2.190910577774048,
+          "rms": 0.6295216083526611
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 4,
+        "N": 512
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.v_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 4.671875,
+        "mean": -0.003931536339223385,
+        "min": -4.5546875,
+        "rms": 0.9997641444206238
+      },
+      "case_name": "v_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9949493408203125,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 5.506581146619283e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.3820110072847456e-05,
+          "rmse": 1.5197213542705867e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.988311767578125,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.5806599549250677e-06,
+          "p99_abs_error": 1.9073486328125e-06,
+          "relative_l2_error": 4.358583828434348e-05,
+          "rmse": 2.7807678634417243e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9896087646484375,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.2268183127162047e-06,
+          "p99_abs_error": 6.738118827342987e-07,
+          "relative_l2_error": 3.822785947704688e-05,
+          "rmse": 2.4389348254771903e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000213623046875,
+          "max_abs_error": 0.0005197525024414062,
+          "mean_abs_error": 8.121611608657986e-05,
+          "p99_abs_error": 0.00027488626074045897,
+          "relative_l2_error": 0.0001614168140804395,
+          "rmse": 0.00010298426786903292,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000152587890625,
+          "max_abs_error": 0.0009639263153076172,
+          "mean_abs_error": 8.857714419718832e-05,
+          "p99_abs_error": 0.00044655799865722656,
+          "relative_l2_error": 0.0002064448781311512,
+          "rmse": 0.00013171168393455446,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00518798828125,
+          "max_abs_error": 1.430511474609375e-05,
+          "mean_abs_error": 1.5744150232421816e-06,
+          "p99_abs_error": 6.198883056640625e-06,
+          "relative_l2_error": 3.2702789667382604e-06,
+          "rmse": 2.086437007164932e-06,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0002593994140625,
+          "max_abs_error": 0.0010943412780761719,
+          "mean_abs_error": 0.00012600820627994835,
+          "p99_abs_error": 0.0005015498027205467,
+          "relative_l2_error": 0.0002616235869936645,
+          "rmse": 0.00016691640485078096,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001678466796875,
+          "max_abs_error": 0.0005179643630981445,
+          "mean_abs_error": 8.123043517116457e-05,
+          "p99_abs_error": 0.00027549266815185547,
+          "relative_l2_error": 0.00016144965775310993,
+          "rmse": 0.00010300522262696177,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 9.1552734375e-05,
+          "max_abs_error": 0.0009684562683105469,
+          "mean_abs_error": 8.858465298544616e-05,
+          "p99_abs_error": 0.0004465165548026562,
+          "relative_l2_error": 0.00020642658637370914,
+          "rmse": 0.0001317000132985413,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 2.6819918155670166,
+          "mean": -0.0020346869714558125,
+          "min": -2.8412981033325195,
+          "rms": 0.6380014419555664
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 2.682182788848877,
+          "mean": -0.0020346781238913536,
+          "min": -2.841068983078003,
+          "rms": 0.6380020976066589
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 2.681640625,
+          "mean": -0.002034303732216358,
+          "min": -2.841796875,
+          "rms": 0.6379992961883545
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 2.681983232498169,
+          "mean": -0.0020346781238913536,
+          "min": -2.8412907123565674,
+          "rms": 0.6379997134208679
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 128,
+        "N": 512
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.v_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.259765625,
+        "mean": -0.01561751775443554,
+        "min": -3.341796875,
+        "rms": 0.9859910011291504
+      },
+      "case_name": "o_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.6083984375,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 0.00020018190843984485,
+          "p99_abs_error": 0.001953125,
+          "relative_l2_error": 0.00035131079494021833,
+          "rmse": 0.0004309344512876123,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.97607421875,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 6.469723302870989e-06,
+          "p99_abs_error": 6.103515625e-05,
+          "relative_l2_error": 7.16211216058582e-05,
+          "rmse": 8.785573299974203e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.6064453125,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 0.00020054122433066368,
+          "p99_abs_error": 0.001953125,
+          "relative_l2_error": 0.0003504304913803935,
+          "rmse": 0.0004298546409700066,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0012712478637695312,
+          "mean_abs_error": 0.00016735577082727104,
+          "p99_abs_error": 0.000590545532759279,
+          "relative_l2_error": 0.0001762833126122132,
+          "rmse": 0.00021623958309646696,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0036725997924804688,
+          "mean_abs_error": 0.00025958428159356117,
+          "p99_abs_error": 0.0011901535326614976,
+          "relative_l2_error": 0.0003032858367078006,
+          "rmse": 0.0003720247477758676,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00390625,
+          "max_abs_error": 4.1961669921875e-05,
+          "mean_abs_error": 5.488035640155431e-06,
+          "p99_abs_error": 2.288818359375e-05,
+          "relative_l2_error": 6.04932847636519e-06,
+          "rmse": 7.420364909194177e-06,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00048828125,
+          "max_abs_error": 0.0030078887939453125,
+          "mean_abs_error": 0.0003070758539251983,
+          "p99_abs_error": 0.0013749543577432632,
+          "relative_l2_error": 0.00034516677260398865,
+          "rmse": 0.0004234020598232746,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0013132095336914062,
+          "mean_abs_error": 0.0001676943793427199,
+          "p99_abs_error": 0.0005926961312070489,
+          "relative_l2_error": 0.0001766585191944614,
+          "rmse": 0.00021669981651939452,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0037145614624023438,
+          "mean_abs_error": 0.0002594437391962856,
+          "p99_abs_error": 0.0012041544541716576,
+          "relative_l2_error": 0.000303276174236089,
+          "rmse": 0.00037201287341304123,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 11.39476490020752,
+          "mean": 0.0031492896378040314,
+          "min": -7.96694803237915,
+          "rms": 1.226649284362793
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 11.396036148071289,
+          "mean": 0.0031466707587242126,
+          "min": -7.96643590927124,
+          "rms": 1.2266592979431152
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 11.3984375,
+          "mean": 0.0031630806624889374,
+          "min": -7.96484375,
+          "rms": 1.2266473770141602
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 11.394722938537598,
+          "mean": 0.003149334341287613,
+          "min": -7.966909408569336,
+          "rms": 1.2266427278518677
+        }
+      },
+      "shape": {
+        "K": 4096,
+        "M": 1,
+        "N": 2048
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.o_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.794921875,
+        "mean": -0.002743021585047245,
+        "min": -4.0546875,
+        "rms": 0.9932000041007996
+      },
+      "case_name": "o_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.609619140625,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 0.00018880520656239241,
+          "p99_abs_error": 0.001953125,
+          "relative_l2_error": 0.00031218057847581804,
+          "rmse": 0.0004076107870787382,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9788818359375,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 6.508904334623367e-06,
+          "p99_abs_error": 0.0001220703125,
+          "relative_l2_error": 6.114473944762722e-05,
+          "rmse": 7.98363471403718e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.609619140625,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 0.0001886183163151145,
+          "p99_abs_error": 0.001953125,
+          "relative_l2_error": 0.00031155315809883177,
+          "rmse": 0.00040679160156287253,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000244140625,
+          "max_abs_error": 0.0015212297439575195,
+          "mean_abs_error": 0.00016133178723976016,
+          "p99_abs_error": 0.0005683028139173985,
+          "relative_l2_error": 0.00015908062050584704,
+          "rmse": 0.00020770962873939425,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001220703125,
+          "max_abs_error": 0.0028765201568603516,
+          "mean_abs_error": 0.0002665109932422638,
+          "p99_abs_error": 0.0011811228469014168,
+          "relative_l2_error": 0.0002828561991918832,
+          "rmse": 0.0003693222824949771,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0032958984375,
+          "max_abs_error": 0.0001277923583984375,
+          "mean_abs_error": 5.950750164629426e-06,
+          "p99_abs_error": 2.384185791015625e-05,
+          "relative_l2_error": 6.216352630872279e-06,
+          "rmse": 8.116569915728178e-06,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.00379180908203125,
+          "mean_abs_error": 0.0003158699837513268,
+          "p99_abs_error": 0.0012895548716187477,
+          "relative_l2_error": 0.0003230007423553616,
+          "rmse": 0.00042173813562840223,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.001544952392578125,
+          "mean_abs_error": 0.00016150368901435286,
+          "p99_abs_error": 0.0005630361847579479,
+          "relative_l2_error": 0.00015927084314171225,
+          "rmse": 0.000207958000828512,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0028574466705322266,
+          "mean_abs_error": 0.0002666389918886125,
+          "p99_abs_error": 0.0011837775819003582,
+          "relative_l2_error": 0.0002829392615240067,
+          "rmse": 0.00036943075247108936,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 19.29450798034668,
+          "mean": 0.015428571030497551,
+          "min": -22.236309051513672,
+          "rms": 1.3056875467300415
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 19.29592514038086,
+          "mean": 0.015429533086717129,
+          "min": -22.235074996948242,
+          "rms": 1.3056879043579102
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 19.296875,
+          "mean": 0.015426639467477798,
+          "min": -22.234375,
+          "rms": 1.3056892156600952
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 19.29438018798828,
+          "mean": 0.015428435057401657,
+          "min": -22.23618507385254,
+          "rms": 1.3056803941726685
+        }
+      },
+      "shape": {
+        "K": 4096,
+        "M": 4,
+        "N": 2048
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.o_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 5.1484375,
+        "mean": 0.0006267614662647247,
+        "min": -4.78125,
+        "rms": 1.0034067630767822
+      },
+      "case_name": "o_proj",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9884223937988281,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 2.9230923246359453e-06,
+          "p99_abs_error": 2.86102294921875e-06,
+          "relative_l2_error": 4.432800778886303e-05,
+          "rmse": 5.582391167990863e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9800071716308594,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 5.560635145229753e-06,
+          "p99_abs_error": 6.103515625e-05,
+          "relative_l2_error": 6.15971366642043e-05,
+          "rmse": 7.757138519082218e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9890975952148438,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 2.71962494480249e-06,
+          "p99_abs_error": 1.9073486328125e-06,
+          "relative_l2_error": 4.305241964175366e-05,
+          "rmse": 5.42175184818916e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000194549560546875,
+          "max_abs_error": 0.004550039768218994,
+          "mean_abs_error": 0.00016439777391497046,
+          "p99_abs_error": 0.0005886428989470005,
+          "relative_l2_error": 0.00016955708269961178,
+          "rmse": 0.0002135301911039278,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000141143798828125,
+          "max_abs_error": 0.00707244873046875,
+          "mean_abs_error": 0.00017131843196693808,
+          "p99_abs_error": 0.0009036064147949219,
+          "relative_l2_error": 0.0002073969371849671,
+          "rmse": 0.00026118269306607544,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00235748291015625,
+          "max_abs_error": 0.0002117156982421875,
+          "mean_abs_error": 5.819082616653759e-06,
+          "p99_abs_error": 2.288818359375e-05,
+          "relative_l2_error": 6.208503691595979e-06,
+          "rmse": 7.81857488618698e-06,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000152587890625,
+          "max_abs_error": 0.0073604583740234375,
+          "mean_abs_error": 0.00024924398167058825,
+          "p99_abs_error": 0.0010273456573486328,
+          "relative_l2_error": 0.0002678674354683608,
+          "rmse": 0.00033733644522726536,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000141143798828125,
+          "max_abs_error": 0.004550248384475708,
+          "mean_abs_error": 0.00016452677664346993,
+          "p99_abs_error": 0.0005888435989618301,
+          "relative_l2_error": 0.0001696620020084083,
+          "rmse": 0.00021366232249420136,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 8.7738037109375e-05,
+          "max_abs_error": 0.00719451904296875,
+          "mean_abs_error": 0.00017131822824012488,
+          "p99_abs_error": 0.0009028911590576172,
+          "relative_l2_error": 0.00020742201013490558,
+          "rmse": 0.000261214270722121,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "attention",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 29.98164176940918,
+          "mean": -0.002360747428610921,
+          "min": -22.06490707397461,
+          "rms": 1.2593400478363037
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 29.979202270507812,
+          "mean": -0.0023608808405697346,
+          "min": -22.065200805664062,
+          "rms": 1.2593410015106201
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 29.984375,
+          "mean": -0.002361445687711239,
+          "min": -22.0625,
+          "rms": 1.259337306022644
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 29.981430053710938,
+          "mean": -0.0023607336916029453,
+          "min": -22.064739227294922,
+          "rms": 1.2593332529067993
+        }
+      },
+      "shape": {
+        "K": 4096,
+        "M": 128,
+        "N": 2048
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.self_attn.o_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.22265625,
+        "mean": 0.02462039142847061,
+        "min": -3.11328125,
+        "rms": 0.9894736409187317
+      },
+      "case_name": "expert_gate",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.99609375,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.3113021850585938e-06,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 3.3141317544505e-05,
+          "rmse": 3.5247267078375444e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.99609375,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.6093254089355469e-06,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 3.415687751839869e-05,
+          "rmse": 3.6327357520349324e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9973958730697632,
+          "max_abs_error": 0.000244140625,
+          "mean_abs_error": 3.3775967267501983e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 8.299470209749416e-06,
+          "rmse": 8.826856173982378e-06,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0005220174789428711,
+          "mean_abs_error": 0.00013106147525832057,
+          "p99_abs_error": 0.0004310733638703823,
+          "relative_l2_error": 0.00015415108646266162,
+          "rmse": 0.00016395268903579563,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009486675262451172,
+          "mean_abs_error": 0.00014965244918130338,
+          "p99_abs_error": 0.000748193881008774,
+          "relative_l2_error": 0.00020446281996555626,
+          "rmse": 0.00021745532285422087,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0052083334885537624,
+          "max_abs_error": 1.239776611328125e-05,
+          "mean_abs_error": 2.5831482162175234e-06,
+          "p99_abs_error": 9.377006790600717e-06,
+          "relative_l2_error": 3.1642537123843795e-06,
+          "rmse": 3.365384145581629e-06,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0010304450988769531,
+          "mean_abs_error": 0.00020696432329714298,
+          "p99_abs_error": 0.000818529340904206,
+          "relative_l2_error": 0.0002555503451731056,
+          "rmse": 0.0002717993629630655,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0005285739898681641,
+          "mean_abs_error": 0.00013120481162331998,
+          "p99_abs_error": 0.00043551038834266365,
+          "relative_l2_error": 0.0001544624101370573,
+          "rmse": 0.0001642838033149019,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009524822235107422,
+          "mean_abs_error": 0.00014938268577679992,
+          "p99_abs_error": 0.0007446460658684373,
+          "relative_l2_error": 0.00020413515449035913,
+          "rmse": 0.00021710683358833194,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "expert",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 2.9005463123321533,
+          "mean": -0.04242096468806267,
+          "min": -3.481921911239624,
+          "rms": 1.0635662078857422
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 2.9008781909942627,
+          "mean": -0.04241897165775299,
+          "min": -3.4821906089782715,
+          "rms": 1.0635844469070435
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 2.900390625,
+          "mean": -0.04241187870502472,
+          "min": -3.482421875,
+          "rms": 1.063544511795044
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 2.9005396366119385,
+          "mean": -0.04242081567645073,
+          "min": -3.481912136077881,
+          "rms": 1.063563346862793
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 1,
+        "N": 768
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.mlp.experts.0.gate_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 4.23046875,
+        "mean": 0.010790175758302212,
+        "min": -3.6640625,
+        "rms": 0.9906761646270752
+      },
+      "case_name": "expert_gate",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9957682490348816,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 8.701851470505062e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.483568459865637e-05,
+          "rmse": 2.5797742637223564e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.984375,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 3.2657796964485897e-06,
+          "p99_abs_error": 7.62939453125e-06,
+          "relative_l2_error": 4.9271326133748516e-05,
+          "rmse": 5.117981709190644e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9853515625,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 2.4565961211919785e-06,
+          "p99_abs_error": 3.814697265625e-06,
+          "relative_l2_error": 4.257381442585029e-05,
+          "rmse": 4.4222990254638717e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0007379055023193359,
+          "mean_abs_error": 0.00013768022472504526,
+          "p99_abs_error": 0.00045797936036251485,
+          "relative_l2_error": 0.00016708570183254778,
+          "rmse": 0.00017355798627249897,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00032552084303461015,
+          "max_abs_error": 0.0009665489196777344,
+          "mean_abs_error": 0.00014449527952820063,
+          "p99_abs_error": 0.0008141282014548779,
+          "relative_l2_error": 0.00020903284894302487,
+          "rmse": 0.00021713011665269732,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.005859375,
+          "max_abs_error": 1.5497207641601562e-05,
+          "mean_abs_error": 2.6441375666763633e-06,
+          "p99_abs_error": 9.844312444329262e-06,
+          "relative_l2_error": 3.3428379992983537e-06,
+          "rmse": 3.4723150292848004e-06,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0012042522430419922,
+          "mean_abs_error": 0.0002122405858244747,
+          "p99_abs_error": 0.0008940768893808126,
+          "relative_l2_error": 0.0002686726802494377,
+          "rmse": 0.0002790800645016134,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0007288455963134766,
+          "mean_abs_error": 0.00013768371718470007,
+          "p99_abs_error": 0.00045707987737841904,
+          "relative_l2_error": 0.00016704517474863678,
+          "rmse": 0.0001735158875817433,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009796619415283203,
+          "mean_abs_error": 0.00014455450582318008,
+          "p99_abs_error": 0.0008134604431688786,
+          "relative_l2_error": 0.00020910310558974743,
+          "rmse": 0.0002172031090594828,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "expert",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 3.523209810256958,
+          "mean": 0.041703514754772186,
+          "min": -3.745600700378418,
+          "rms": 1.0387356281280518
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 3.5229787826538086,
+          "mean": 0.04170375317335129,
+          "min": -3.745426654815674,
+          "rms": 1.0387362241744995
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 3.5234375,
+          "mean": 0.041705694049596786,
+          "min": -3.74609375,
+          "rms": 1.0387368202209473
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 3.5231964588165283,
+          "mean": 0.04170336574316025,
+          "min": -3.7455875873565674,
+          "rms": 1.038732647895813
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 4,
+        "N": 768
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.mlp.experts.0.gate_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 4.25390625,
+        "mean": 0.0005737191531807184,
+        "min": -4.12890625,
+        "rms": 0.9987316131591797
+      },
+      "case_name": "expert_gate",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.598236083984375,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 0.00016815341950859874,
+          "p99_abs_error": 0.0009765625,
+          "relative_l2_error": 0.00033464410807937384,
+          "rmse": 0.00034813646925613284,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.988250732421875,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 2.8132903935329523e-06,
+          "p99_abs_error": 1.9650906324386597e-06,
+          "relative_l2_error": 4.889676711172797e-05,
+          "rmse": 5.0868202379206195e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.5982564687728882,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 0.00016805643099360168,
+          "p99_abs_error": 0.0009765625,
+          "relative_l2_error": 0.0003343951248098165,
+          "rmse": 0.00034787747426889837,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00018310546875,
+          "max_abs_error": 0.000955730676651001,
+          "mean_abs_error": 0.00013711932115256786,
+          "p99_abs_error": 0.00045299530029296875,
+          "relative_l2_error": 0.00016612140461802483,
+          "rmse": 0.00017281946202274412,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00016276042151730508,
+          "max_abs_error": 0.0024394989013671875,
+          "mean_abs_error": 0.00022821400489192456,
+          "p99_abs_error": 0.0009727403521537781,
+          "relative_l2_error": 0.00029752886621281505,
+          "rmse": 0.0003095247957389802,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.004862467758357525,
+          "max_abs_error": 2.3365020751953125e-05,
+          "mean_abs_error": 2.6242469175485894e-06,
+          "p99_abs_error": 1.0251998901367188e-05,
+          "relative_l2_error": 3.333336508148932e-06,
+          "rmse": 3.4677325402299175e-06,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00010172526526730508,
+          "max_abs_error": 0.002591371536254883,
+          "mean_abs_error": 0.0002699499891605228,
+          "p99_abs_error": 0.0010543912649154663,
+          "relative_l2_error": 0.00034033265546895564,
+          "rmse": 0.0003540549660101533,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00016276042151730508,
+          "max_abs_error": 0.0009520649909973145,
+          "mean_abs_error": 0.00013712953659705818,
+          "p99_abs_error": 0.00045299530029296875,
+          "relative_l2_error": 0.00016613009211141616,
+          "rmse": 0.00017282849876210093,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 6.103515625e-05,
+          "max_abs_error": 0.0024247169494628906,
+          "mean_abs_error": 0.0002282019122503698,
+          "p99_abs_error": 0.0009732097387313843,
+          "relative_l2_error": 0.00029751184047199786,
+          "rmse": 0.0003095071006100625,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "expert",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 5.685757637023926,
+          "mean": -0.0005279008764773607,
+          "min": -4.415092468261719,
+          "rms": 1.040321707725525
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 5.686341285705566,
+          "mean": -0.0005284028593450785,
+          "min": -4.414955139160156,
+          "rms": 1.0403202772140503
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 5.6875,
+          "mean": -0.0005302043864503503,
+          "min": -4.4140625,
+          "rms": 1.0403186082839966
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 5.685737133026123,
+          "mean": -0.0005279009928926826,
+          "min": -4.415081024169922,
+          "rms": 1.0403187274932861
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 128,
+        "N": 768
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.mlp.experts.0.gate_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.251953125,
+        "mean": 0.007486345246434212,
+        "min": -3.763671875,
+        "rms": 0.9928003549575806
+      },
+      "case_name": "expert_up",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9973958730697632,
+          "max_abs_error": 3.814697265625e-06,
+          "mean_abs_error": 6.208817460162663e-09,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 1.4251288860123168e-07,
+          "rmse": 1.418874404635062e-07,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9895833730697632,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 2.580384489192511e-06,
+          "p99_abs_error": 6.294576451182365e-07,
+          "relative_l2_error": 4.150813037995249e-05,
+          "rmse": 4.1325867641717196e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.98828125,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 2.5865933821478393e-06,
+          "p99_abs_error": 3.1757517717778683e-06,
+          "relative_l2_error": 4.1508337744744495e-05,
+          "rmse": 4.1326169593958184e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0006608963012695312,
+          "mean_abs_error": 0.00013412412954494357,
+          "p99_abs_error": 0.00041663923184387386,
+          "relative_l2_error": 0.0001685623574303463,
+          "rmse": 0.00016782416787464172,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0010509490966796875,
+          "mean_abs_error": 0.0001305233163293451,
+          "p99_abs_error": 0.0005858493968844414,
+          "relative_l2_error": 0.00019402577891014516,
+          "rmse": 0.00019317425903864205,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00390625,
+          "max_abs_error": 1.5735626220703125e-05,
+          "mean_abs_error": 2.5664658096502535e-06,
+          "p99_abs_error": 9.853843948803842e-06,
+          "relative_l2_error": 3.4049871828756295e-06,
+          "rmse": 3.390107622180949e-06,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0013020833721384406,
+          "max_abs_error": 0.0009710788726806641,
+          "mean_abs_error": 0.0001998823427129537,
+          "p99_abs_error": 0.0006987706874497235,
+          "relative_l2_error": 0.00025937226018868387,
+          "rmse": 0.00025823633768595755,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0006563067436218262,
+          "mean_abs_error": 0.00013392666005529463,
+          "p99_abs_error": 0.000416554365074262,
+          "relative_l2_error": 0.00016833230620250106,
+          "rmse": 0.00016759512072894722,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0010352134704589844,
+          "mean_abs_error": 0.00013045476225670427,
+          "p99_abs_error": 0.0005855062045156956,
+          "relative_l2_error": 0.00019381243328098208,
+          "rmse": 0.00019296184473205358,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "expert",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 2.953441858291626,
+          "mean": 0.025179049000144005,
+          "min": -4.12995719909668,
+          "rms": 0.9956329464912415
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 2.9533979892730713,
+          "mean": 0.025183623656630516,
+          "min": -4.129770755767822,
+          "rms": 0.9956206679344177
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 2.953125,
+          "mean": 0.025182735174894333,
+          "min": -4.12890625,
+          "rms": 0.9956112504005432
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 2.953433036804199,
+          "mean": 0.0251790639013052,
+          "min": -4.129941463470459,
+          "rms": 0.9956300258636475
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 1,
+        "N": 768
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.mlp.experts.0.up_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.892578125,
+        "mean": 0.004528318997472525,
+        "min": -4.03515625,
+        "rms": 0.9955229163169861
+      },
+      "case_name": "expert_up",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9954427480697632,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 7.469207048416138e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.1028981791459955e-05,
+          "rmse": 2.2040620024199598e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.986328125,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 4.355407781986287e-06,
+          "p99_abs_error": 7.62939453125e-06,
+          "relative_l2_error": 5.406259879237041e-05,
+          "rmse": 5.666317156283185e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9866536855697632,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 3.939882844861131e-06,
+          "p99_abs_error": 4.9211084842681885e-06,
+          "relative_l2_error": 5.1204508054070175e-05,
+          "rmse": 5.366780169424601e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0006606578826904297,
+          "mean_abs_error": 0.00013602909166365862,
+          "p99_abs_error": 0.0004614080535247922,
+          "relative_l2_error": 0.00016454736760351807,
+          "rmse": 0.00017246222705580294,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009675025939941406,
+          "mean_abs_error": 0.00014407114940695465,
+          "p99_abs_error": 0.0007621394470334053,
+          "relative_l2_error": 0.0002021080581471324,
+          "rmse": 0.00021183084754738957,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0035807292442768812,
+          "max_abs_error": 1.52587890625e-05,
+          "mean_abs_error": 2.6569712190394057e-06,
+          "p99_abs_error": 1.049041748046875e-05,
+          "relative_l2_error": 3.309615976831992e-06,
+          "rmse": 3.4687836887314916e-06,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0014262199401855469,
+          "mean_abs_error": 0.00020775929442606866,
+          "p99_abs_error": 0.0008008459117263556,
+          "relative_l2_error": 0.00026101319235749543,
+          "rmse": 0.0002735681482590735,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0006600320339202881,
+          "mean_abs_error": 0.00013608805602416396,
+          "p99_abs_error": 0.0004670692142099142,
+          "relative_l2_error": 0.0001646571181481704,
+          "rmse": 0.00017257725994568318,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009722709655761719,
+          "mean_abs_error": 0.00014418386854231358,
+          "p99_abs_error": 0.0007681206334382296,
+          "relative_l2_error": 0.0002022884727921337,
+          "rmse": 0.00021201996423769742,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "expert",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 3.9822325706481934,
+          "mean": 0.0023481142707169056,
+          "min": -3.408766508102417,
+          "rms": 1.048095464706421
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 3.982025623321533,
+          "mean": 0.0023483638651669025,
+          "min": -3.408567428588867,
+          "rms": 1.0481008291244507
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 3.982421875,
+          "mean": 0.0023482150863856077,
+          "min": -3.408203125,
+          "rms": 1.0481070280075073
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 3.9822254180908203,
+          "mean": 0.002348117996007204,
+          "min": -3.4087560176849365,
+          "rms": 1.0480924844741821
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 4,
+        "N": 768
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.mlp.experts.0.up_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 4.54296875,
+        "mean": 0.0015226976247504354,
+        "min": -4.41015625,
+        "rms": 0.9988664388656616
+      },
+      "case_name": "expert_up",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.5960286855697632,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 0.00016765549662522972,
+          "p99_abs_error": 0.0009765625,
+          "relative_l2_error": 0.0003347617166582495,
+          "rmse": 0.0003445688053034246,
+          "row_argmax_match_count": 127,
+          "row_argmax_match_rate": 0.9921875,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9884847402572632,
+          "max_abs_error": 0.001953125,
+          "mean_abs_error": 2.648604549904121e-06,
+          "p99_abs_error": 1.9073486328125e-06,
+          "relative_l2_error": 4.6017285058042035e-05,
+          "rmse": 4.736543269245885e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.5959676504135132,
+          "max_abs_error": 0.00390625,
+          "mean_abs_error": 0.0001676674874033779,
+          "p99_abs_error": 0.0009765625,
+          "relative_l2_error": 0.0003348405589349568,
+          "rmse": 0.00034464994678273797,
+          "row_argmax_match_count": 127,
+          "row_argmax_match_rate": 0.9921875,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00016276042151730508,
+          "max_abs_error": 0.0008904337882995605,
+          "mean_abs_error": 0.0001371936232317239,
+          "p99_abs_error": 0.00046420004218816757,
+          "relative_l2_error": 0.00016879239410627633,
+          "rmse": 0.00017373783339280635,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00011189778888365254,
+          "max_abs_error": 0.0027251243591308594,
+          "mean_abs_error": 0.0002265863586217165,
+          "p99_abs_error": 0.0009496212005615234,
+          "relative_l2_error": 0.00029756620642729104,
+          "rmse": 0.00030628361855633557,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0046284995041787624,
+          "max_abs_error": 2.2172927856445312e-05,
+          "mean_abs_error": 2.6215845991828246e-06,
+          "p99_abs_error": 1.0251998901367188e-05,
+          "relative_l2_error": 3.3600281312828884e-06,
+          "rmse": 3.458462060734746e-06,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00014241537428461015,
+          "max_abs_error": 0.0025730133056640625,
+          "mean_abs_error": 0.0002690873225219548,
+          "p99_abs_error": 0.0010334216058254242,
+          "relative_l2_error": 0.0003419139247853309,
+          "rmse": 0.00035193166695535183,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00018310546875,
+          "max_abs_error": 0.0008909106254577637,
+          "mean_abs_error": 0.000137220456963405,
+          "p99_abs_error": 0.00046443939208984375,
+          "relative_l2_error": 0.00016883024363778532,
+          "rmse": 0.0001737767888698727,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 8.138021075865254e-05,
+          "max_abs_error": 0.0027322769165039062,
+          "mean_abs_error": 0.00022657887893728912,
+          "p99_abs_error": 0.0009488984942436218,
+          "relative_l2_error": 0.0002975566894747317,
+          "rmse": 0.0003062738396693021,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "expert",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 4.874270915985107,
+          "mean": -0.002429855987429619,
+          "min": -5.105222702026367,
+          "rms": 1.0292985439300537
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 4.874279499053955,
+          "mean": -0.0024303686805069447,
+          "min": -5.105602264404297,
+          "rms": 1.0292989015579224
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 4.875,
+          "mean": -0.0024310508742928505,
+          "min": -5.10546875,
+          "rms": 1.0292956829071045
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 4.87424898147583,
+          "mean": -0.0024298448115587234,
+          "min": -5.105209827423096,
+          "rms": 1.0292956829071045
+        }
+      },
+      "shape": {
+        "K": 2048,
+        "M": 128,
+        "N": 768
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.mlp.experts.0.up_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.544921875,
+        "mean": -0.07223725318908691,
+        "min": -2.8125,
+        "rms": 1.0008530616760254
+      },
+      "case_name": "expert_down",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.998046875,
+          "max_abs_error": 0.000244140625,
+          "mean_abs_error": 1.3050157576799393e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 7.931183063192293e-06,
+          "rmse": 5.407954176916974e-06,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.994140625,
+          "max_abs_error": 0.00048828125,
+          "mean_abs_error": 5.334150046110153e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 1.944783070939593e-05,
+          "rmse": 1.3260681043902878e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.99462890625,
+          "max_abs_error": 0.00048828125,
+          "mean_abs_error": 6.413320079445839e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.0988321921322495e-05,
+          "rmse": 1.4311090126284398e-05,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0004717707633972168,
+          "mean_abs_error": 8.872179023455828e-05,
+          "p99_abs_error": 0.0002937035751529038,
+          "relative_l2_error": 0.00016351600061170757,
+          "rmse": 0.00011149475903948769,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.00048828125,
+          "max_abs_error": 0.0009412765502929688,
+          "mean_abs_error": 9.371171472594142e-05,
+          "p99_abs_error": 0.00046507964725606143,
+          "relative_l2_error": 0.00020429579308256507,
+          "rmse": 0.00013930106069892645,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.015625,
+          "max_abs_error": 5.245208740234375e-06,
+          "mean_abs_error": 6.726589845129638e-07,
+          "p99_abs_error": 2.7418136596679688e-06,
+          "relative_l2_error": 1.3572030184150208e-06,
+          "rmse": 9.254157475879765e-07,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009708404541015625,
+          "mean_abs_error": 0.00013340849545784295,
+          "p99_abs_error": 0.0005190224619582295,
+          "relative_l2_error": 0.0002583418972790241,
+          "rmse": 0.000176152607309632,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0004717707633972168,
+          "mean_abs_error": 8.87242640601471e-05,
+          "p99_abs_error": 0.0002938846009783447,
+          "relative_l2_error": 0.00016353595128748566,
+          "rmse": 0.00011150836508022621,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009374618530273438,
+          "mean_abs_error": 9.373739885631949e-05,
+          "p99_abs_error": 0.0004644907603505999,
+          "relative_l2_error": 0.00020433796453289688,
+          "rmse": 0.0001393298152834177,
+          "row_argmax_match_count": 1,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 1,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "expert",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 2.2146928310394287,
+          "mean": -0.02001683972775936,
+          "min": -2.5936784744262695,
+          "rms": 0.6818557977676392
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 2.2145040035247803,
+          "mean": -0.020018329843878746,
+          "min": -2.5937180519104004,
+          "rms": 0.681858479976654
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 2.21484375,
+          "mean": -0.020013587549328804,
+          "min": -2.59375,
+          "rms": 0.6818596720695496
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 2.2146902084350586,
+          "mean": -0.02001681923866272,
+          "min": -2.593674421310425,
+          "rms": 0.6818550229072571
+        }
+      },
+      "shape": {
+        "K": 768,
+        "M": 1,
+        "N": 2048
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.mlp.experts.0.down_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.30859375,
+        "mean": 0.018977371975779533,
+        "min": -3.373046875,
+        "rms": 0.9742268919944763
+      },
+      "case_name": "expert_down",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.99609375,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 9.079012670554221e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 3.829272463917732e-05,
+          "rmse": 2.523734474380035e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.994384765625,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 1.1518714018166065e-06,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 4.270682984497398e-05,
+          "rmse": 2.814650724758394e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9971923828125,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 2.7470377972349524e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 1.9129080101265572e-05,
+          "rmse": 1.2607283679244574e-05,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001220703125,
+          "max_abs_error": 0.0004843473434448242,
+          "mean_abs_error": 8.82825261214748e-05,
+          "p99_abs_error": 0.0003046559286303818,
+          "relative_l2_error": 0.00017030086019076407,
+          "rmse": 0.0001122392131946981,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001220703125,
+          "max_abs_error": 0.0009613037109375,
+          "mean_abs_error": 9.345692524220794e-05,
+          "p99_abs_error": 0.00045871734619140625,
+          "relative_l2_error": 0.00020911723549943417,
+          "rmse": 0.00013782158202957362,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.016845703125,
+          "max_abs_error": 5.4836273193359375e-06,
+          "mean_abs_error": 6.381793014043069e-07,
+          "p99_abs_error": 2.687564119696617e-06,
+          "relative_l2_error": 1.3199404520491953e-06,
+          "rmse": 8.699272484591347e-07,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0,
+          "max_abs_error": 0.0009675025939941406,
+          "mean_abs_error": 0.00013459133333526552,
+          "p99_abs_error": 0.0005407601129263639,
+          "relative_l2_error": 0.00027045761817134917,
+          "rmse": 0.00017824895621743053,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0003662109375,
+          "max_abs_error": 0.0004833340644836426,
+          "mean_abs_error": 8.827809506328776e-05,
+          "p99_abs_error": 0.0003037824062630534,
+          "relative_l2_error": 0.00017028258298523724,
+          "rmse": 0.00011222717148484662,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001220703125,
+          "max_abs_error": 0.0009570121765136719,
+          "mean_abs_error": 9.344486170448363e-05,
+          "p99_abs_error": 0.0004588579759001732,
+          "relative_l2_error": 0.00020908568694721907,
+          "rmse": 0.00013780078734271228,
+          "row_argmax_match_count": 4,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 4,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "expert",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 2.588350534439087,
+          "mean": -0.0012095342390239239,
+          "min": -2.5807244777679443,
+          "rms": 0.6590662002563477
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 2.5884389877319336,
+          "mean": -0.0012100376188755035,
+          "min": -2.5809943675994873,
+          "rms": 0.6590642929077148
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 2.587890625,
+          "mean": -0.0012070685625076294,
+          "min": -2.580078125,
+          "rms": 0.6590636968612671
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 2.5883450508117676,
+          "mean": -0.001209530048072338,
+          "min": -2.5807206630706787,
+          "rms": 0.6590655446052551
+        }
+      },
+      "shape": {
+        "K": 768,
+        "M": 4,
+        "N": 2048
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.mlp.experts.0.down_proj"
+    },
+    {
+      "activation": {
+        "all_finite": true,
+        "max": 3.919921875,
+        "mean": -0.0007793931290507317,
+        "min": -4.44140625,
+        "rms": 0.9973946809768677
+      },
+      "case_name": "expert_down",
+      "comparisons_after_model_fp16_cast": {
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9950370788574219,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 6.643206234002719e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.8115458917454816e-05,
+          "rmse": 1.9283090296084993e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.9950370788574219,
+          "max_abs_error": 0.0009765625,
+          "mean_abs_error": 6.643206234002719e-07,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 2.8115458917454816e-05,
+          "rmse": 1.9283090296084993e-05,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 1.0,
+          "max_abs_error": 0.0,
+          "mean_abs_error": 0.0,
+          "p99_abs_error": 0.0,
+          "relative_l2_error": 0.0,
+          "rmse": 0.0,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "comparisons_fp32_output": {
+        "cutlass_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000164031982421875,
+          "max_abs_error": 0.0006587356328964233,
+          "mean_abs_error": 9.011505608214065e-05,
+          "p99_abs_error": 0.0003072430845350027,
+          "relative_l2_error": 0.00016678593237884343,
+          "rmse": 0.00011439083027653396,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000217437744140625,
+          "max_abs_error": 0.0009744167327880859,
+          "mean_abs_error": 9.648472041590139e-05,
+          "p99_abs_error": 0.0004597902297973633,
+          "relative_l2_error": 0.00020731045515276492,
+          "rmse": 0.00014218463911674917,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "cutlass_vs_triton": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.016414642333984375,
+          "max_abs_error": 7.867813110351562e-06,
+          "mean_abs_error": 6.666816716460744e-07,
+          "p99_abs_error": 2.86102294921875e-06,
+          "relative_l2_error": 1.330548684563837e-06,
+          "rmse": 9.125611768467934e-07,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "torch_a16_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.0001678466796875,
+          "max_abs_error": 0.0012166500091552734,
+          "mean_abs_error": 0.00013860902981832623,
+          "p99_abs_error": 0.0005350112915039062,
+          "relative_l2_error": 0.00026610554778017104,
+          "rmse": 0.00018250961147714406,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_fp32": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000179290771484375,
+          "max_abs_error": 0.0006593614816665649,
+          "mean_abs_error": 9.011752263177186e-05,
+          "p99_abs_error": 0.0003072023391723633,
+          "relative_l2_error": 0.00016679494001436979,
+          "rmse": 0.0001143970075645484,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        },
+        "triton_vs_torch_a16": {
+          "all_finite": true,
+          "allclose": true,
+          "exact_element_match_fraction": 0.000110626220703125,
+          "max_abs_error": 0.0009746551513671875,
+          "mean_abs_error": 9.648337436374277e-05,
+          "p99_abs_error": 0.00045990943908691406,
+          "relative_l2_error": 0.00020731124095618725,
+          "rmse": 0.00014218517753761262,
+          "row_argmax_match_count": 128,
+          "row_argmax_match_rate": 1.0,
+          "row_count": 128,
+          "within_tolerance_fraction": 1.0
+        }
+      },
+      "cutlass_contract_passed": true,
+      "family": "expert",
+      "outputs": {
+        "cutlass": {
+          "all_finite": true,
+          "max": 3.2006077766418457,
+          "mean": 0.00010946852853521705,
+          "min": -3.080324649810791,
+          "rms": 0.6858540177345276
+        },
+        "reference_fp32": {
+          "all_finite": true,
+          "max": 3.2003417015075684,
+          "mean": 0.00010968797141686082,
+          "min": -3.0802998542785645,
+          "rms": 0.6858541965484619
+        },
+        "torch_a16": {
+          "all_finite": true,
+          "max": 3.201171875,
+          "mean": 0.00010956049663946033,
+          "min": -3.080078125,
+          "rms": 0.6858536601066589
+        },
+        "triton": {
+          "all_finite": true,
+          "max": 3.2006032466888428,
+          "mean": 0.00010946759721264243,
+          "min": -3.080320358276367,
+          "rms": 0.6858533024787903
+        }
+      },
+      "shape": {
+        "K": 768,
+        "M": 128,
+        "N": 2048
+      },
+      "tensor_file": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4/model.safetensors",
+      "tensor_prefix": "model.layers.0.mlp.experts.0.down_proj"
+    }
+  ],
+  "rtol": 0.02,
+  "schema_version": 1,
+  "seed": 20260921,
+  "summary": {
+    "case_count": 21,
+    "cutlass_contract_all_passed": true,
+    "cutlass_contract_failure_count": 0,
+    "cutlass_contract_failures": [],
+    "cutlass_vs_triton_row_argmax_mismatch_count": 0,
+    "cutlass_vs_triton_row_count": 931,
+    "cutlass_vs_triton_worst_max_abs_error": 0.0002117156982421875,
+    "cutlass_vs_triton_worst_relative_l2_error": 6.216352630872279e-06
+  },
+  "tf32_allowed_for_fp32_reference": false,
+  "torch_version": "2.5.1+cu124"
+}
