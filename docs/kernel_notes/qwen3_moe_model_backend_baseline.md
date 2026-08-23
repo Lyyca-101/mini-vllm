@@ -97,9 +97,10 @@ cannot yet support an exact end-to-end numerical-equivalence claim.
 
 ## Pre-sampling logits diagnostic
 
-The follow-up diagnostic forces both profiles to consume the same greedy token
-history. This prevents autoregressive divergence from changing the input seen
-by later steps. The raw result is stored in
+The follow-up diagnostic runs all four cells of the decode-attention x
+dense-W4A16 matrix. Every profile consumes the same greedy token history
+selected by `flash_triton`, so autoregressive divergence cannot change later
+inputs. The raw result is stored in
 `results/qwen3_moe_backend_logits_a800.json`.
 
 ```bash
@@ -118,44 +119,60 @@ by later steps. The raw result is stored in
   docs/kernel_notes/results/qwen3_moe_backend_logits_a800.json
 ```
 
-Across 4 requests and 4 generation steps:
+The profiles keep CUTLASS KV-cache write, RMSNorm, and Q/K norm + RoPE
+fixed. Only decode attention and dense W4A16 change. Relative to the
+`flash_triton` reference:
 
-- 15 of 16 pre-sampling top-1 tokens matched (93.75%).
-- All 4 prefill top-1 tokens matched.
-- The only mismatch was decode step 1 for workload index 3, matching the
-  original generated-token divergence.
-- Global maximum absolute logit error was 0.7266 and mean absolute error was
-  0.0491.
+| Profile | Decode attention | Dense W4A16 | Top-1 matches | Max abs error | Mean abs error |
+| --- | --- | --- | ---: | ---: | ---: |
+| `flash_cutlass` | Flash | CUTLASS | 15/16 | 0.7368 | 0.06067 |
+| `cutlass_triton` | CUTLASS | Triton | 16/16 | 0.1953 | 0.00866 |
+| `cutlass_cutlass` | CUTLASS | CUTLASS | 15/16 | 0.7266 | 0.04913 |
 
-At the mismatch, tokens 16 and 17 were nearly tied:
+Comparing each axis while holding the other backend fixed gives the same
+attribution:
+
+| Changed axis | Fixed backend | Top-1 matches | Max abs error | Mean abs error |
+| --- | --- | ---: | ---: | ---: |
+| Flash -> CUTLASS decode attention | Triton W4A16 | 16/16 | 0.1953 | 0.00866 |
+| Flash -> CUTLASS decode attention | CUTLASS W4A16 | 16/16 | 0.5678 | 0.01631 |
+| Triton -> CUTLASS dense W4A16 | Flash attention | 15/16 | 0.7368 | 0.06067 |
+| Triton -> CUTLASS dense W4A16 | CUTLASS attention | 15/16 | 0.7188 | 0.04706 |
+
+Both dense-W4A16 substitutions reproduce the same mismatch at decode step 1
+for workload index 3. Both attention-only substitutions preserve all 16 top-1
+tokens. The mismatch remains a near tie:
 
 | Profile | Top-1 | Top-1 logit | Runner-up | Runner-up logit | Margin |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| hybrid_best | 16 | 13.2969 | 17 | 13.2578 | 0.0391 |
-| all_cutlass | 17 | 13.1562 | 16 | 13.1016 | 0.0547 |
+| `flash_triton` | 16 | 13.2969 | 17 | 13.2578 | 0.0391 |
+| `cutlass_cutlass` | 17 | 13.1562 | 16 | 13.1016 | 0.0547 |
 
-The hybrid-selected token remained rank 2 in all-CUTLASS. This is consistent
-with a near-tie being reversed by accumulated numerical differences, rather
-than evidence of an unrelated token-index or scheduler-history error. The
-mismatch-row maximum and mean absolute errors were 0.7266 and 0.1248,
-respectively, so exact numerical equivalence is still not established.
-
-The next isolation should run the other two cells of the 2x2 backend matrix:
-Flash decode with CUTLASS dense W4A16, and CUTLASS decode with Triton dense
-W4A16. That will separate projection/KV-cache differences from the paged
-decode-attention difference before implementing a phase-aware policy.
+The reference-selected token remains rank 2 in the CUTLASS-W4A16 profiles. The
+controlled matrix therefore localizes this token flip to accumulated dense
+W4A16 numerical differences; it does not implicate paged decode attention or
+scheduler history. This result still does not establish exact numerical
+equivalence. The next numerical investigation should compare CUTLASS dense
+W4A16 against Triton and dequantize-then-matmul references at model projection
+shapes, separately for prefill and small-M decode.
 
 ## Conclusion and next measurement
 
-A single global all-CUTLASS policy is not the current optimum. The evidence
-suggests a phase-aware composition:
+A single global all-CUTLASS policy is not the current optimum. The numerical
+matrix identifies CUTLASS dense W4A16 as the source of the observed top-1
+flip, while both controlled decode-attention substitutions retain 16/16 top-1
+agreement. The existing endpoint performance A/B changes both axes at once, so
+it cannot yet attribute the 19.3% TPOT increase to either kernel.
 
-- retain the faster CUTLASS path for larger-M prefill projections;
-- retain FlashAttention plus Triton dense W4A16 for small-M decode;
-- keep the existing CUTLASS norm, KV write, Router, Dispatch, expert, and
-  Combine stages.
+Proceed in this order:
 
-Before promoting that policy, repeat each profile at least three times and
-cover batch sizes 1, 4, and 16 with short and long contexts. The external
-throughput baseline remains upstream vLLM GPTQ-Marlin on the same checkpoint,
-GPU, prompt set, and output lengths.
+1. Run projection-level CUTLASS W4A16 correctness diagnostics against Triton
+   and dequantize-then-matmul references for QKV, O, and shared-expert shapes at
+   prefill and decode M values.
+2. Extend the end-to-end benchmark to the same 2x2 matrix and repeat each
+   profile at least three times for batch sizes 1, 4, and 16 with short and
+   long contexts.
+3. Select a phase-aware backend policy only after the per-axis performance
+   results are available.
+4. Compare the selected mini-vLLM composition with upstream vLLM GPTQ-Marlin
+   on the same checkpoint, GPU, prompts, and output lengths.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Diagnose Qwen3-MoE backend divergence before token sampling."""
+"""Isolate Qwen3-MoE backend divergence before token sampling."""
 
 from __future__ import annotations
 
@@ -19,17 +19,67 @@ if str(ROOT) not in sys.path:
 
 from bench import BenchmarkConfig, make_workload
 from nanovllm import LLM, SamplingParams
-from scripts.compare_qwen3_moe_model_backends import (
-    DEFAULT_MODEL,
-    PROFILES,
-)
+from scripts.compare_qwen3_moe_model_backends import DEFAULT_MODEL
+
+
+REFERENCE_PROFILE = "flash_triton"
+PROFILES = {
+    "flash_triton": {
+        "decode_attention_backend": "flash",
+        "kv_cache_write_backend": "cutlass",
+        "rms_norm_backend": "cutlass",
+        "qk_norm_rope_backend": "cutlass",
+        "quant_gemm_backend": "triton",
+    },
+    "flash_cutlass": {
+        "decode_attention_backend": "flash",
+        "kv_cache_write_backend": "cutlass",
+        "rms_norm_backend": "cutlass",
+        "qk_norm_rope_backend": "cutlass",
+        "quant_gemm_backend": "cutlass",
+    },
+    "cutlass_triton": {
+        "decode_attention_backend": "cutlass",
+        "kv_cache_write_backend": "cutlass",
+        "rms_norm_backend": "cutlass",
+        "qk_norm_rope_backend": "cutlass",
+        "quant_gemm_backend": "triton",
+    },
+    "cutlass_cutlass": {
+        "decode_attention_backend": "cutlass",
+        "kv_cache_write_backend": "cutlass",
+        "rms_norm_backend": "cutlass",
+        "qk_norm_rope_backend": "cutlass",
+        "quant_gemm_backend": "cutlass",
+    },
+}
+
+
+AXIS_COMPARISONS = {
+    "decode_attention_with_triton_gemm": (
+        "flash_triton",
+        "cutlass_triton",
+    ),
+    "decode_attention_with_cutlass_gemm": (
+        "flash_cutlass",
+        "cutlass_cutlass",
+    ),
+    "quant_gemm_with_flash_attention": (
+        "flash_triton",
+        "flash_cutlass",
+    ),
+    "quant_gemm_with_cutlass_attention": (
+        "cutlass_triton",
+        "cutlass_cutlass",
+    ),
+}
 
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Compare pre-sampling logits under a shared greedy continuation "
-            "for hybrid-best and all-CUTLASS Qwen3-MoE backends."
+            "Compare a 2x2 decode-attention x dense-W4A16 backend matrix "
+            "under one shared greedy continuation."
         )
     )
     parser.add_argument("model_dir", type=Path, nargs="?", default=DEFAULT_MODEL)
@@ -323,24 +373,45 @@ def main(argv=None):
         return 2
 
     try:
-        workload, reference_steps = run_profile(
-            "hybrid_best",
-            args,
-        )
+        workload, reference_steps = run_profile(REFERENCE_PROFILE, args)
+        profile_steps = {REFERENCE_PROFILE: reference_steps}
         forced_steps = [
             step["selected_tokens"] for step in reference_steps
         ]
-        _, candidate_steps = run_profile(
-            "all_cutlass",
-            args,
-            workload=workload,
-            forced_steps=forced_steps,
-        )
-        comparison = compare_profile_logits(
-            reference_steps,
-            candidate_steps,
-            args.top_k,
-        )
+        comparisons = {}
+        for profile_name in PROFILES:
+            if profile_name == REFERENCE_PROFILE:
+                continue
+            _, candidate_steps = run_profile(
+                profile_name,
+                args,
+                workload=workload,
+                forced_steps=forced_steps,
+            )
+            profile_steps[profile_name] = candidate_steps
+            comparisons[profile_name] = compare_profile_logits(
+                reference_steps,
+                candidate_steps,
+                args.top_k,
+            )
+        axis_summaries = {}
+        for comparison_name, (reference_name, candidate_name) in (
+            AXIS_COMPARISONS.items()
+        ):
+            comparison = compare_profile_logits(
+                profile_steps[reference_name],
+                profile_steps[candidate_name],
+                args.top_k,
+            )
+            axis_summaries[comparison_name] = {
+                "reference_profile": reference_name,
+                "candidate_profile": candidate_name,
+                **{
+                    key: value
+                    for key, value in comparison.items()
+                    if key != "comparisons"
+                },
+            }
     except (
         AssertionError,
         KeyError,
@@ -353,26 +424,42 @@ def main(argv=None):
         return 2
 
     payload = {
-        "schema_version": 1,
-        "diagnostic": "qwen3_moe_backend_pre_sampling_logits",
+        "schema_version": 2,
+        "diagnostic": "qwen3_moe_backend_logits_isolation_matrix",
         "model_dir": str(args.model_dir),
         "seed": args.seed,
         "num_seqs": args.num_seqs,
         "input_len": args.input_len,
         "steps": args.steps,
         "top_k": args.top_k,
-        "reference_profile": "hybrid_best",
-        "candidate_profile": "all_cutlass",
+        "profile_axes": {
+            "decode_attention_backend": ["flash", "cutlass"],
+            "quant_gemm_backend": ["triton", "cutlass"],
+        },
+        "fixed_backends": {
+            "kv_cache_write_backend": "cutlass",
+            "rms_norm_backend": "cutlass",
+            "qk_norm_rope_backend": "cutlass",
+        },
+        "profiles": PROFILES,
+        "reference_profile": REFERENCE_PROFILE,
+        "axis_summaries": axis_summaries,
         "shared_continuations": _continuations(
             reference_steps,
             args.num_seqs,
         ),
-        "summary": {
-            key: value
-            for key, value in comparison.items()
-            if key != "comparisons"
+        "summaries": {
+            profile_name: {
+                key: value
+                for key, value in comparison.items()
+                if key != "comparisons"
+            }
+            for profile_name, comparison in comparisons.items()
         },
-        "comparisons": comparison["comparisons"],
+        "comparisons": {
+            profile_name: comparison["comparisons"]
+            for profile_name, comparison in comparisons.items()
+        },
         "diagnostic_complete": True,
     }
     serialized = json.dumps(payload, indent=2, sort_keys=True)

@@ -5,6 +5,9 @@ import torch
 
 from nanovllm.engine.model_runner import ModelRunner
 from scripts.diagnose_qwen3_moe_backend_logits import (
+    AXIS_COMPARISONS,
+    PROFILES,
+    REFERENCE_PROFILE,
     compare_profile_logits,
 )
 
@@ -66,6 +69,41 @@ class ModelRunnerLogitsTest(unittest.TestCase):
 
 
 class LogitsComparisonTest(unittest.TestCase):
+    def test_profiles_form_two_by_two_isolation_matrix(self):
+        self.assertEqual(REFERENCE_PROFILE, "flash_triton")
+        self.assertEqual(
+            {
+                (
+                    profile["decode_attention_backend"],
+                    profile["quant_gemm_backend"],
+                )
+                for profile in PROFILES.values()
+            },
+            {
+                ("flash", "triton"),
+                ("flash", "cutlass"),
+                ("cutlass", "triton"),
+                ("cutlass", "cutlass"),
+            },
+        )
+        for profile in PROFILES.values():
+            self.assertEqual(profile["kv_cache_write_backend"], "cutlass")
+            self.assertEqual(profile["rms_norm_backend"], "cutlass")
+            self.assertEqual(profile["qk_norm_rope_backend"], "cutlass")
+
+        self.assertEqual(len(AXIS_COMPARISONS), 4)
+        for reference_name, candidate_name in AXIS_COMPARISONS.values():
+            changed_axes = {
+                key
+                for key in (
+                    "decode_attention_backend",
+                    "quant_gemm_backend",
+                )
+                if PROFILES[reference_name][key]
+                != PROFILES[candidate_name][key]
+            }
+            self.assertEqual(len(changed_axes), 1)
+
     def make_step(self, logits):
         return {
             "step_index": 0,
