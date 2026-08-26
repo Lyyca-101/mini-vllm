@@ -30,7 +30,12 @@ class Sequence:
         self.num_tokens = len(self.token_ids)
         # only record the number of prompt tokens
         self.num_prompt_tokens = len(token_ids)
+        # Tokens restored through prefix caching. This is cache state, not the
+        # scheduler's execution frontier.
         self.num_cached_tokens = 0
+        # Unified request-level execution frontier and optional future tokens.
+        self.num_computed_tokens = 0
+        self.spec_token_ids: list[int] = []
         self.block_table = []
         self.temperature = sampling_params.temperature
         self.max_tokens = sampling_params.max_tokens
@@ -60,6 +65,26 @@ class Sequence:
         return self.token_ids[self.num_prompt_tokens:]
 
     @property
+    def num_tokens_with_spec(self):
+        return self.num_tokens + len(self.spec_token_ids)
+
+    @property
+    def target_num_tokens(self):
+        return self.num_tokens_with_spec
+
+    @property
+    def num_pending_tokens(self):
+        return self.target_num_tokens - self.num_computed_tokens
+
+    def set_num_computed_tokens(self, value: int):
+        if value < 0 or value > self.target_num_tokens:
+            raise ValueError(
+                "num_computed_tokens must be in [0, target_num_tokens], "
+                f"got {value} for target {self.target_num_tokens}"
+            )
+        self.num_computed_tokens = value
+
+    @property
     def num_cached_blocks(self):
         return self.num_cached_tokens // self.block_size
 
@@ -84,11 +109,15 @@ class Sequence:
         self.num_tokens += 1
 
     def __getstate__(self):
-        return (self.num_tokens, self.num_prompt_tokens, self.num_cached_tokens, self.block_table,
-                self.token_ids if self.num_completion_tokens == 0 else self.last_token)
+        return (
+            self.num_tokens, self.num_prompt_tokens, self.num_cached_tokens,
+            self.num_computed_tokens, self.spec_token_ids, self.block_table,
+            self.token_ids if self.num_completion_tokens == 0 else self.last_token,
+        )
 
     def __setstate__(self, state):
-        self.num_tokens, self.num_prompt_tokens, self.num_cached_tokens, self.block_table = state[:-1]
+        (self.num_tokens, self.num_prompt_tokens, self.num_cached_tokens,
+         self.num_computed_tokens, self.spec_token_ids, self.block_table) = state[:-1]
         if self.num_completion_tokens == 0:
             self.token_ids = state[-1]
         else:

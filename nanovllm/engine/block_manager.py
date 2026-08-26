@@ -1,8 +1,34 @@
 from collections import deque
+from dataclasses import dataclass
+from itertools import count
 import xxhash
 import numpy as np
 
 from nanovllm.engine.sequence import Sequence
+
+
+@dataclass(frozen=True)
+class PrefixMatch:
+    block_ids: tuple[int, ...]
+    num_cached_tokens: int
+
+
+@dataclass(frozen=True)
+class KVReservation:
+    reservation_id: int
+    request_id: int
+    start_token: int
+    num_tokens: int
+    old_reserved_frontier: int
+    new_reserved_frontier: int
+    newly_allocated_block_ids: tuple[int, ...]
+
+
+@dataclass
+class _PendingReservation:
+    reservation: KVReservation
+    seq: Sequence
+    old_block_table_len: int
 
 
 class Block:
@@ -40,6 +66,9 @@ class BlockManager:
         self.free_block_ids: deque[int] = deque(range(num_blocks))
         # used block ID set
         self.used_block_ids: set[int] = set()
+        self._reservation_ids = count()
+        self._pending_reservations: dict[int, _PendingReservation] = {}
+        self._request_reservations: dict[int, int] = {}
 
     @classmethod
     def compute_hash(cls, token_ids: list[int], prefix: int = -1):
@@ -61,6 +90,162 @@ class BlockManager:
         assert self.blocks[block_id].ref_count == 0
         self.used_block_ids.remove(block_id)
         self.free_block_ids.append(block_id)
+
+    def lookup_prefix(
+        self,
+        token_ids: list[int],
+        max_tokens: int | None = None,
+    ) -> PrefixMatch:
+        """Return the longest committed full-block prefix."""
+        limit = (
+            len(token_ids) if max_tokens is None
+            else min(len(token_ids), max_tokens)
+        )
+        block_ids = []
+        h = -1
+        for start in range(0, limit - self.block_size + 1, self.block_size):
+            block_tokens = token_ids[start:start + self.block_size]
+            h = self.compute_hash(block_tokens, h)
+            block_id = self.hash_to_block_id.get(h, -1)
+            if block_id == -1:
+                break
+            block = self.blocks[block_id]
+            if block.hash != h or block.token_ids != block_tokens:
+                break
+            block_ids.append(block_id)
+        return PrefixMatch(tuple(block_ids), len(block_ids) * self.block_size)
+
+    def attach_prefix(self, seq: Sequence, match: PrefixMatch):
+        if seq.block_table or seq.num_computed_tokens:
+            raise ValueError("prefix can only be attached to an empty request")
+        for block_id in match.block_ids:
+            block = self.blocks[block_id]
+            if block.hash == -1 or len(block.token_ids) != self.block_size:
+                raise ValueError(f"block {block_id} is not a committed cache block")
+            if block_id in self.used_block_ids:
+                block.ref_count += 1
+            else:
+                block_hash = block.hash
+                block_tokens = block.token_ids
+                block = self._allocate_block(block_id)
+                block.update(block_hash, block_tokens)
+            seq.block_table.append(block_id)
+        seq.num_cached_tokens = match.num_cached_tokens
+        seq.set_num_computed_tokens(match.num_cached_tokens)
+
+    def _num_new_blocks_for_range(
+        self,
+        seq: Sequence,
+        start_token: int,
+        num_tokens: int,
+    ) -> int:
+        if num_tokens <= 0:
+            raise ValueError("num_tokens must be positive")
+        if start_token != seq.num_computed_tokens:
+            raise ValueError(
+                f"reservation starts at {start_token}, "
+                f"but committed frontier is {seq.num_computed_tokens}"
+            )
+        end_token = start_token + num_tokens
+        if end_token > seq.target_num_tokens:
+            raise ValueError(
+                f"reservation ends at {end_token}, "
+                f"but target frontier is {seq.target_num_tokens}"
+            )
+        required_blocks = (end_token + self.block_size - 1) // self.block_size
+        return max(0, required_blocks - len(seq.block_table))
+
+    def can_reserve(
+        self,
+        seq: Sequence,
+        start_token: int,
+        num_tokens: int,
+    ) -> bool:
+        if seq.seq_id in self._request_reservations:
+            return False
+        return len(self.free_block_ids) >= self._num_new_blocks_for_range(
+            seq, start_token, num_tokens
+        )
+
+    def reserve_slots(
+        self,
+        seq: Sequence,
+        start_token: int,
+        num_tokens: int,
+    ) -> KVReservation | None:
+        if seq.seq_id in self._request_reservations:
+            raise ValueError(f"request {seq.seq_id} already has a reservation")
+        num_new_blocks = self._num_new_blocks_for_range(
+            seq, start_token, num_tokens
+        )
+        if len(self.free_block_ids) < num_new_blocks:
+            return None
+
+        old_block_table_len = len(seq.block_table)
+        new_block_ids = []
+        for _ in range(num_new_blocks):
+            block_id = self.free_block_ids[0]
+            self._allocate_block(block_id)
+            seq.block_table.append(block_id)
+            new_block_ids.append(block_id)
+
+        reservation_id = next(self._reservation_ids)
+        reservation = KVReservation(
+            reservation_id=reservation_id,
+            request_id=seq.seq_id,
+            start_token=start_token,
+            num_tokens=num_tokens,
+            old_reserved_frontier=start_token,
+            new_reserved_frontier=start_token + num_tokens,
+            newly_allocated_block_ids=tuple(new_block_ids),
+        )
+        self._pending_reservations[reservation_id] = _PendingReservation(
+            reservation, seq, old_block_table_len
+        )
+        self._request_reservations[seq.seq_id] = reservation_id
+        return reservation
+
+    def commit(self, reservation_id: int) -> tuple[int, ...]:
+        pending = self._pending_reservations.pop(reservation_id)
+        reservation = pending.reservation
+        seq = pending.seq
+        self._request_reservations.pop(seq.seq_id)
+
+        published = []
+        num_full_blocks = reservation.new_reserved_frontier // self.block_size
+        for block_index in range(num_full_blocks):
+            block_id = seq.block_table[block_index]
+            block = self.blocks[block_id]
+            if block.hash != -1:
+                continue
+            token_ids = seq.block(block_index)
+            if len(token_ids) != self.block_size:
+                raise AssertionError("cannot publish an incomplete KV block")
+            prefix = (
+                self.blocks[seq.block_table[block_index - 1]].hash
+                if block_index > 0 else -1
+            )
+            if block_index > 0 and prefix == -1:
+                raise AssertionError("cannot publish after an invalid prefix block")
+            h = self.compute_hash(token_ids, prefix)
+            block.update(h, token_ids)
+            self.hash_to_block_id[h] = block_id
+            published.append(block_id)
+        return tuple(published)
+
+    def rollback(self, reservation_id: int):
+        pending = self._pending_reservations.pop(reservation_id)
+        reservation = pending.reservation
+        seq = pending.seq
+        self._request_reservations.pop(seq.seq_id)
+        del seq.block_table[pending.old_block_table_len:]
+        for block_id in reversed(reservation.newly_allocated_block_ids):
+            block = self.blocks[block_id]
+            block.ref_count -= 1
+            self._deallocate_block(block_id)
+
+    def detach_request(self, seq: Sequence):
+        self.deallocate(seq)
 
     def can_allocate(self, seq: Sequence) -> bool:
         return len(self.free_block_ids) >= seq.num_blocks
@@ -103,6 +288,9 @@ class BlockManager:
             seq.block_table.append(block_id)
 
     def deallocate(self, seq: Sequence):
+        if seq.seq_id in self._request_reservations:
+            raise ValueError(
+                f"request {seq.seq_id} has an active KV reservation")
         for block_id in reversed(seq.block_table):
             block = self.blocks[block_id]
             block.ref_count -= 1
