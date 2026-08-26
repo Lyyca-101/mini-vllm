@@ -167,15 +167,15 @@ flip, while both controlled decode-attention substitutions retain 16/16 top-1
 agreement. The existing endpoint performance A/B changes both axes at once, so
 it cannot yet attribute the 19.3% TPOT increase to either kernel.
 
-Proceed in this order:
+Proceed in this order. The first item is now implemented by the layer
+accumulation diagnostic with explicit, configurable route-set, layer-output,
+and final-logit thresholds:
 
-1. Add route-set overlap and layer/logit error thresholds so exact greedy-token
-   equality is not the only model correctness gate.
-2. Extend the end-to-end benchmark to the same 2x2 matrix and repeat each
+1. Extend the end-to-end benchmark to the same 2x2 matrix and repeat each
    profile at least three times for batch sizes 1, 4, and 16 with short and
    long contexts.
-3. Run semantic prompts and a small perplexity or teacher-forced
+2. Run semantic prompts and a small perplexity or teacher-forced
    log-likelihood set, then select a phase-aware backend from quality and
    per-axis performance evidence.
-4. Compare the selected mini-vLLM composition with upstream vLLM GPTQ-Marlin
+3. Compare the selected mini-vLLM composition with upstream vLLM GPTQ-Marlin
    on the same checkpoint, GPU, prompts, and output lengths.

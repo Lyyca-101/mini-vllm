@@ -7,6 +7,7 @@ from scripts.diagnose_qwen3_moe_dense_accumulation import (
     build_input_ids,
     compare_routes,
     compare_tensors,
+    evaluate_correctness_gate,
     parse_args,
     summarize,
     validate_args,
@@ -50,10 +51,30 @@ class DenseAccumulationConfigTest(unittest.TestCase):
         self.assertEqual(token_ids, [10, 11, 12])
         tokenizer.apply_chat_template.assert_called_once()
 
+    def test_semantic_prompt_accepts_batch_encoding_mapping(self):
+        args = parse_args(["--prompt", "Map this prompt.", "--continuation"])
+        tokenizer = Mock()
+        tokenizer.apply_chat_template.return_value = {
+            "input_ids": [10, 11, 12],
+            "attention_mask": [1, 1, 1],
+        }
+        spec = Mock(vocab_size=1024)
+
+        token_ids, source = build_input_ids(args, tokenizer, spec)
+
+        self.assertEqual(source, "semantic_prompt")
+        self.assertEqual(token_ids, [10, 11, 12])
+
     def test_rejects_out_of_range_workload_index(self):
         args = parse_args(["--num-seqs", "2", "--workload-index", "2"])
 
         with self.assertRaisesRegex(ValueError, "workload-index"):
+            validate_args(args)
+
+    def test_rejects_invalid_correctness_gate_threshold(self):
+        args = parse_args(["--min-local-route-set-overlap", "1.01"])
+
+        with self.assertRaisesRegex(ValueError, "must be in"):
             validate_args(args)
 
 
@@ -75,6 +96,13 @@ class DenseAccumulationMetricTest(unittest.TestCase):
         self.assertFalse(actual["all_equal"])
         self.assertFalse(actual["selected_sets_all_equal"])
         self.assertEqual(actual["token_mismatch_count"], 1)
+        self.assertEqual(actual["selected_expert_overlap_count"], 1)
+        self.assertEqual(actual["selected_expert_count"], 2)
+        self.assertEqual(actual["selected_expert_overlap_rate"], 0.5)
+        self.assertEqual(
+            actual["minimum_token_selected_expert_overlap_rate"],
+            0.5,
+        )
         self.assertEqual(
             actual["first_mismatch"]["token_index"],
             0,
@@ -161,6 +189,90 @@ class DenseAccumulationMetricTest(unittest.TestCase):
             0.3,
         )
         self.assertTrue(actual["semantic_divergence_detected"])
+
+    def test_correctness_gate_does_not_require_exact_top1(self):
+        layers = [
+            {
+                "local_same_input": {
+                    "routes": {
+                        "selected_expert_count": 16,
+                        "selected_expert_overlap_count": 15,
+                    },
+                    "stages": {
+                        "block.output": {
+                            "all_finite": True,
+                            "relative_l2_error": 0.004,
+                        }
+                    },
+                }
+            }
+        ]
+        final_logits = {
+            "last_position": {
+                "all_finite": True,
+                "relative_l2_error": 0.07,
+            },
+            "top1_equal": False,
+        }
+
+        actual = evaluate_correctness_gate(
+            layers,
+            final_logits,
+            min_local_route_set_overlap=0.9,
+            max_local_block_relative_l2_error=0.005,
+            max_final_logits_relative_l2_error=0.08,
+        )
+
+        self.assertTrue(actual["passed"])
+        self.assertFalse(actual["exact_top1_equal_diagnostic"])
+
+    def test_correctness_gate_reports_each_failed_criterion(self):
+        layers = [
+            {
+                "local_same_input": {
+                    "routes": {
+                        "selected_expert_count": 8,
+                        "selected_expert_overlap_count": 6,
+                    },
+                    "stages": {
+                        "block.output": {
+                            "all_finite": True,
+                            "relative_l2_error": 0.02,
+                        }
+                    },
+                }
+            }
+        ]
+        final_logits = {
+            "last_position": {
+                "all_finite": True,
+                "relative_l2_error": 0.1,
+            },
+            "top1_equal": True,
+        }
+
+        actual = evaluate_correctness_gate(
+            layers,
+            final_logits,
+            min_local_route_set_overlap=0.9,
+            max_local_block_relative_l2_error=0.005,
+            max_final_logits_relative_l2_error=0.08,
+        )
+
+        self.assertFalse(actual["passed"])
+        self.assertFalse(
+            actual["criteria"]["local_route_set_overlap"]["passed"]
+        )
+        self.assertFalse(
+            actual["criteria"][
+                "worst_local_block_relative_l2_error"
+            ]["passed"]
+        )
+        self.assertFalse(
+            actual["criteria"]["final_logits_relative_l2_error"][
+                "passed"
+            ]
+        )
 
 
 if __name__ == "__main__":

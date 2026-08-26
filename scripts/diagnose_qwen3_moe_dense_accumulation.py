@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Mapping
 import subprocess
 import sys
 import time
@@ -34,6 +35,9 @@ from nanovllm.utils.qwen3_moe_loader import (
 
 DEFAULT_MODEL = Path("/opt/models/Qwen3-30B-A3B-GPTQ-Int4")
 DEFAULT_CONTINUATION = [220]
+DEFAULT_MIN_LOCAL_ROUTE_SET_OVERLAP = 0.999
+DEFAULT_MAX_LOCAL_BLOCK_RELATIVE_L2_ERROR = 5e-3
+DEFAULT_MAX_FINAL_LOGITS_RELATIVE_L2_ERROR = 8e-2
 
 
 def parse_args(argv=None):
@@ -65,6 +69,33 @@ def parse_args(argv=None):
     parser.add_argument("--rtol", type=float, default=2e-2)
     parser.add_argument("--atol", type=float, default=2e-2)
     parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument(
+        "--min-local-route-set-overlap",
+        type=float,
+        default=DEFAULT_MIN_LOCAL_ROUTE_SET_OVERLAP,
+        help=(
+            "Minimum selected-expert set overlap across same-input layer "
+            "comparisons (default: %(default)s)."
+        ),
+    )
+    parser.add_argument(
+        "--max-local-block-relative-l2-error",
+        type=float,
+        default=DEFAULT_MAX_LOCAL_BLOCK_RELATIVE_L2_ERROR,
+        help=(
+            "Maximum per-layer block-output relative L2 error under the "
+            "same input (default: %(default)s)."
+        ),
+    )
+    parser.add_argument(
+        "--max-final-logits-relative-l2-error",
+        type=float,
+        default=DEFAULT_MAX_FINAL_LOGITS_RELATIVE_L2_ERROR,
+        help=(
+            "Maximum last-position logit relative L2 error after full "
+            "propagation (default: %(default)s)."
+        ),
+    )
     parser.add_argument("--json-out", type=Path)
     return parser.parse_args(argv)
 
@@ -83,6 +114,18 @@ def validate_args(args, spec: Qwen3MoeCheckpointSpec | None = None):
         raise ValueError("--device-index must be non-negative")
     if args.rtol < 0 or args.atol < 0:
         raise ValueError("--rtol and --atol must be non-negative")
+    if not 0 <= args.min_local_route_set_overlap <= 1:
+        raise ValueError(
+            "--min-local-route-set-overlap must be in [0, 1]"
+        )
+    if args.max_local_block_relative_l2_error < 0:
+        raise ValueError(
+            "--max-local-block-relative-l2-error must be non-negative"
+        )
+    if args.max_final_logits_relative_l2_error < 0:
+        raise ValueError(
+            "--max-final-logits-relative-l2-error must be non-negative"
+        )
     if args.top_k < 2:
         raise ValueError("--top-k must be at least 2")
     if any(token_id < 0 for token_id in args.continuation):
@@ -107,10 +150,26 @@ def build_input_ids(args, tokenizer, spec) -> tuple[list[int], str]:
             add_generation_prompt=True,
             enable_thinking=False,
         )
+        if isinstance(encoded, Mapping):
+            if "input_ids" not in encoded:
+                raise ValueError(
+                    "chat template result does not contain input_ids"
+                )
+            encoded = encoded["input_ids"]
         if isinstance(encoded, torch.Tensor):
             prompt_ids = encoded.flatten().tolist()
         else:
             prompt_ids = list(encoded)
+            if prompt_ids and isinstance(prompt_ids[0], list):
+                if len(prompt_ids) != 1:
+                    raise ValueError(
+                        "chat template returned more than one sequence"
+                    )
+                prompt_ids = list(prompt_ids[0])
+        if any(not isinstance(token_id, int) for token_id in prompt_ids):
+            raise TypeError(
+                "chat template input_ids must contain integer token IDs"
+            )
         source = "semantic_prompt"
     else:
         special_ids = set(
@@ -224,6 +283,11 @@ def compare_routes(reference, candidate) -> dict[str, Any]:
     reference_sets = torch.sort(reference_ids, dim=-1).values
     candidate_sets = torch.sort(candidate_ids, dim=-1).values
     set_row_mismatch = (reference_sets != candidate_sets).any(dim=-1)
+    selected_expert_count = reference_ids.numel()
+    overlap_per_token = (
+        reference_ids.unsqueeze(-1) == candidate_ids.unsqueeze(-2)
+    ).any(dim=-1).sum(dim=-1)
+    selected_expert_overlap_count = int(overlap_per_token.sum().item())
     row_mismatch_count = int(row_mismatch.sum().item())
     first_mismatch = None
     if row_mismatch_count:
@@ -274,6 +338,17 @@ def compare_routes(reference, candidate) -> dict[str, Any]:
         "token_mismatch_count": row_mismatch_count,
         "selected_set_token_mismatch_count": int(
             set_row_mismatch.sum().item()
+        ),
+        "selected_set_token_match_rate": float(
+            (~set_row_mismatch).float().mean().item()
+        ),
+        "selected_expert_count": selected_expert_count,
+        "selected_expert_overlap_count": selected_expert_overlap_count,
+        "selected_expert_overlap_rate": (
+            selected_expert_overlap_count / selected_expert_count
+        ),
+        "minimum_token_selected_expert_overlap_rate": float(
+            overlap_per_token.min().item() / reference_ids.shape[1]
         ),
         "token_count": reference_ids.shape[0],
         "first_mismatch": first_mismatch,
@@ -381,6 +456,87 @@ def summarize(
                 for layer in layers
             )
         ),
+    }
+
+
+def evaluate_correctness_gate(
+    layers: list[dict[str, Any]],
+    final_logits: dict[str, Any],
+    *,
+    min_local_route_set_overlap: float,
+    max_local_block_relative_l2_error: float,
+    max_final_logits_relative_l2_error: float,
+) -> dict[str, Any]:
+    local_routes = [
+        layer["local_same_input"]["routes"] for layer in layers
+    ]
+    selected_expert_count = sum(
+        route["selected_expert_count"] for route in local_routes
+    )
+    selected_expert_overlap_count = sum(
+        route["selected_expert_overlap_count"] for route in local_routes
+    )
+    route_set_overlap = (
+        selected_expert_overlap_count / selected_expert_count
+        if selected_expert_count
+        else None
+    )
+    worst_local_block_relative_l2_error = max(
+        layer["local_same_input"]["stages"]["block.output"][
+            "relative_l2_error"
+        ]
+        for layer in layers
+    )
+    final_logits_relative_l2_error = final_logits["last_position"][
+        "relative_l2_error"
+    ]
+    all_finite = all(
+        layer["local_same_input"]["stages"]["block.output"][
+            "all_finite"
+        ]
+        for layer in layers
+    ) and final_logits["last_position"]["all_finite"]
+    criteria = {
+        "all_finite": {
+            "observed": all_finite,
+            "required": True,
+            "passed": all_finite,
+        },
+        "local_route_set_overlap": {
+            "observed": route_set_overlap,
+            "minimum": min_local_route_set_overlap,
+            "passed": (
+                route_set_overlap is not None
+                and route_set_overlap >= min_local_route_set_overlap
+            ),
+        },
+        "worst_local_block_relative_l2_error": {
+            "observed": worst_local_block_relative_l2_error,
+            "maximum": max_local_block_relative_l2_error,
+            "passed": (
+                worst_local_block_relative_l2_error
+                <= max_local_block_relative_l2_error
+            ),
+        },
+        "final_logits_relative_l2_error": {
+            "observed": final_logits_relative_l2_error,
+            "maximum": max_final_logits_relative_l2_error,
+            "passed": (
+                final_logits_relative_l2_error is not None
+                and final_logits_relative_l2_error
+                <= max_final_logits_relative_l2_error
+            ),
+        },
+    }
+    return {
+        "policy": (
+            "Gate same-input local route sets and block outputs to isolate "
+            "the dense W4A16 backend, then gate propagated last-position "
+            "logits. Exact top-1 equality is diagnostic-only."
+        ),
+        "criteria": criteria,
+        "exact_top1_equal_diagnostic": final_logits["top1_equal"],
+        "passed": all(criterion["passed"] for criterion in criteria.values()),
     }
 
 
@@ -620,8 +776,21 @@ def main(argv=None):
         ),
     }
     summary = summarize(layer_results, final_logits)
+    correctness_gate = evaluate_correctness_gate(
+        layer_results,
+        final_logits,
+        min_local_route_set_overlap=(
+            args.min_local_route_set_overlap
+        ),
+        max_local_block_relative_l2_error=(
+            args.max_local_block_relative_l2_error
+        ),
+        max_final_logits_relative_l2_error=(
+            args.max_final_logits_relative_l2_error
+        ),
+    )
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "diagnostic": "qwen3_moe_dense_w4a16_layer_accumulation",
         "model_dir": str(args.model_dir),
         "input_source": input_source,
@@ -646,14 +815,16 @@ def main(argv=None):
         "layers": layer_results,
         "final_logits": final_logits,
         "summary": summary,
+        "correctness_gate": correctness_gate,
         "diagnostic_complete": True,
+        "passed": correctness_gate["passed"],
     }
     serialized = json.dumps(payload, indent=2, sort_keys=True)
     print(serialized)
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
         args.json_out.write_text(serialized + "\n", encoding="utf-8")
-    return 0
+    return 0 if correctness_gate["passed"] else 1
 
 
 if __name__ == "__main__":

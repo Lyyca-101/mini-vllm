@@ -8,6 +8,7 @@ difference to the dense W4A16 axis. Raw A800 outputs are stored in:
 
 - `results/qwen3_w4a16_projection_accuracy_a800.json`
 - `results/qwen3_moe_dense_accumulation_a800.json`
+- `results/qwen3_moe_dense_accumulation_semantic_logic_a800.json`
 
 The target checkpoint has routed experts only. Its config contains
 `intermediate_size=6144`, but the validated layer manifest has no shared
@@ -162,13 +163,50 @@ not justified by these results and could discard the intended optimization.
 Exact generated-token equality should remain a diagnostic signal, but should
 not be the sole correctness gate for backend substitution.
 
+## Initial model correctness gate
+
+The accumulation diagnostic now makes that decision machine-readable. It
+gates three complementary quantities while continuing to report exact top-1
+agreement as diagnostic-only:
+
+- Same-input selected-expert set overlap across all layers must be at least
+  `0.999`. Top-k ordering differences do not count as different routes.
+- The worst same-input layer block-output relative L2 error must be at most
+  `0.005`.
+- The propagated last-position logit relative L2 error must be at most `0.08`.
+
+The local metrics isolate the dense W4A16 substitution before autoregressive
+or route-selection feedback changes later inputs. The final logit metric then
+limits the accumulated model-level effect. These are initial A800 guardrails,
+not universal quality tolerances; all three thresholds are explicit CLI
+options and must be revisited after semantic and teacher-forced evaluation.
+
+### Independent semantic holdout
+
+An 81-token Chinese logic prompt was then run without a forced continuation.
+This also exercised the checkpoint tokenizer under Transformers 5.13.0, whose
+`apply_chat_template(..., tokenize=True)` result is a `BatchEncoding`;
+the diagnostic now reads its `input_ids` instead of iterating mapping keys.
+
+The holdout did not pass the initial gate:
+
+| Criterion | Observed | Threshold | Result |
+| --- | ---: | ---: | --- |
+| Selected-expert set overlap | 0.999743 | >= 0.999 | pass |
+| Worst same-input block relative L2 | 0.003698 | <= 0.005 | pass |
+| Final-position logit relative L2 | 0.086296 | <= 0.08 | **fail** |
+| Exact final top-1 | token 334 on both paths | diagnostic-only | equal |
+
+This is evidence that a final-logit threshold calibrated from one synthetic
+sequence does not yet generalize. Do not simply relax it from `0.08`: first
+run a fixed semantic/teacher-forced prompt set, inspect the distribution, and
+tie the acceptance limit to downstream log-likelihood or perplexity impact.
+
 Next measurements should:
 
-1. Add route-set overlap and layer/logit error thresholds to the model
-   correctness gate.
-2. Run semantic prompts and a small perplexity or teacher-forced log-likelihood
+1. Run semantic prompts and a small perplexity or teacher-forced log-likelihood
    set to check quality beyond exact greedy ties.
-3. Complete the 2x2 end-to-end performance matrix before selecting a
+2. Complete the 2x2 end-to-end performance matrix before selecting a
    phase-aware backend.
-4. Compare the selected composition with upstream vLLM GPTQ-Marlin under the
+3. Compare the selected composition with upstream vLLM GPTQ-Marlin under the
    same checkpoint and workload.
