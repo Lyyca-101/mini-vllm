@@ -64,6 +64,19 @@ vLLM 官方 V1 guide 明确把 unified scheduler 描述为：prompt 和 output t
 
 此外，上游 `main` 的 `_update_after_schedule()` 会在 schedule 返回前乐观推进 `num_computed_tokens`，之后对 spec rejection 或外部 KV load failure 做修正（[`scheduler.py:1294-1320`](https://github.com/vllm-project/vllm/blob/9c8e90eb2637a863ca14e47fd436b10ed7ba6536/vllm/v1/core/sched/scheduler.py#L1294-L1320)）。本文提案**不照搬这一时序**：mini-vLLM 当前是同步单步执行，更适合采用显式 reserve → forward → commit/rollback，令 `num_computed_tokens` 始终表示已确认成功的 frontier。
 
+### 1.3 性能比较基线
+
+调度器性能比较固定使用仓库提交
+`2f214426530e2841e7d24c73ee0dfa914d62df56`：它是 main 第一父链上首个
+Lyyca-101 提交 `7405bc785f89d1983e172f0e73ae40c08f82f1cc` 的直接父提交。
+该版本是 prefill-first、prefill/decode 分轮执行的 disjoint scheduler。提交
+`54a369ea1132ec8dd244da5f086d3d78d9e1143e` 引入的 mixed scheduler 以及迁移期
+保留的 legacy mixed 路径都不作为 baseline。
+
+由于历史树没有当前 Qwen3-MoE 执行栈，MoE 对比应在固定当前模型、kernel、
+ModelRunner 和硬件后，精确移植 `2f214426` 的调度 policy 作为 baseline adapter；
+不能用整个旧树与当前栈直接比较，也不能把旧 mixed scheduler 的结果称为 baseline。
+
 ## 2. 重构目标与非目标
 
 ### 2.1 目标（提案）
@@ -312,6 +325,7 @@ class ScheduledRequest:
     block_table: tuple[int, ...]
     reservation_id: int
     needs_sampling: bool
+    temperature: float              # MVP: sampling snapshot
 
 
 @dataclass(frozen=True)

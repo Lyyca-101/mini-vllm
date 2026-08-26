@@ -21,6 +21,7 @@ class TestSchedulerOutput(unittest.TestCase):
             block_table=(3,),
             reservation_id=19,
             needs_sampling=True,
+            temperature=0.7,
         )
 
     def test_round_trip(self):
@@ -63,6 +64,7 @@ class TestSchedulerOutput(unittest.TestCase):
                 block_table=(0,),
                 reservation_id=1,
                 needs_sampling=False,
+                temperature=1.0,
             )
 
     def test_model_runner_output_round_trip(self):

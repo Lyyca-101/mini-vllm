@@ -7,12 +7,12 @@ from nanovllm.engine.sequence import Sequence, SequenceStatus
 from nanovllm.sampling_params import SamplingParams
 
 
-def make_scheduler(token_budget=128):
+def make_scheduler(token_budget=128, num_blocks=16):
     return Scheduler(SimpleNamespace(
         max_num_seqs=8,
         max_num_batched_tokens=token_budget,
         eos=0,
-        num_kvcache_blocks=16,
+        num_kvcache_blocks=num_blocks,
         kvcache_block_size=256,
     ))
 
@@ -114,6 +114,49 @@ class TestUnifiedScheduler(unittest.TestCase):
         self.assertEqual(seq.num_computed_tokens, 0)
         self.assertEqual(list(scheduler.waiting), [seq])
         self.assertEqual(list(scheduler.running), [])
+
+    def test_kv_pressure_preempts_unprotected_tail_and_resumes_prefix(self):
+        scheduler = make_scheduler(token_budget=512, num_blocks=3)
+        params = SamplingParams(max_tokens=2, ignore_eos=True)
+        first_seq = Sequence(list(range(256)), params)
+        victim = Sequence(list(range(1000, 1256)), params)
+        scheduler.add(first_seq)
+        scheduler.add(victim)
+
+        first = scheduler.schedule_unified()
+        scheduler.commit_step(
+            first,
+            runner_output(
+                first,
+                {first_seq.seq_id: 900, victim.seq_id: 901},
+            ),
+        )
+        self.assertEqual(first_seq.num_computed_tokens, 256)
+        self.assertEqual(victim.num_computed_tokens, 256)
+
+        second = scheduler.schedule_unified()
+        self.assertEqual(
+            tuple(second.num_scheduled_tokens),
+            (first_seq.seq_id,),
+        )
+        self.assertEqual(victim.status, SequenceStatus.WAITING)
+        self.assertEqual(victim.num_computed_tokens, 0)
+        scheduler.commit_step(
+            second,
+            runner_output(second, {first_seq.seq_id: 902}),
+        )
+        self.assertTrue(first_seq.is_finished)
+
+        resumed = scheduler.schedule_unified()
+        request = resumed.scheduled_requests[0]
+        self.assertEqual(request.request_id, victim.seq_id)
+        self.assertEqual(request.num_computed_tokens, 256)
+        self.assertEqual(request.num_scheduled_tokens, 1)
+        scheduler.commit_step(
+            resumed,
+            runner_output(resumed, {victim.seq_id: 903}),
+        )
+        self.assertTrue(victim.is_finished)
 
 
 if __name__ == "__main__":

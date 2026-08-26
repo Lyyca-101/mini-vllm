@@ -78,7 +78,7 @@ DEFAULT_CASES = [
         ],
     },
 ]
-EXPECTED_BASELINE_PREFIX = [105063, 101057]
+EXPECTED_OUTPUT_PREFIX = [105063, 101057]
 
 
 def parse_args(argv=None):
@@ -91,6 +91,7 @@ def parse_args(argv=None):
     parser.add_argument("model_dir", type=Path)
     parser.add_argument("--max-new-tokens", type=int, default=24)
     parser.add_argument("--max-model-len", type=int, default=256)
+    parser.add_argument("--max-num-batched-tokens", type=int)
     parser.add_argument("--temperature", type=float, default=1e-5)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.5)
     parser.add_argument(
@@ -128,6 +129,12 @@ def main(argv=None):
             file=sys.stderr,
         )
         return 2
+    if (
+        args.max_num_batched_tokens is not None
+        and args.max_num_batched_tokens <= 0
+    ):
+        print("error: --max-num-batched-tokens must be positive", file=sys.stderr)
+        return 2
 
     try:
         tokenizer = AutoTokenizer.from_pretrained(
@@ -141,16 +148,9 @@ def main(argv=None):
         return 2
 
     longest_request = max(map(len, prompt_token_ids)) + args.max_new_tokens
-    total_prompt_tokens = sum(map(len, prompt_token_ids))
     if longest_request > args.max_model_len:
         print(
             "error: prompt plus generation exceeds --max-model-len",
-            file=sys.stderr,
-        )
-        return 2
-    if total_prompt_tokens > args.max_model_len:
-        print(
-            "error: default prompt batch exceeds prefill token budget",
             file=sys.stderr,
         )
         return 2
@@ -160,7 +160,11 @@ def main(argv=None):
         started = time.perf_counter()
         llm = LLM(
             str(args.model_dir),
-            max_num_batched_tokens=args.max_model_len,
+            max_num_batched_tokens=(
+                args.max_num_batched_tokens
+                if args.max_num_batched_tokens is not None
+                else args.max_model_len
+            ),
             max_num_seqs=len(DEFAULT_CASES),
             max_model_len=args.max_model_len,
             gpu_memory_utilization=args.gpu_memory_utilization,
@@ -176,6 +180,29 @@ def main(argv=None):
             temperature=args.temperature,
             max_tokens=args.max_new_tokens,
         )
+        step_records = []
+        execute_step = llm.execute_step
+
+        def tracked_execute_step():
+            scheduled_seqs, scheduler_output = execute_step()
+            step_records.append({
+                "step_id": scheduler_output.step_id,
+                "total_num_scheduled_tokens": (
+                    scheduler_output.total_num_scheduled_tokens
+                ),
+                "requests": [
+                    {
+                        "request_id": request.request_id,
+                        "num_computed_tokens": request.num_computed_tokens,
+                        "num_scheduled_tokens": request.num_scheduled_tokens,
+                        "needs_sampling": request.needs_sampling,
+                    }
+                    for request in scheduler_output.scheduled_requests
+                ],
+            })
+            return scheduled_seqs, scheduler_output
+
+        llm.execute_step = tracked_execute_step
         started = time.perf_counter()
         outputs = llm.generate(
             prompt_token_ids,
@@ -208,20 +235,20 @@ def main(argv=None):
             }
         )
 
-    baseline_prefix_match = (
+    output_prefix_match = (
         records[0]["completion_token_ids"][:2]
-        == EXPECTED_BASELINE_PREFIX
+        == EXPECTED_OUTPUT_PREFIX
     )
     passed = bool(
         len(records) == len(DEFAULT_CASES)
-        and baseline_prefix_match
+        and output_prefix_match
         and all(record["completion_token_ids"] for record in records)
     )
     payload = {
-        "schema_version": 1,
-        "implementation": "qwen3_moe_minivllm_cutlass_e2e_v0",
+        "schema_version": 2,
+        "implementation": "qwen3_moe_minivllm_unified_cutlass_v1",
         "model_dir": str(args.model_dir),
-        "execution_path": "LLM.generate",
+        "execution_path": "LLM.generate/unified",
         "tensor_parallel_size": 1,
         "enforce_eager": True,
         "decode_attention_backend": "cutlass",
@@ -233,9 +260,27 @@ def main(argv=None):
         "max_new_tokens": args.max_new_tokens,
         "max_model_len": args.max_model_len,
         "init_ms": init_ms,
+        "max_num_batched_tokens": (
+            args.max_num_batched_tokens
+            if args.max_num_batched_tokens is not None
+            else args.max_model_len
+        ),
         "generation_ms": generation_ms,
-        "baseline_expected_prefix": EXPECTED_BASELINE_PREFIX,
-        "baseline_prefix_match": baseline_prefix_match,
+        "mixed_shape_step_count": sum(
+            any(req["num_scheduled_tokens"] > 1 for req in step["requests"])
+            and any(
+                req["num_scheduled_tokens"] == 1
+                for req in step["requests"]
+            )
+            for step in step_records
+        ),
+        "chunked_step_count": sum(
+            any(not req["needs_sampling"] for req in step["requests"])
+            for step in step_records
+        ),
+        "steps": step_records,
+        "expected_output_prefix": EXPECTED_OUTPUT_PREFIX,
+        "output_prefix_match": output_prefix_match,
         "cases": records,
         "passed": passed,
     }

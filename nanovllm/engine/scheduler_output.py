@@ -15,6 +15,7 @@ class ScheduledRequest:
     block_table: tuple[int, ...]
     reservation_id: int
     needs_sampling: bool
+    temperature: float
 
     def __post_init__(self):
         if self.num_computed_tokens < 0:

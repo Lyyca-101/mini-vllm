@@ -565,14 +565,11 @@ class NanoVLLMServer:
                 self.abort_cancelled_requests()
                 if not self.running:
                     continue
-                prefill_seqs, decode_seqs = self.llm.scheduler.schedule()
-                all_seqs = prefill_seqs + decode_seqs
                 before_completion_lens = {
-                    seq.seq_id: len(seq.completion_token_ids)
-                    for seq in all_seqs
+                    seq_id: len(state.completion_token_ids)
+                    for seq_id, state in self.running.items()
                 }
-                token_ids = self.llm.model_runner.call("run", prefill_seqs, decode_seqs)
-                self.llm.scheduler.postprocess(all_seqs, token_ids)
+                all_seqs, scheduler_output = self.llm.execute_step()
             except Exception as exc:
                 self.engine_failed = True
                 logger.exception("engine step failed")
@@ -580,10 +577,19 @@ class NanoVLLMServer:
                 raise exc
 
             logger.info(
-                "generation step loop_id=%s prefill_seq_count=%s decode_seq_count=%s running=%s pending=%s",
+                "generation step loop_id=%s extend_request_count=%s "
+                "single_token_request_count=%s scheduled_tokens=%s "
+                "running=%s pending=%s",
                 self.generation_loop_id,
-                len(prefill_seqs),
-                len(decode_seqs),
+                sum(
+                    request.num_scheduled_tokens > 1
+                    for request in scheduler_output.scheduled_requests
+                ),
+                sum(
+                    request.num_scheduled_tokens == 1
+                    for request in scheduler_output.scheduled_requests
+                ),
+                scheduler_output.total_num_scheduled_tokens,
                 len(self.running),
                 self.pending_queue.qsize(),
             )

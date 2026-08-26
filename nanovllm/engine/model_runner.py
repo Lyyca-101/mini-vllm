@@ -1,5 +1,6 @@
 import pickle
 import warnings
+from dataclasses import dataclass
 import torch
 import torch.distributed as dist
 from multiprocessing.synchronize import Event
@@ -7,6 +8,11 @@ from multiprocessing.shared_memory import SharedMemory
 
 from nanovllm.config import Config
 from nanovllm.engine.sequence import Sequence
+from nanovllm.engine.scheduler_output import (
+    ModelRunnerOutput,
+    ScheduledRequest,
+    SchedulerOutput,
+)
 from nanovllm.models.qwen3 import configure_qk_norm_rope_backend
 from nanovllm.models.registry import (
     QWEN3_MOE_MODEL_TYPE,
@@ -21,6 +27,113 @@ from nanovllm.layers.attention import (
 )
 from nanovllm.layers.layernorm import configure_rms_norm_backend
 from nanovllm.utils.context import set_context, get_context, reset_context
+
+
+@dataclass(frozen=True)
+class UnifiedInputLayout:
+    execution_requests: tuple[ScheduledRequest, ...]
+    num_extend_requests: int
+    input_ids: tuple[int, ...]
+    positions: tuple[int, ...]
+    slot_mapping: tuple[int, ...]
+    cu_seqlens_q: tuple[int, ...]
+    cu_seqlens_k: tuple[int, ...]
+    max_seqlen_q: int
+    max_seqlen_k: int
+    context_lens: tuple[int, ...]
+    extend_block_tables: tuple[tuple[int, ...], ...]
+    decode_block_tables: tuple[tuple[int, ...], ...]
+    sample_row_indices: tuple[int, ...]
+    sample_request_ids: tuple[int, ...]
+    temperatures: tuple[float, ...]
+
+
+def build_unified_input_layout(
+    scheduler_output: SchedulerOutput,
+    block_size: int,
+) -> UnifiedInputLayout:
+    """Derive execution groups and ragged metadata from token allocations."""
+    if block_size <= 0:
+        raise ValueError("block_size must be positive")
+
+    requests = scheduler_output.scheduled_requests
+    extend_requests = tuple(
+        request for request in requests if request.num_scheduled_tokens > 1
+    )
+    decode_requests = tuple(
+        request for request in requests if request.num_scheduled_tokens == 1
+    )
+    execution_requests = extend_requests + decode_requests
+
+    input_ids = []
+    positions = []
+    slot_mapping = []
+    cu_seqlens_q = [0]
+    cu_seqlens_k = [0]
+    max_seqlen_q = 0
+    max_seqlen_k = 0
+    context_lens = []
+    sample_row_indices = []
+    sample_request_ids = []
+    temperatures = []
+
+    for row, request in enumerate(execution_requests):
+        start = request.num_computed_tokens
+        end = start + request.num_scheduled_tokens
+        request_positions = range(start, end)
+        input_ids.extend(request.token_ids[start:end])
+        positions.extend(request_positions)
+        for position in request_positions:
+            logical_block = position // block_size
+            if logical_block >= len(request.block_table):
+                raise ValueError(
+                    f"request {request.request_id} has no KV block for "
+                    f"position {position}"
+                )
+            slot_mapping.append(
+                request.block_table[logical_block] * block_size
+                + position % block_size
+            )
+
+        if request.num_scheduled_tokens > 1:
+            cu_seqlens_q.append(
+                cu_seqlens_q[-1] + request.num_scheduled_tokens
+            )
+            cu_seqlens_k.append(cu_seqlens_k[-1] + end)
+            max_seqlen_q = max(
+                max_seqlen_q, request.num_scheduled_tokens
+            )
+            max_seqlen_k = max(max_seqlen_k, end)
+        else:
+            context_lens.append(end)
+
+        if request.needs_sampling:
+            sample_row_indices.append(row)
+            sample_request_ids.append(request.request_id)
+            temperatures.append(request.temperature)
+
+    return UnifiedInputLayout(
+        execution_requests=execution_requests,
+        num_extend_requests=len(extend_requests),
+        input_ids=tuple(input_ids),
+        positions=tuple(positions),
+        slot_mapping=tuple(slot_mapping),
+        cu_seqlens_q=tuple(cu_seqlens_q),
+        cu_seqlens_k=tuple(cu_seqlens_k),
+        max_seqlen_q=max_seqlen_q,
+        max_seqlen_k=max_seqlen_k,
+        context_lens=tuple(context_lens),
+        extend_block_tables=tuple(
+            request.block_table for request in extend_requests
+        ),
+        decode_block_tables=tuple(
+            request.block_table for request in decode_requests
+        ),
+        sample_row_indices=tuple(sample_row_indices),
+        sample_request_ids=tuple(sample_request_ids),
+        temperatures=tuple(temperatures),
+    )
+
 
 
 class ModelRunner:
@@ -188,7 +301,9 @@ class ModelRunner:
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
         max_num_batched_tokens, max_model_len = self.config.max_num_batched_tokens, self.config.max_model_len
-        num_seqs = min(max_num_batched_tokens // max_model_len, self.config.max_num_seqs)
+        num_seqs = max(
+            1, min(max_num_batched_tokens // max_model_len, self.config.max_num_seqs)
+        )
         seqs = [Sequence([0] * max_model_len) for _ in range(num_seqs)]
         self.run(seqs, [])
         torch.cuda.empty_cache()
@@ -331,6 +446,107 @@ class ModelRunner:
                     prefill_block_tables=prefill_block_tables)
         return input_ids, positions
 
+    def prepare_block_table_rows(
+        self,
+        rows: tuple[tuple[int, ...], ...],
+    ) -> torch.Tensor:
+        if not rows:
+            raise ValueError("block table rows must be non-empty")
+        max_len = max(len(row) for row in rows)
+        padded = [
+            list(row) + [-1] * (max_len - len(row))
+            for row in rows
+        ]
+        return torch.tensor(
+            padded, dtype=torch.int32, pin_memory=True
+        ).cuda(non_blocking=True)
+
+    def prepare_unified(
+        self,
+        scheduler_output: SchedulerOutput,
+    ) -> tuple[torch.Tensor, torch.Tensor, bool, UnifiedInputLayout]:
+        layout = build_unified_input_layout(
+            scheduler_output, self.block_size
+        )
+        input_ids = torch.tensor(
+            layout.input_ids, dtype=torch.int64, pin_memory=True
+        ).cuda(non_blocking=True)
+        positions = torch.tensor(
+            layout.positions, dtype=torch.int64, pin_memory=True
+        ).cuda(non_blocking=True)
+        slot_mapping = torch.tensor(
+            layout.slot_mapping, dtype=torch.int32, pin_memory=True
+        ).cuda(non_blocking=True)
+
+        num_extend = layout.num_extend_requests
+        num_requests = len(layout.execution_requests)
+        if num_extend:
+            cu_seqlens_q = torch.tensor(
+                layout.cu_seqlens_q,
+                dtype=torch.int32,
+                pin_memory=True,
+            ).cuda(non_blocking=True)
+            cu_seqlens_k = torch.tensor(
+                layout.cu_seqlens_k,
+                dtype=torch.int32,
+                pin_memory=True,
+            ).cuda(non_blocking=True)
+            extend_block_tables = self.prepare_block_table_rows(
+                layout.extend_block_tables
+            )
+        else:
+            cu_seqlens_q = None
+            cu_seqlens_k = None
+            extend_block_tables = None
+
+        if num_extend < num_requests:
+            context_lens = torch.tensor(
+                layout.context_lens,
+                dtype=torch.int32,
+                pin_memory=True,
+            ).cuda(non_blocking=True)
+            decode_block_tables = self.prepare_block_table_rows(
+                layout.decode_block_tables
+            )
+        else:
+            context_lens = None
+            decode_block_tables = None
+
+        if num_extend == num_requests:
+            set_context(
+                True,
+                cu_seqlens_q=cu_seqlens_q,
+                cu_seqlens_k=cu_seqlens_k,
+                max_seqlen_q=layout.max_seqlen_q,
+                max_seqlen_k=layout.max_seqlen_k,
+                slot_mapping=slot_mapping,
+                block_tables=extend_block_tables,
+            )
+            is_prefill = True
+        elif num_extend:
+            set_context(
+                False,
+                cu_seqlens_q=cu_seqlens_q,
+                cu_seqlens_k=cu_seqlens_k,
+                max_seqlen_q=layout.max_seqlen_q,
+                max_seqlen_k=layout.max_seqlen_k,
+                slot_mapping=slot_mapping,
+                context_lens=context_lens,
+                block_tables=decode_block_tables,
+                num_prefill_tokens=layout.cu_seqlens_q[-1],
+                prefill_block_tables=extend_block_tables,
+            )
+            is_prefill = False
+        else:
+            set_context(
+                False,
+                slot_mapping=slot_mapping,
+                context_lens=context_lens,
+                block_tables=decode_block_tables,
+            )
+            is_prefill = False
+        return input_ids, positions, is_prefill, layout
+
     def prepare_sample(self, seqs: list[Sequence]):
         temperatures = []
         for seq in seqs:
@@ -384,6 +600,40 @@ class ModelRunner:
             input_ids, positions = self.prepare_decode(decode_seqs)
             is_prefill = False
         return input_ids, positions, is_prefill
+
+    def run_unified(
+        self,
+        scheduler_output: SchedulerOutput,
+    ) -> ModelRunnerOutput:
+        input_ids, positions, is_prefill, layout = self.prepare_unified(
+            scheduler_output
+        )
+        try:
+            logits = self.run_model(input_ids, positions, is_prefill)
+            sampled_token_ids = {}
+            if self.rank == 0 and layout.sample_row_indices:
+                sample_logits = logits[list(layout.sample_row_indices)]
+                temperatures = torch.tensor(
+                    layout.temperatures,
+                    dtype=torch.float32,
+                    pin_memory=True,
+                ).cuda(non_blocking=True)
+                sampled = self.sampler(
+                    sample_logits, temperatures
+                ).tolist()
+                sampled_token_ids = dict(zip(
+                    layout.sample_request_ids, sampled
+                ))
+            return ModelRunnerOutput(
+                step_id=scheduler_output.step_id,
+                sampled_token_ids=sampled_token_ids,
+                executed_request_ids=tuple(
+                    request.request_id
+                    for request in scheduler_output.scheduled_requests
+                ),
+            )
+        finally:
+            reset_context()
 
     def run(
         self,

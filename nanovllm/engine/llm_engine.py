@@ -51,14 +51,29 @@ class LLMEngine:
     def abort_request(self, seq_id: int) -> bool:
         return self.scheduler.abort(seq_id)
 
+    def execute_step(self):
+        scheduler_output = self.scheduler.schedule_unified()
+        scheduled_seqs = self.scheduler.get_pending_sequences(
+            scheduler_output.step_id
+        )
+        try:
+            runner_output = self.model_runner.call(
+                "run_unified", scheduler_output
+            )
+            self.scheduler.commit_step(scheduler_output, runner_output)
+        except BaseException:
+            if self.scheduler.has_pending_step(scheduler_output.step_id):
+                self.scheduler.rollback_step(scheduler_output.step_id)
+            raise
+        return scheduled_seqs, scheduler_output
+
     def step(self):
-        prefill_seqs, decode_seqs = self.scheduler.schedule()
-        all_seqs = prefill_seqs + decode_seqs
-        token_ids = self.model_runner.call("run", prefill_seqs, decode_seqs)
-        self.scheduler.postprocess(all_seqs, token_ids)
-        outputs = [(seq.seq_id, seq.completion_token_ids) for seq in all_seqs if seq.is_finished]
-        num_tokens = sum(len(seq) for seq in prefill_seqs) if prefill_seqs else -len(decode_seqs)
-        return outputs, num_tokens
+        scheduled_seqs, scheduler_output = self.execute_step()
+        outputs = [
+            (seq.seq_id, seq.completion_token_ids)
+            for seq in scheduled_seqs if seq.is_finished
+        ]
+        return outputs, scheduler_output.total_num_scheduled_tokens
 
     def is_finished(self):
         return self.scheduler.is_finished()
@@ -76,18 +91,14 @@ class LLMEngine:
         for prompt, sp in zip(prompts, sampling_params):
             self.add_request(prompt, sp)
         outputs = {}
-        prefill_throughput = decode_throughput = 0.
+        throughput = 0.
         while not self.is_finished():
             t = perf_counter()
             output, num_tokens = self.step()
             if use_tqdm:
-                if num_tokens > 0:
-                    prefill_throughput = num_tokens / (perf_counter() - t)
-                else:
-                    decode_throughput = -num_tokens / (perf_counter() - t)
+                throughput = num_tokens / (perf_counter() - t)
                 pbar.set_postfix({
-                    "Prefill": f"{int(prefill_throughput)}tok/s",
-                    "Decode": f"{int(decode_throughput)}tok/s",
+                    "Throughput": f"{int(throughput)}tok/s",
                 })
             for seq_id, token_ids in output:
                 outputs[seq_id] = token_ids
@@ -118,10 +129,7 @@ class LLMEngine:
         yielded_text = {}  # seq_id -> text already yielded
 
         while not self.is_finished():
-            prefill_seqs, decode_seqs = self.scheduler.schedule()
-            all_seqs = prefill_seqs + decode_seqs
-            token_ids = self.model_runner.call("run", prefill_seqs, decode_seqs)
-            self.scheduler.postprocess(all_seqs, token_ids)
+            all_seqs, _ = self.execute_step()
 
             for seq in all_seqs:
                 prev_text = yielded_text.get(seq.seq_id, "")

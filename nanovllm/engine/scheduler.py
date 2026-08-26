@@ -51,20 +51,23 @@ class Scheduler:
         step_id = next(self._step_ids)
         token_budget = self.max_num_batched_tokens
         scheduled: list[ScheduledRequest] = []
+        scheduled_ids: set[int] = set()
         scheduled_seqs: list[Sequence] = []
         admitted_seqs: list[Sequence] = []
 
         # Already-admitted requests are considered first. Their range may be a
         # prompt chunk, one decode token, or any other computed->target delta.
         for seq in list(self.running):
+            if seq.status != SequenceStatus.RUNNING:
+                continue
             if token_budget == 0:
                 break
             need = seq.num_pending_tokens
             if need <= 0:
                 continue
             num_tokens = min(need, token_budget)
-            reservation = self.block_manager.reserve_slots(
-                seq, seq.num_computed_tokens, num_tokens
+            reservation = self._reserve_running_with_preemption(
+                seq, num_tokens, scheduled_ids
             )
             if reservation is None:
                 continue
@@ -72,6 +75,7 @@ class Scheduler:
                 seq, num_tokens, reservation.reservation_id
             ))
             scheduled_seqs.append(seq)
+            scheduled_ids.add(seq.seq_id)
             token_budget -= num_tokens
 
         # Waiting means not admitted/no active KV. Prefix attachment only moves
@@ -145,7 +149,48 @@ class Scheduler:
             block_table=tuple(seq.block_table),
             reservation_id=reservation_id,
             needs_sampling=scheduled_end == seq.target_num_tokens,
+            temperature=seq.temperature,
         )
+
+    def _reserve_running_with_preemption(
+        self,
+        seq: Sequence,
+        num_tokens: int,
+        protected_request_ids: set[int],
+    ):
+        reservation = self.block_manager.reserve_slots(
+            seq, seq.num_computed_tokens, num_tokens
+        )
+        while reservation is None:
+            victim = next(
+                (
+                    candidate
+                    for candidate in reversed(self.running)
+                    if candidate is not seq
+                    and candidate.seq_id not in protected_request_ids
+                ),
+                None,
+            )
+            if victim is None:
+                if seq.seq_id not in protected_request_ids:
+                    self.running.remove(seq)
+                    self.preempt(seq)
+                return None
+            self.running.remove(victim)
+            self.preempt(victim)
+            reservation = self.block_manager.reserve_slots(
+                seq, seq.num_computed_tokens, num_tokens
+            )
+        return reservation
+
+    def has_pending_step(self, step_id: int) -> bool:
+        return step_id in self._pending_steps
+
+    def get_pending_sequences(self, step_id: int) -> tuple[Sequence, ...]:
+        seqs = self._pending_steps.get(step_id)
+        if seqs is None:
+            raise ValueError(f"unknown pending step {step_id}")
+        return seqs
 
     def commit_step(
         self,
@@ -190,6 +235,7 @@ class Scheduler:
         self._pending_steps.pop(scheduler_output.step_id)
         self._pending_admissions.pop(scheduler_output.step_id)
         self._pending_reservation_ids.pop(scheduler_output.step_id)
+        return seqs
 
     def rollback_step(self, step_id: int):
         seqs = self._pending_steps.pop(step_id, None)
