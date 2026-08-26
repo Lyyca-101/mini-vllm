@@ -237,6 +237,58 @@ def compare_tensors(
     return result
 
 
+def compare_teacher_forced_nll(
+    reference_logits: torch.Tensor,
+    candidate_logits: torch.Tensor,
+    input_ids: torch.Tensor,
+) -> dict[str, Any]:
+    if reference_logits.shape != candidate_logits.shape:
+        raise ValueError("teacher-forced logit shapes differ")
+    if reference_logits.ndim != 2:
+        raise ValueError("teacher-forced logits must be rank 2")
+    if input_ids.ndim != 1:
+        raise ValueError("teacher-forced input IDs must be rank 1")
+    if reference_logits.shape[0] != input_ids.numel():
+        raise ValueError(
+            "teacher-forced logits and input IDs have different lengths"
+        )
+    if input_ids.numel() < 2:
+        raise ValueError(
+            "teacher-forced comparison requires at least two tokens"
+        )
+
+    targets = input_ids[1:].long()
+    reference_nll = F.cross_entropy(
+        reference_logits[:-1].float(),
+        targets,
+        reduction="none",
+    )
+    candidate_nll = F.cross_entropy(
+        candidate_logits[:-1].float(),
+        targets,
+        reduction="none",
+    )
+    delta = candidate_nll - reference_nll
+    absolute_delta = delta.abs()
+    reference_mean = reference_nll.mean()
+    candidate_mean = candidate_nll.mean()
+    return {
+        "target_token_count": targets.numel(),
+        "reference_mean_nll": float(reference_mean.item()),
+        "candidate_mean_nll": float(candidate_mean.item()),
+        "candidate_minus_reference_mean_nll": float(delta.mean().item()),
+        "mean_abs_token_nll_delta": float(absolute_delta.mean().item()),
+        "max_abs_token_nll_delta": float(absolute_delta.max().item()),
+        "reference_perplexity": float(torch.exp(reference_mean).item()),
+        "candidate_perplexity": float(torch.exp(candidate_mean).item()),
+        "candidate_over_reference_perplexity": float(
+            torch.exp(candidate_mean - reference_mean).item()
+        ),
+        "candidate_lower_nll_token_count": int((delta < 0).sum().item()),
+        "equal_nll_token_count": int((delta == 0).sum().item()),
+    }
+
+
 def float_stages(
     outputs: Qwen3MoeLayerStageOutputs,
 ) -> dict[str, torch.Tensor]:
@@ -775,6 +827,11 @@ def main(argv=None):
             == cutlass_topk["token_ids"][0]
         ),
     }
+    teacher_forced = compare_teacher_forced_nll(
+        logits_triton,
+        logits_cutlass,
+        input_ids,
+    )
     summary = summarize(layer_results, final_logits)
     correctness_gate = evaluate_correctness_gate(
         layer_results,
@@ -814,6 +871,7 @@ def main(argv=None):
         "elapsed_ms_including_layer_loads": elapsed_ms,
         "layers": layer_results,
         "final_logits": final_logits,
+        "teacher_forced": teacher_forced,
         "summary": summary,
         "correctness_gate": correctness_gate,
         "diagnostic_complete": True,

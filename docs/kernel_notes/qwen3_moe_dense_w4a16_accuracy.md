@@ -9,6 +9,7 @@ difference to the dense W4A16 axis. Raw A800 outputs are stored in:
 - `results/qwen3_w4a16_projection_accuracy_a800.json`
 - `results/qwen3_moe_dense_accumulation_a800.json`
 - `results/qwen3_moe_dense_accumulation_semantic_logic_a800.json`
+- `results/qwen3_moe_dense_accuracy_suite_a800.json`
 
 The target checkpoint has routed experts only. Its config contains
 `intermediate_size=6144`, but the validated layer manifest has no shared
@@ -202,11 +203,49 @@ sequence does not yet generalize. Do not simply relax it from `0.08`: first
 run a fixed semantic/teacher-forced prompt set, inspect the distribution, and
 tie the acceptance limit to downstream log-likelihood or perplexity impact.
 
+### Fixed semantic and teacher-forced suite
+
+A fixed manifest now covers five multilingual categories: logic, CUDA systems
+reasoning, mathematics, factual caution, and constrained generation. Each case
+runs in an isolated process through the same 48-layer diagnostic, while the
+suite runner aggregates local kernel stability and teacher-forced NLL.
+
+```bash
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python \
+  scripts/evaluate_qwen3_moe_dense_accuracy.py \
+  /opt/models/Qwen3-30B-A3B-GPTQ-Int4 \
+  --manifest benchmarks/quality_prompts/qwen3_moe_dense_accuracy.json \
+  --seed 20260923 \
+  --json-out \
+  docs/kernel_notes/results/qwen3_moe_dense_accuracy_suite_a800.json
+```
+
+Measured outcome:
+
+| Metric | Result |
+| --- | ---: |
+| Cases passing the old pointwise logit gate | 4/5 |
+| Final top-1 matches | 5/5 |
+| Teacher-forced target tokens | 275 |
+| Minimum local route-set overlap | 0.999743 |
+| Worst local block relative L2 | 0.003698 |
+| Aggregate candidate minus reference NLL | +0.005849 |
+| Aggregate CUTLASS / Triton perplexity | 1.005866x |
+| Worst per-case CUTLASS / Triton perplexity | 1.031815x |
+| Worst final-position logit relative L2 | 0.086296 |
+
+The suite gate passes. It requires finite outputs, local route-set overlap of
+at least `0.999`, local block relative L2 at most `0.005`, aggregate NLL
+degradation at most `0.01`, and worst per-case perplexity ratio at most
+`1.05`. Per-case final-position logit L2 and exact top-1 remain diagnostics.
+These are still small-suite guardrails rather than a claim of benchmark-level
+model quality, but they avoid calibrating acceptance from a single near-tied
+token.
+
 Next measurements should:
 
-1. Run semantic prompts and a small perplexity or teacher-forced log-likelihood
-   set to check quality beyond exact greedy ties.
-2. Complete the 2x2 end-to-end performance matrix before selecting a
+1. Complete the 2x2 end-to-end performance matrix before selecting a
    phase-aware backend.
-3. Compare the selected composition with upstream vLLM GPTQ-Marlin under the
+2. Compare the selected composition with upstream vLLM GPTQ-Marlin under the
    same checkpoint and workload.

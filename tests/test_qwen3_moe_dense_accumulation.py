@@ -6,6 +6,7 @@ import torch
 from scripts.diagnose_qwen3_moe_dense_accumulation import (
     build_input_ids,
     compare_routes,
+    compare_teacher_forced_nll,
     compare_tensors,
     evaluate_correctness_gate,
     parse_args,
@@ -112,6 +113,39 @@ class DenseAccumulationMetricTest(unittest.TestCase):
             0.01,
             places=6,
         )
+
+    def test_teacher_forced_nll_compares_shared_targets(self):
+        reference_logits = torch.tensor(
+            [
+                [3.0, 1.0, 0.0],
+                [0.0, 3.0, 1.0],
+                [1.0, 0.0, 3.0],
+            ]
+        )
+        candidate_logits = reference_logits.clone()
+        candidate_logits[0, 1] += 0.5
+        input_ids = torch.tensor([0, 1, 2])
+
+        actual = compare_teacher_forced_nll(
+            reference_logits,
+            candidate_logits,
+            input_ids,
+        )
+
+        self.assertEqual(actual["target_token_count"], 2)
+        self.assertGreater(
+            actual["candidate_over_reference_perplexity"],
+            0.0,
+        )
+        self.assertGreater(actual["mean_abs_token_nll_delta"], 0.0)
+
+    def test_teacher_forced_nll_rejects_single_token(self):
+        with self.assertRaisesRegex(ValueError, "at least two tokens"):
+            compare_teacher_forced_nll(
+                torch.zeros((1, 4)),
+                torch.zeros((1, 4)),
+                torch.tensor([1]),
+            )
 
     def test_compare_tensors_reports_row_argmax_flip(self):
         expected = torch.tensor([[1.0, 3.0, 2.0]])
