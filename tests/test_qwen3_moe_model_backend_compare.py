@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
@@ -6,7 +7,10 @@ import torch
 from bench import build_parser, config_from_args, make_config_echo
 from nanovllm.config import Config
 from nanovllm.models.qwen3_moe import GPTQLinearWeights
-from nanovllm.models.qwen3_moe_cutlass import Qwen3MoeCutlassBackend
+from nanovllm.models.qwen3_moe_cutlass import (
+    Qwen3MoeCutlassBackend,
+    select_auto_quant_gemm_backend,
+)
 from scripts.compare_qwen3_moe_model_backends import compare_results
 
 
@@ -73,9 +77,31 @@ class QuantGemmBackendConfigTest(unittest.TestCase):
     def test_config_rejects_unknown_quant_backend(self, _isdir):
         with self.assertRaisesRegex(
             ValueError,
-            'must be "triton" or "cutlass"',
+            'must be "triton", "cutlass", or "auto"',
         ):
             Config("/model", quant_gemm_backend="unknown")
+
+    @patch("nanovllm.config.AutoConfig.from_pretrained")
+    @patch("nanovllm.config.os.path.isdir", return_value=True)
+    def test_config_accepts_auto_quant_backend(
+        self,
+        _isdir,
+        from_pretrained,
+    ):
+        from_pretrained.return_value = SimpleNamespace(
+            max_position_embeddings=4096
+        )
+
+        config = Config("/model", quant_gemm_backend="auto")
+
+        self.assertEqual(config.quant_gemm_backend, "auto")
+
+    def test_benchmark_cli_accepts_auto_quant_backend(self):
+        args = build_parser().parse_args(
+            ["--quant-gemm-backend", "auto"]
+        )
+
+        self.assertEqual(args.quant_gemm_backend, "auto")
 
     def test_benchmark_cli_records_model_ab_fields(self):
         args = build_parser().parse_args(
@@ -137,10 +163,62 @@ class Qwen3MoeDenseQuantRoutingTest(unittest.TestCase):
     def test_unknown_route_is_rejected(self):
         with self.assertRaisesRegex(
             ValueError,
-            'must be "triton" or "cutlass"',
+            'must be "triton", "cutlass", or "auto"',
         ):
             Qwen3MoeCutlassBackend("unknown")
 
+    def test_auto_route_accepts_backend(self):
+        backend = Qwen3MoeCutlassBackend("auto")
+
+        self.assertEqual(backend.quant_gemm_backend, "auto")
+
+    @patch(
+        "nanovllm.models.qwen3_moe_cutlass.w4a16_gptq_cutlass"
+    )
+    @patch(
+        "nanovllm.models.qwen3_moe_cutlass.select_auto_quant_gemm_backend",
+        return_value="cutlass",
+    )
+    def test_auto_route_passes_runtime_shape_to_selector(
+        self,
+        selector,
+        cutlass,
+    ):
+        qweight = torch.zeros((1, 4096))
+        weights = GPTQLinearWeights(
+            qweight,
+            *[torch.zeros(1) for _ in range(3)],
+        )
+        x = torch.zeros((32, 2048), dtype=torch.float16)
+        cutlass.return_value = self.expected
+        backend = Qwen3MoeCutlassBackend("auto")
+
+        backend._linear(x, weights)
+
+        selector.assert_called_once_with(32, 2048, 4096)
+        cutlass.assert_called_once_with(x, *weights.as_tuple())
+
+    def test_auto_route_uses_shape_specific_thresholds(self):
+        cases = (
+            (31, 2048, 4096, "triton"),
+            (32, 2048, 4096, "cutlass"),
+            (255, 2048, 512, "triton"),
+            (256, 2048, 512, "cutlass"),
+            (63, 4096, 2048, "triton"),
+            (64, 4096, 2048, "cutlass"),
+        )
+        for m, k, n, expected in cases:
+            with self.subTest(m=m, k=k, n=n):
+                self.assertEqual(
+                    select_auto_quant_gemm_backend(m, k, n),
+                    expected,
+                )
+
+    def test_auto_route_falls_back_to_triton_for_unknown_shape(self):
+        self.assertEqual(
+            select_auto_quant_gemm_backend(512, 1024, 1024),
+            "triton",
+        )
 
 if __name__ == "__main__":
     unittest.main()

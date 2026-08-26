@@ -1,0 +1,389 @@
+{
+  "aggregate": {
+    "all_cases_passed": true,
+    "candidate_mean_nll": 4.618633939569647,
+    "candidate_minus_reference_mean_nll": 0.0034093579379002037,
+    "candidate_over_reference_perplexity": 1.0034151764092125,
+    "case_count": 5,
+    "final_top1_match_count": 5,
+    "minimum_local_route_set_overlap": 0.9997427983539094,
+    "passed_case_count": 5,
+    "reference_mean_nll": 4.615224581631747,
+    "teacher_forced_target_token_count": 275,
+    "worst_final_logits_relative_l2_error": 0.05944674462080002,
+    "worst_local_block_relative_l2_error": 0.003694885643199086,
+    "worst_max_abs_token_nll_delta": 1.7439546585083008,
+    "worst_mean_abs_token_nll_delta": 0.15695734322071075
+  },
+  "candidate_backend": "auto",
+  "cases": [
+    {
+      "case_name": "zh_logic_impossibility",
+      "category": "logic",
+      "correctness_gate": {
+        "criteria": {
+          "all_finite": {
+            "observed": true,
+            "passed": true,
+            "required": true
+          },
+          "final_logits_relative_l2_error": {
+            "maximum": 0.08,
+            "observed": 0.05944674462080002,
+            "passed": true
+          },
+          "local_route_set_overlap": {
+            "minimum": 0.999,
+            "observed": 0.9997427983539094,
+            "passed": true
+          },
+          "worst_local_block_relative_l2_error": {
+            "maximum": 0.005,
+            "observed": 0.003694885643199086,
+            "passed": true
+          }
+        },
+        "exact_top1_equal_diagnostic": true,
+        "passed": true,
+        "policy": "Gate same-input local route sets and block outputs to isolate the dense W4A16 backend, then gate propagated last-position logits. Exact top-1 equality is diagnostic-only."
+      },
+      "final_top1_equal": true,
+      "language": "zh",
+      "passed": true,
+      "prompt_sha256": "bf76934e42f5307862bf97453c2853c884208016b34374319ed5479e3483ec4a",
+      "prompt_token_count": 81,
+      "summary": {
+        "final_logits_top1_equal": true,
+        "first_local_block_not_allclose_layer": 5,
+        "first_local_router_mismatch_layer": 0,
+        "first_propagated_block_not_allclose_layer": 3,
+        "first_propagated_router_mismatch_layer": 0,
+        "layer_count": 48,
+        "semantic_divergence_detected": true,
+        "total_local_route_token_mismatches": 26,
+        "total_propagated_route_token_mismatches": 1858,
+        "worst_local_block_max_abs_error": 0.90625,
+        "worst_local_route_token_mismatch_count": 2,
+        "worst_propagated_block_max_abs_error": 6.125,
+        "worst_propagated_route_token_mismatch_count": 63
+      },
+      "teacher_forced": {
+        "candidate_lower_nll_token_count": 39,
+        "candidate_mean_nll": 3.682926893234253,
+        "candidate_minus_reference_mean_nll": 0.036932747811079025,
+        "candidate_over_reference_perplexity": 1.0376235246658325,
+        "candidate_perplexity": 39.762603759765625,
+        "equal_nll_token_count": 1,
+        "max_abs_token_nll_delta": 1.1281299591064453,
+        "mean_abs_token_nll_delta": 0.15695734322071075,
+        "reference_mean_nll": 3.645993947982788,
+        "reference_perplexity": 38.32084274291992,
+        "target_token_count": 80
+      }
+    },
+    {
+      "case_name": "en_cuda_tradeoff",
+      "category": "systems_reasoning",
+      "correctness_gate": {
+        "criteria": {
+          "all_finite": {
+            "observed": true,
+            "passed": true,
+            "required": true
+          },
+          "final_logits_relative_l2_error": {
+            "maximum": 0.08,
+            "observed": 0.008384177461266518,
+            "passed": true
+          },
+          "local_route_set_overlap": {
+            "minimum": 0.999,
+            "observed": 1.0,
+            "passed": true
+          },
+          "worst_local_block_relative_l2_error": {
+            "maximum": 0.005,
+            "observed": 0.00021837017266079783,
+            "passed": true
+          }
+        },
+        "exact_top1_equal_diagnostic": true,
+        "passed": true,
+        "policy": "Gate same-input local route sets and block outputs to isolate the dense W4A16 backend, then gate propagated last-position logits. Exact top-1 equality is diagnostic-only."
+      },
+      "final_top1_equal": true,
+      "language": "en",
+      "passed": true,
+      "prompt_sha256": "2866ad6d59987b373f2729c02e98979f990598ccf2a74952b56b6f36f9598de9",
+      "prompt_token_count": 62,
+      "summary": {
+        "final_logits_top1_equal": true,
+        "first_local_block_not_allclose_layer": null,
+        "first_local_router_mismatch_layer": 6,
+        "first_propagated_block_not_allclose_layer": 6,
+        "first_propagated_router_mismatch_layer": 2,
+        "layer_count": 48,
+        "semantic_divergence_detected": true,
+        "total_local_route_token_mismatches": 4,
+        "total_propagated_route_token_mismatches": 711,
+        "worst_local_block_max_abs_error": 0.0625,
+        "worst_local_route_token_mismatch_count": 1,
+        "worst_propagated_block_max_abs_error": 9.8125,
+        "worst_propagated_route_token_mismatch_count": 30
+      },
+      "teacher_forced": {
+        "candidate_lower_nll_token_count": 26,
+        "candidate_mean_nll": 5.156406879425049,
+        "candidate_minus_reference_mean_nll": 0.017084242776036263,
+        "candidate_over_reference_perplexity": 1.017231822013855,
+        "candidate_perplexity": 173.53977966308594,
+        "equal_nll_token_count": 3,
+        "max_abs_token_nll_delta": 0.6618967056274414,
+        "mean_abs_token_nll_delta": 0.05583446845412254,
+        "reference_mean_nll": 5.139321804046631,
+        "reference_perplexity": 170.6000213623047,
+        "target_token_count": 61
+      }
+    },
+    {
+      "case_name": "zh_math_counterexample",
+      "category": "mathematics",
+      "correctness_gate": {
+        "criteria": {
+          "all_finite": {
+            "observed": true,
+            "passed": true,
+            "required": true
+          },
+          "final_logits_relative_l2_error": {
+            "maximum": 0.08,
+            "observed": 0.03763824701309204,
+            "passed": true
+          },
+          "local_route_set_overlap": {
+            "minimum": 0.999,
+            "observed": 0.9998937074829932,
+            "passed": true
+          },
+          "worst_local_block_relative_l2_error": {
+            "maximum": 0.005,
+            "observed": 0.000568348215892911,
+            "passed": true
+          }
+        },
+        "exact_top1_equal_diagnostic": true,
+        "passed": true,
+        "policy": "Gate same-input local route sets and block outputs to isolate the dense W4A16 backend, then gate propagated last-position logits. Exact top-1 equality is diagnostic-only."
+      },
+      "final_top1_equal": true,
+      "language": "zh",
+      "passed": true,
+      "prompt_sha256": "1887003ff12dfb2959fca69311ab7d03c498d6edbadb5f4e3751e5c6025f800e",
+      "prompt_token_count": 49,
+      "summary": {
+        "final_logits_top1_equal": true,
+        "first_local_block_not_allclose_layer": 23,
+        "first_local_router_mismatch_layer": 3,
+        "first_propagated_block_not_allclose_layer": 7,
+        "first_propagated_router_mismatch_layer": 3,
+        "layer_count": 48,
+        "semantic_divergence_detected": true,
+        "total_local_route_token_mismatches": 7,
+        "total_propagated_route_token_mismatches": 584,
+        "worst_local_block_max_abs_error": 0.0703125,
+        "worst_local_route_token_mismatch_count": 1,
+        "worst_propagated_block_max_abs_error": 11.125,
+        "worst_propagated_route_token_mismatch_count": 21
+      },
+      "teacher_forced": {
+        "candidate_lower_nll_token_count": 23,
+        "candidate_mean_nll": 4.367181777954102,
+        "candidate_minus_reference_mean_nll": 0.007145659998059273,
+        "candidate_over_reference_perplexity": 1.0071715116500854,
+        "candidate_perplexity": 78.82118225097656,
+        "equal_nll_token_count": 2,
+        "max_abs_token_nll_delta": 0.8593740463256836,
+        "mean_abs_token_nll_delta": 0.06405656784772873,
+        "reference_mean_nll": 4.3600358963012695,
+        "reference_perplexity": 78.25994873046875,
+        "target_token_count": 48
+      }
+    },
+    {
+      "case_name": "en_causal_caution",
+      "category": "factual_reasoning",
+      "correctness_gate": {
+        "criteria": {
+          "all_finite": {
+            "observed": true,
+            "passed": true,
+            "required": true
+          },
+          "final_logits_relative_l2_error": {
+            "maximum": 0.08,
+            "observed": 0.0053114211186766624,
+            "passed": true
+          },
+          "local_route_set_overlap": {
+            "minimum": 0.999,
+            "observed": 1.0,
+            "passed": true
+          },
+          "worst_local_block_relative_l2_error": {
+            "maximum": 0.005,
+            "observed": 0.00018111983081325889,
+            "passed": true
+          }
+        },
+        "exact_top1_equal_diagnostic": true,
+        "passed": true,
+        "policy": "Gate same-input local route sets and block outputs to isolate the dense W4A16 backend, then gate propagated last-position logits. Exact top-1 equality is diagnostic-only."
+      },
+      "final_top1_equal": true,
+      "language": "en",
+      "passed": true,
+      "prompt_sha256": "235c655074f6804f68c30d45850f7c6ae96823d423e795dd41506c662349e27a",
+      "prompt_token_count": 40,
+      "summary": {
+        "final_logits_top1_equal": true,
+        "first_local_block_not_allclose_layer": null,
+        "first_local_router_mismatch_layer": 25,
+        "first_propagated_block_not_allclose_layer": 12,
+        "first_propagated_router_mismatch_layer": 1,
+        "layer_count": 48,
+        "semantic_divergence_detected": true,
+        "total_local_route_token_mismatches": 2,
+        "total_propagated_route_token_mismatches": 163,
+        "worst_local_block_max_abs_error": 0.0625,
+        "worst_local_route_token_mismatch_count": 1,
+        "worst_propagated_block_max_abs_error": 8.09375,
+        "worst_propagated_route_token_mismatch_count": 10
+      },
+      "teacher_forced": {
+        "candidate_lower_nll_token_count": 23,
+        "candidate_mean_nll": 5.502048492431641,
+        "candidate_minus_reference_mean_nll": -0.043418120592832565,
+        "candidate_over_reference_perplexity": 0.9575111269950867,
+        "candidate_perplexity": 245.19371032714844,
+        "equal_nll_token_count": 2,
+        "max_abs_token_nll_delta": 1.7439546585083008,
+        "mean_abs_token_nll_delta": 0.0628947913646698,
+        "reference_mean_nll": 5.545466423034668,
+        "reference_perplexity": 256.0740051269531,
+        "target_token_count": 39
+      }
+    },
+    {
+      "case_name": "zh_constrained_microfiction",
+      "category": "constrained_generation",
+      "correctness_gate": {
+        "criteria": {
+          "all_finite": {
+            "observed": true,
+            "passed": true,
+            "required": true
+          },
+          "final_logits_relative_l2_error": {
+            "maximum": 0.08,
+            "observed": 0.01805904135107994,
+            "passed": true
+          },
+          "local_route_set_overlap": {
+            "minimum": 0.999,
+            "observed": 0.9999457465277778,
+            "passed": true
+          },
+          "worst_local_block_relative_l2_error": {
+            "maximum": 0.005,
+            "observed": 0.001418680651113391,
+            "passed": true
+          }
+        },
+        "exact_top1_equal_diagnostic": true,
+        "passed": true,
+        "policy": "Gate same-input local route sets and block outputs to isolate the dense W4A16 backend, then gate propagated last-position logits. Exact top-1 equality is diagnostic-only."
+      },
+      "final_top1_equal": true,
+      "language": "zh",
+      "passed": true,
+      "prompt_sha256": "da276863a564f04b4a550f46bee6e46a0b76ef49e0853ca1e3736dc6ad0cd93b",
+      "prompt_token_count": 48,
+      "summary": {
+        "final_logits_top1_equal": true,
+        "first_local_block_not_allclose_layer": 40,
+        "first_local_router_mismatch_layer": 4,
+        "first_propagated_block_not_allclose_layer": 10,
+        "first_propagated_router_mismatch_layer": 2,
+        "layer_count": 48,
+        "semantic_divergence_detected": true,
+        "total_local_route_token_mismatches": 6,
+        "total_propagated_route_token_mismatches": 340,
+        "worst_local_block_max_abs_error": 0.15625,
+        "worst_local_route_token_mismatch_count": 2,
+        "worst_propagated_block_max_abs_error": 5.53125,
+        "worst_propagated_route_token_mismatch_count": 18
+      },
+      "teacher_forced": {
+        "candidate_lower_nll_token_count": 29,
+        "candidate_mean_nll": 5.0371222496032715,
+        "candidate_minus_reference_mean_nll": -0.0363609753549099,
+        "candidate_over_reference_perplexity": 0.9642924070358276,
+        "candidate_perplexity": 154.026123046875,
+        "equal_nll_token_count": 2,
+        "max_abs_token_nll_delta": 1.1152114868164062,
+        "mean_abs_token_nll_delta": 0.08353075385093689,
+        "reference_mean_nll": 5.073482990264893,
+        "reference_perplexity": 159.7296905517578,
+        "target_token_count": 47
+      }
+    }
+  ],
+  "evaluation": "qwen3_moe_dense_w4a16_semantic_accuracy",
+  "manifest": "benchmarks/quality_prompts/qwen3_moe_dense_accuracy.json",
+  "manifest_suite": "qwen3_moe_dense_w4a16_semantic_v1",
+  "model_dir": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+  "passed": true,
+  "schema_version": 1,
+  "seed": 20260923,
+  "suite_gate": {
+    "criteria": {
+      "aggregate_candidate_minus_reference_mean_nll": {
+        "maximum": 0.01,
+        "observed": 0.0034093579379002037,
+        "passed": true
+      },
+      "all_finite": {
+        "observed": true,
+        "passed": true,
+        "required": true
+      },
+      "minimum_local_route_set_overlap": {
+        "minimum": 0.999,
+        "observed": 0.9997427983539094,
+        "passed": true
+      },
+      "worst_case_candidate_over_reference_perplexity": {
+        "maximum": 1.05,
+        "observed": 1.0376235246658325,
+        "passed": true
+      },
+      "worst_local_block_relative_l2_error": {
+        "maximum": 0.005,
+        "observed": 0.003694885643199086,
+        "passed": true
+      }
+    },
+    "final_top1_match_count_diagnostic": 5,
+    "legacy_pointwise_gate_passed_count": 5,
+    "passed": true,
+    "policy": "Gate same-input local kernel stability for every case and teacher-forced quality over the fixed suite. Per-case final logit L2 and exact top-1 remain diagnostic-only.",
+    "worst_final_logits_relative_l2_error_diagnostic": 0.05944674462080002
+  },
+  "thresholds": {
+    "max_aggregate_nll_delta": 0.01,
+    "max_case_perplexity_ratio": 1.05,
+    "max_final_logits_relative_l2_error": 0.08,
+    "max_local_block_relative_l2_error": 0.005,
+    "min_local_route_set_overlap": 0.999
+  }
+}

@@ -589,7 +589,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--quant-gemm-backend",
-        choices=("triton", "cutlass"),
+        choices=("triton", "cutlass", "auto"),
         default="cutlass",
     )
     parser.add_argument("--mixed-batch", dest="mixed_batch", action="store_true", default=True)

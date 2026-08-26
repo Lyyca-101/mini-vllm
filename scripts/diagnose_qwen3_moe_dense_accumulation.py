@@ -43,8 +43,8 @@ DEFAULT_MAX_FINAL_LOGITS_RELATIVE_L2_ERROR = 8e-2
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Compare Triton and CUTLASS dense W4A16 across all decoder "
-            "layers while holding attention and all other kernels fixed."
+            "Compare Triton against a selected dense W4A16 backend across "
+            "all decoder layers while holding other kernels fixed."
         )
     )
     parser.add_argument("model_dir", type=Path, nargs="?", default=DEFAULT_MODEL)
@@ -69,6 +69,11 @@ def parse_args(argv=None):
     parser.add_argument("--rtol", type=float, default=2e-2)
     parser.add_argument("--atol", type=float, default=2e-2)
     parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument(
+        "--candidate-backend",
+        choices=("cutlass", "auto"),
+        default="cutlass",
+    )
     parser.add_argument(
         "--min-local-route-set-overlap",
         type=float,
@@ -676,7 +681,7 @@ def main(argv=None):
         spec.rope_theta,
     ).to(device)
     triton_backend = Qwen3MoeCutlassBackend("triton")
-    cutlass_backend = Qwen3MoeCutlassBackend("cutlass")
+    cutlass_backend = Qwen3MoeCutlassBackend(args.candidate_backend)
     layer_results = []
     started = time.perf_counter()
 
@@ -859,7 +864,7 @@ def main(argv=None):
         ),
         "seed": args.seed,
         "reference_backend": "triton_dense_w4a16",
-        "candidate_backend": "cutlass_dense_w4a16",
+        "candidate_backend": f"{args.candidate_backend}_dense_w4a16",
         "fixed_attention_core": "pytorch_causal_gqa_prefill",
         "fixed_other_kernels": "cutlass",
         "rtol": args.rtol,

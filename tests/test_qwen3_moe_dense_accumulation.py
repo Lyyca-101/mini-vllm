@@ -66,6 +66,11 @@ class DenseAccumulationConfigTest(unittest.TestCase):
         self.assertEqual(source, "semantic_prompt")
         self.assertEqual(token_ids, [10, 11, 12])
 
+    def test_accepts_auto_candidate_backend(self):
+        args = parse_args(["--candidate-backend", "auto"])
+
+        self.assertEqual(args.candidate_backend, "auto")
+
     def test_rejects_out_of_range_workload_index(self):
         args = parse_args(["--num-seqs", "2", "--workload-index", "2"])
 

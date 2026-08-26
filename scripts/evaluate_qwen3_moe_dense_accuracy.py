@@ -45,6 +45,11 @@ def parse_args(argv=None):
     parser.add_argument("--atol", type=float, default=2e-2)
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument(
+        "--candidate-backend",
+        choices=("cutlass", "auto"),
+        default="cutlass",
+    )
+    parser.add_argument(
         "--min-local-route-set-overlap",
         type=float,
         default=0.999,
@@ -125,6 +130,8 @@ def diagnostic_command(
         "--prompt",
         case["prompt"],
         "--continuation",
+        "--candidate-backend",
+        args.candidate_backend,
         "--device-index",
         str(args.device_index),
         "--seed",
@@ -407,6 +414,7 @@ def main(argv=None):
         "manifest": str(args.manifest),
         "manifest_suite": manifest.get("suite"),
         "seed": args.seed,
+        "candidate_backend": args.candidate_backend,
         "thresholds": {
             "min_local_route_set_overlap": (
                 args.min_local_route_set_overlap

@@ -175,6 +175,7 @@ class SemanticAccuracyAggregationTest(unittest.TestCase):
             rtol=0.02,
             atol=0.02,
             top_k=5,
+            candidate_backend="auto",
             min_local_route_set_overlap=0.999,
             max_local_block_relative_l2_error=0.005,
             max_final_logits_relative_l2_error=0.08,
@@ -187,7 +188,12 @@ class SemanticAccuracyAggregationTest(unittest.TestCase):
         )
 
         continuation_index = command.index("--continuation")
-        self.assertEqual(command[continuation_index + 1], "--device-index")
+        self.assertEqual(
+            command[continuation_index + 1],
+            "--candidate-backend",
+        )
+        candidate_index = command.index("--candidate-backend")
+        self.assertEqual(command[candidate_index + 1], "auto")
 
 
 if __name__ == "__main__":

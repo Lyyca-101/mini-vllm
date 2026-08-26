@@ -47,9 +47,10 @@ class Config:
             raise ValueError(
                 "qk_norm_rope_backend must be \"torch\" or \"cutlass\""
             )
-        if self.quant_gemm_backend not in ("triton", "cutlass"):
+        if self.quant_gemm_backend not in ("triton", "cutlass", "auto"):
             raise ValueError(
-                "quant_gemm_backend must be \"triton\" or \"cutlass\""
+                "quant_gemm_backend must be \"triton\", \"cutlass\", "
+                "or \"auto\""
             )
         if (
             self.decode_attention_backend == "cutlass"

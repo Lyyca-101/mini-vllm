@@ -35,6 +35,20 @@ from nanovllm.models.qwen3_moe_layer import (
 from nanovllm.utils.qwen3_moe_checkpoint import Qwen3MoeCheckpointSpec
 
 
+AUTO_CUTLASS_MIN_M = {
+    (2048, 4096): 32,
+    (2048, 512): 256,
+    (4096, 2048): 64,
+}
+
+
+def select_auto_quant_gemm_backend(m: int, k: int, n: int) -> str:
+    threshold = AUTO_CUTLASS_MIN_M.get((k, n))
+    if threshold is None:
+        return "triton"
+    return "cutlass" if m >= threshold else "triton"
+
+
 def _validate_target_spec(spec: Qwen3MoeCheckpointSpec):
     actual = (
         spec.hidden_size,
@@ -66,9 +80,10 @@ class Qwen3MoeCutlassBackend:
     supports_context_attention = True
 
     def __init__(self, quant_gemm_backend: str = "cutlass"):
-        if quant_gemm_backend not in ("triton", "cutlass"):
+        if quant_gemm_backend not in ("triton", "cutlass", "auto"):
             raise ValueError(
-                "quant_gemm_backend must be \"triton\" or \"cutlass\""
+                "quant_gemm_backend must be \"triton\", \"cutlass\", "
+                "or \"auto\""
             )
         self.quant_gemm_backend = quant_gemm_backend
 
@@ -77,9 +92,16 @@ class Qwen3MoeCutlassBackend:
         x: torch.Tensor,
         weights: GPTQLinearWeights,
     ) -> torch.Tensor:
+        backend = self.quant_gemm_backend
+        if backend == "auto":
+            backend = select_auto_quant_gemm_backend(
+                x.shape[0],
+                x.shape[1],
+                weights.qweight.shape[1],
+            )
         kernel = (
             w4a16_gptq_triton
-            if self.quant_gemm_backend == "triton"
+            if backend == "triton"
             else w4a16_gptq_cutlass
         )
         return kernel(x, *weights.as_tuple()).to(x.dtype)
@@ -176,4 +198,8 @@ class Qwen3MoeCutlassBackend:
         )
 
 
-__all__ = ["Qwen3MoeCutlassBackend"]
+__all__ = [
+    "AUTO_CUTLASS_MIN_M",
+    "Qwen3MoeCutlassBackend",
+    "select_auto_quant_gemm_backend",
+]
