@@ -179,3 +179,9 @@ and final-logit thresholds:
    per-axis performance evidence.
 3. Compare the selected mini-vLLM composition with upstream vLLM GPTQ-Marlin
    on the same checkpoint, GPU, prompts, and output lengths.
+
+The first 2x2 pilot is now complete in
+`qwen3_moe_backend_2x2_pilot.md`. It attributes the prefill gain and decode
+regression to the dense W4A16 axis: CUTLASS is preferred for larger-M prefill,
+while Triton remains preferred for small-M decode. Decode attention stays on
+Flash until a broader shape matrix shows a reliable CUTLASS advantage.
