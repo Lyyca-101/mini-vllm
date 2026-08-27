@@ -112,6 +112,7 @@ class TestUnifiedScheduler(unittest.TestCase):
         self.assertTrue(seq.block_table)
         scheduler.rollback_step(output.step_id)
 
+        self.assertEqual(scheduler.total_rollbacks, 1)
         self.assertEqual(seq.status, SequenceStatus.WAITING)
         self.assertEqual(seq.block_table, [])
         self.assertEqual(seq.num_computed_tokens, 0)
@@ -144,6 +145,7 @@ class TestUnifiedScheduler(unittest.TestCase):
         )
         self.assertEqual(victim.status, SequenceStatus.WAITING)
         self.assertEqual(victim.num_computed_tokens, 0)
+        self.assertEqual(scheduler.total_preemptions, 1)
         scheduler.commit_step(
             second,
             runner_output(second, {first_seq.seq_id: 902}),

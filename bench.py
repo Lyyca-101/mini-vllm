@@ -11,6 +11,8 @@ from typing import Any
 
 import torch
 from nanovllm import LLM, SamplingParams
+from nanovllm.engine.prefill_first_scheduler import PrefillFirstScheduler
+from nanovllm.engine.scheduler import Scheduler
 
 
 DEFAULT_MODEL = "~/huggingface/Qwen3-0.6B/"
@@ -39,6 +41,10 @@ class BenchmarkConfig:
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
     quant_gemm_backend: str = "cutlass"
+    scheduler_policy: str = "unified"
+    prompt_source: str = "random"
+    initial_num_seqs: int | None = None
+    late_arrival_step: int = 2
     json_out: str | None = None
     warmup: bool = True
     sync_step_timing: bool = True
@@ -85,7 +91,10 @@ def make_config_echo(config: BenchmarkConfig) -> dict[str, Any]:
         "max_num_batched_tokens": config.max_num_batched_tokens,
         "engine_max_num_seqs": config.engine_max_num_seqs,
         "gpu_memory_utilization": config.gpu_memory_utilization,
-        "scheduler_policy": "unified",
+        "scheduler_policy": config.scheduler_policy,
+        "prompt_source": config.prompt_source,
+        "initial_num_seqs": config.initial_num_seqs,
+        "late_arrival_step": config.late_arrival_step,
         "enforce_eager": config.enforce_eager,
         "decode_attention_backend_requested": (
             config.decode_attention_backend
@@ -120,6 +129,7 @@ def make_workload(
     config: BenchmarkConfig,
     vocab_size: int,
     special_ids: set[int],
+    tokenizer=None,
 ) -> list[tuple[list[int], int]]:
     min_input, max_input = effective_range(config.input_len, config.min_input_len, config.max_input_len)
     min_output, max_output = effective_range(config.output_len, config.min_output_len, config.max_output_len)
@@ -129,15 +139,77 @@ def make_workload(
         raise ValueError("output length range must be positive and ordered")
     if vocab_size <= 0:
         raise ValueError("vocab_size must be positive")
+    if config.prompt_source not in {"random", "text"}:
+        raise ValueError("prompt_source must be 'random' or 'text'")
+    if config.prompt_source == "text" and tokenizer is None:
+        raise ValueError("text prompt source requires a tokenizer")
 
     rng = random.Random(config.seed)
     workload = []
-    for _ in range(config.num_seqs):
+    for workload_index in range(config.num_seqs):
         input_len = rng.randint(min_input, max_input)
         output_len = rng.randint(min_output, max_output)
-        prompt = [sample_token_id(rng, vocab_size, special_ids) for _ in range(input_len)]
+        if config.prompt_source == "random":
+            prompt = [
+                sample_token_id(rng, vocab_size, special_ids)
+                for _ in range(input_len)
+            ]
+        else:
+            prompt = make_text_prompt(tokenizer, input_len, workload_index)
         workload.append((prompt, output_len))
     return workload
+
+
+TEXT_PROMPTS = (
+    "请分析一个在线大语言模型服务中，持续到达的短请求为什么会影响已有请求的逐 token 延迟，并给出可验证的指标。",
+    "Explain how paged key-value caching changes memory allocation during autoregressive decoding, using a concrete request lifecycle.",
+    "给定多个共享系统提示词的请求，比较前缀缓存命中、首次 token 延迟和吞吐量之间的关系。",
+    "Summarize the trade-offs between batching prompt tokens and decode tokens on a latency-sensitive mixture-of-experts inference server.",
+)
+
+
+def make_text_prompt(tokenizer, input_len: int, workload_index: int) -> list[int]:
+    text = TEXT_PROMPTS[workload_index % len(TEXT_PROMPTS)]
+    source_tokens = tokenizer.encode(text, add_special_tokens=False)
+    if not source_tokens:
+        raise ValueError("tokenizer produced no tokens for benchmark text")
+    repeats = (input_len + len(source_tokens) - 1) // len(source_tokens)
+    return (source_tokens * repeats)[:input_len]
+
+
+def install_scheduler_policy(llm: LLM, policy: str):
+    scheduler_types = {
+        "unified": Scheduler,
+        "prefill_first": PrefillFirstScheduler,
+    }
+    try:
+        scheduler_type = scheduler_types[policy]
+    except KeyError as exc:
+        raise ValueError(
+            f"unknown scheduler policy {policy!r}; expected one of "
+            f"{tuple(scheduler_types)}"
+        ) from exc
+    if not llm.scheduler.is_finished():
+        raise RuntimeError("cannot replace a scheduler with active requests")
+    if type(llm.scheduler) is not scheduler_type:
+        llm.scheduler = scheduler_type(llm.model_runner.config)
+
+
+def workload_arrival_step(config: BenchmarkConfig, workload_index: int) -> int:
+    initial_num_seqs = (
+        config.num_seqs
+        if config.initial_num_seqs is None
+        else config.initial_num_seqs
+    )
+    if initial_num_seqs <= 0 or initial_num_seqs > config.num_seqs:
+        raise ValueError(
+            "initial_num_seqs must be in [1, num_seqs]"
+        )
+    if config.late_arrival_step < 1:
+        raise ValueError("late_arrival_step must be positive")
+    if workload_index < initial_num_seqs:
+        return 0
+    return config.late_arrival_step
 
 
 def sync_cuda_if_needed(enabled: bool):
@@ -277,6 +349,12 @@ def validate_result(result: dict[str, Any]):
                 f"request {req['request_id']} completion token count "
                 "invariant failed"
             )
+        if len(req["token_times_s"]) != req["actual_output_tokens"]:
+            raise AssertionError(f"request {req['request_id']} token timestamp invariant failed")
+        if len(req["inter_token_latencies_s"]) != max(0, req["actual_output_tokens"] - 1):
+            raise AssertionError(f"request {req['request_id']} ITL count invariant failed")
+        if any(value < 0 for value in req["inter_token_latencies_s"]):
+            raise AssertionError(f"request {req['request_id']} negative ITL invariant failed")
         if not (req["finish_time_s"] >= req["first_token_time_s"] >= req["submit_time_s"]):
             raise AssertionError(f"request {req['request_id']} time ordering invariant failed")
         if req["latency_s"] < 0 or req["ttft_s"] < 0 or req["service_ttft_s"] < 0:
@@ -290,6 +368,9 @@ def validate_result(result: dict[str, Any]):
             raise AssertionError(f"request {req['request_id']} negative TPOT invariant failed")
 
     for step in steps:
+        if step["arrived_request_count"] != len(step["arrived_request_ids"]):
+            raise AssertionError(
+                f"step {step['step_index']} arrival count invariant failed")
         if step["step_time_s"] < 0:
             raise AssertionError(f"step {step['step_index']} negative step time invariant failed")
         if (
@@ -342,9 +423,15 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             llm_kwargs["max_num_seqs"] = config.engine_max_num_seqs
         llm = LLM(model_path, **llm_kwargs)
     try:
+        install_scheduler_policy(llm, config.scheduler_policy)
         vocab_size = getattr(llm.tokenizer, "vocab_size", None) or getattr(llm.model_runner.config.hf_config, "vocab_size", None)
         special_ids = set(getattr(llm.tokenizer, "all_special_ids", []) or [])
-        workload = make_workload(config, int(vocab_size), special_ids)
+        workload = make_workload(
+            config,
+            int(vocab_size),
+            special_ids,
+            tokenizer=llm.tokenizer,
+        )
 
         if config.warmup:
             warmup_prompt = workload[0][0][: min(16, len(workload[0][0]))] if workload else [0]
@@ -366,37 +453,81 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
         steps: list[dict[str, Any]] = []
         benchmark_start = time.perf_counter()
 
-        for prompt, planned_output_tokens in workload:
-            submit_time_s = time.perf_counter() - benchmark_start
-            seq_id = llm.add_request(
+        workload_arrivals = [
+            (
+                workload_arrival_step(config, workload_index),
                 prompt,
-                SamplingParams(
-                    temperature=config.temperature,
-                    ignore_eos=IGNORE_EOS,
-                    max_tokens=planned_output_tokens,
-                ),
+                planned_output_tokens,
             )
-            request_records[seq_id] = {
-                "request_id": seq_id,
-                "submit_time_s": submit_time_s,
-                "first_scheduled_time_s": None,
-                "first_token_time_s": None,
-                "finish_time_s": None,
-                "prompt_tokens": len(prompt),
-                "planned_output_tokens": planned_output_tokens,
-                "actual_output_tokens": None,
-                "completion_token_ids": None,
-                "finish_reason": None,
-                "latency_s": None,
-                "queue_time_s": None,
-                "service_latency_s": None,
-                "ttft_s": None,
-                "service_ttft_s": None,
-                "tpot_s": None,
-            }
-
+            for workload_index, (prompt, planned_output_tokens)
+            in enumerate(workload)
+        ]
+        next_workload_index = 0
         step_index = 0
-        while not llm.is_finished():
+        while (
+            next_workload_index < len(workload_arrivals)
+            or not llm.is_finished()
+        ):
+            if (
+                llm.is_finished()
+                and next_workload_index < len(workload_arrivals)
+                and workload_arrivals[next_workload_index][0] > step_index
+            ):
+                step_index = workload_arrivals[next_workload_index][0]
+
+            arrived_request_ids = []
+            while (
+                next_workload_index < len(workload_arrivals)
+                and workload_arrivals[next_workload_index][0] <= step_index
+            ):
+                (
+                    arrival_step,
+                    prompt,
+                    planned_output_tokens,
+                ) = workload_arrivals[next_workload_index]
+                submit_time_s = time.perf_counter() - benchmark_start
+                seq_id = llm.add_request(
+                    prompt,
+                    SamplingParams(
+                        temperature=config.temperature,
+                        ignore_eos=IGNORE_EOS,
+                        max_tokens=planned_output_tokens,
+                    ),
+                )
+                request_records[seq_id] = {
+                    "request_id": seq_id,
+                    "workload_index": next_workload_index,
+                    "arrival_step": arrival_step,
+                    "submit_time_s": submit_time_s,
+                    "first_scheduled_time_s": None,
+                    "first_token_time_s": None,
+                    "finish_time_s": None,
+                    "prompt_tokens": len(prompt),
+                    "planned_output_tokens": planned_output_tokens,
+                    "actual_output_tokens": None,
+                    "completion_token_ids": None,
+                    "token_times_s": [],
+                    "inter_token_latencies_s": [],
+                    "_observed_output_tokens": 0,
+                    "finish_reason": None,
+                    "latency_s": None,
+                    "queue_time_s": None,
+                    "service_latency_s": None,
+                    "ttft_s": None,
+                    "service_ttft_s": None,
+                    "tpot_s": None,
+                }
+                arrived_request_ids.append(seq_id)
+                next_workload_index += 1
+
+            if llm.is_finished():
+                continue
+
+            preemptions_before = llm.scheduler.total_preemptions
+            rollbacks_before = llm.scheduler.total_rollbacks
+            waiting_request_ids_before = {
+                seq.seq_id for seq in llm.scheduler.waiting
+            }
             sync_cuda_if_needed(config.sync_step_timing)
             start_perf = time.perf_counter()
             start_time_s = start_perf - benchmark_start
@@ -424,6 +555,16 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                 request.num_scheduled_tokens
                 for request in single_requests
             )
+            prefix_hit_tokens = sum(
+                request.num_computed_tokens
+                for request in scheduler_output.scheduled_requests
+                if request.request_id in waiting_request_ids_before
+            )
+            prefix_hit_requests = sum(
+                request.request_id in waiting_request_ids_before
+                and request.num_computed_tokens > 0
+                for request in scheduler_output.scheduled_requests
+            )
             execution_metrics = llm.last_execution_metrics
             if execution_metrics is None:
                 raise RuntimeError(
@@ -436,8 +577,18 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             for seq in scheduled_seqs:
                 record = request_records[seq.seq_id]
                 actual_output_tokens = len(seq.completion_token_ids)
-                if actual_output_tokens > 0 and record["first_token_time_s"] is None:
-                    record["first_token_time_s"] = end_time_s
+                new_output_tokens = (
+                    actual_output_tokens
+                    - record["_observed_output_tokens"]
+                )
+                if new_output_tokens < 0:
+                    raise AssertionError("completion token count regressed")
+                record["token_times_s"].extend(
+                    [end_time_s] * new_output_tokens
+                )
+                record["_observed_output_tokens"] = actual_output_tokens
+                if record["token_times_s"] and record["first_token_time_s"] is None:
+                    record["first_token_time_s"] = record["token_times_s"][0]
                 if seq.is_finished and record["finish_time_s"] is None:
                     record["finish_time_s"] = end_time_s
                     record["actual_output_tokens"] = actual_output_tokens
@@ -451,6 +602,16 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             steps.append({
                 "step_index": step_index,
                 "step_id": scheduler_output.step_id,
+                "arrived_request_count": len(arrived_request_ids),
+                "arrived_request_ids": arrived_request_ids,
+                "prefix_hit_request_count": prefix_hit_requests,
+                "preemption_count": (
+                    llm.scheduler.total_preemptions - preemptions_before
+                ),
+                "rollback_count": (
+                    llm.scheduler.total_rollbacks - rollbacks_before
+                ),
+                "prefix_hit_token_count": prefix_hit_tokens,
                 "execution_shape": execution_shape(
                     len(extend_requests), len(single_requests)
                 ),
@@ -500,6 +661,13 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             record["service_latency_s"] = record["finish_time_s"] - record["first_scheduled_time_s"]
             record["ttft_s"] = record["first_token_time_s"] - record["submit_time_s"]
             record["service_ttft_s"] = record["first_token_time_s"] - record["first_scheduled_time_s"]
+            record["inter_token_latencies_s"] = [
+                later - earlier
+                for earlier, later in zip(
+                    record["token_times_s"], record["token_times_s"][1:]
+                )
+            ]
+            record.pop("_observed_output_tokens")
             if record["actual_output_tokens"] <= 1:
                 record["tpot_s"] = None
             else:
@@ -507,7 +675,7 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                     record["finish_time_s"] - record["first_token_time_s"]
                 ) / (record["actual_output_tokens"] - 1)
             requests.append(record)
-        requests.sort(key=lambda r: r["request_id"])
+        requests.sort(key=lambda r: r["workload_index"])
 
         input_tokens_total = sum(r["prompt_tokens"] for r in requests)
         output_tokens_total = sum(r["actual_output_tokens"] for r in requests)
@@ -518,6 +686,24 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
         ttfts = [r["ttft_s"] for r in requests]
         service_ttfts = [r["service_ttft_s"] for r in requests]
         tpots = [r["tpot_s"] for r in requests if r["tpot_s"] is not None]
+        itls = [
+            value for request in requests
+            for value in request["inter_token_latencies_s"]
+        ]
+        initial_requests = [
+            request for request in requests if request["arrival_step"] == 0
+        ]
+        late_requests = [
+            request for request in requests if request["arrival_step"] > 0
+        ]
+        initial_itls = [
+            value for request in initial_requests
+            for value in request["inter_token_latencies_s"]
+        ]
+        late_itls = [
+            value for request in late_requests
+            for value in request["inter_token_latencies_s"]
+        ]
         step_times = [s["step_time_s"] for s in steps]
 
         phase_stats = make_phase_stats(steps)
@@ -569,6 +755,15 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                 "ttft": summarize_distribution(ttfts, "ttft"),
                 "service_ttft": summarize_distribution(service_ttfts, "service_ttft"),
                 "tpot": summarize_distribution(tpots, "tpot"),
+                "itl": summarize_distribution(itls, "itl"),
+                "initial_itl": summarize_distribution(
+                    initial_itls, "initial_itl"
+                ),
+                "late_itl": summarize_distribution(late_itls, "late_itl"),
+                "late_ttft": summarize_distribution(
+                    [request["ttft_s"] for request in late_requests],
+                    "late_ttft",
+                ),
                 "scheduler": {
                     "total_steps": len(steps),
                     "extend_steps": sum(
@@ -582,6 +777,18 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                     "single_steps": sum(
                         1 for s in steps
                         if s["execution_shape"] == "single"
+                    ),
+                    "prefix_hit_requests": sum(
+                        step["prefix_hit_request_count"] for step in steps
+                    ),
+                    "prefix_hit_tokens": sum(
+                        step["prefix_hit_token_count"] for step in steps
+                    ),
+                    "preemptions": sum(
+                        step["preemption_count"] for step in steps
+                    ),
+                    "rollbacks": sum(
+                        step["rollback_count"] for step in steps
                     ),
                     "step_time_avg_s": avg(step_times),
                     "step_time_p50_s": percentile(step_times, 50),
@@ -641,6 +848,10 @@ def print_result(result: dict[str, Any]):
     print_section("TTFT", list(metrics["ttft"].items()))
     print_section("Service TTFT", list(metrics["service_ttft"].items()))
     print_section("TPOT", list(metrics["tpot"].items()))
+    print_section("ITL", list(metrics["itl"].items()))
+    print_section("Initial ITL", list(metrics["initial_itl"].items()))
+    print_section("Late ITL", list(metrics["late_itl"].items()))
+    print_section("Late TTFT", list(metrics["late_ttft"].items()))
     print_section("Scheduler", list(scheduler.items()))
     print_section("Execution", list(execution.items()))
     print_section("Phase stats", list(phase_stats.items()))
@@ -695,6 +906,22 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("triton", "cutlass", "auto"),
         default="cutlass",
     )
+    parser.add_argument(
+        "--scheduler-policy",
+        choices=("unified", "prefill_first"),
+        default="unified",
+    )
+    parser.add_argument(
+        "--prompt-source",
+        choices=("random", "text"),
+        default="random",
+    )
+    parser.add_argument(
+        "--initial-num-seqs",
+        type=int,
+        default=None,
+    )
+    parser.add_argument("--late-arrival-step", type=int, default=2)
     parser.add_argument("--json-out", default=None)
     parser.add_argument("--warmup", dest="warmup", action="store_true", default=True)
     parser.add_argument("--no-warmup", dest="warmup", action="store_false")

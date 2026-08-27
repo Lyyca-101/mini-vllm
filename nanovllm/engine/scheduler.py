@@ -21,6 +21,8 @@ class Scheduler:
         self._pending_steps: dict[int, tuple[Sequence, ...]] = {}
         self._pending_admissions: dict[int, tuple[Sequence, ...]] = {}
         self._pending_reservation_ids: dict[int, tuple[int, ...]] = {}
+        self.total_preemptions = 0
+        self.total_rollbacks = 0
 
     def is_finished(self):
         return not self.waiting and not self.running
@@ -250,8 +252,10 @@ class Scheduler:
             seq.status = SequenceStatus.WAITING
             self.running.remove(seq)
             self.waiting.appendleft(seq)
+        self.total_rollbacks += 1
 
     def preempt(self, seq: Sequence):
+        self.total_preemptions += 1
         seq.status = SequenceStatus.WAITING
         self.block_manager.detach_request(seq)
         # Deallocation discards every KV-backed computed token. A resumed
