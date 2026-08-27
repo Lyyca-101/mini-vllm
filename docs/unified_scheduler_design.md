@@ -4,7 +4,7 @@
 
 在本文固定的重构前快照中，Scheduler **不能严格称为 unified scheduler**。它支持 decode-first mixed batching，但核心仍以 `prefill_seqs` / `decode_seqs` 两类请求进行调度、KV 分配、执行准备和返回，因此属于“部分统一/具有 unified 特征，但核心仍是 prefill/decode 类型化 scheduler”。最直接的证据是 [`Scheduler.schedule()`](../nanovllm/engine/scheduler.py#L39-L97) 返回 `tuple[list[Sequence], list[Sequence]]`，而 [`ModelRunner._prepare_run()`](../nanovllm/engine/model_runner.py#L368-L386) 再按三种类型组合选择 `prepare_prefill`、`prepare_decode` 或 `prepare_mixed`。
 
-截至 2026-08-27，默认 engine、server、benchmark 和 Qwen3-MoE 诊断调用链使用唯一的 `SchedulerOutput -> ModelRunner.run() -> commit/rollback` 事务；benchmark 的执行形态只从 `num_scheduled_tokens` 派生为 `extend/single/heterogeneous`。Phase 6 legacy 清理已经完成：`Scheduler.schedule()` 只返回 `SchedulerOutput`，typed `postprocess/prepare_prefill/prepare_decode/prepare_mixed`、旧 KV allocate/append adapter 及 `Sequence.num_cached_tokens` 均已删除。Phase 5 CUDA Graph dispatcher 尚未实现，因此当前仍是 single-only graph、任何含 extend range 的 step 整体 eager。
+截至 2026-08-27，默认 engine、server、benchmark 和 Qwen3-MoE 诊断调用链使用唯一的 `SchedulerOutput -> ModelRunner.run() -> commit/rollback` 事务；benchmark 的执行形态只从 `num_scheduled_tokens` 派生为 `extend/single/heterogeneous`。Phase 6 legacy 清理已经完成：`Scheduler.schedule()` 只返回 `SchedulerOutput`，typed `postprocess/prepare_prefill/prepare_decode/prepare_mixed`、旧 KV allocate/append adapter 及 `Sequence.num_cached_tokens` 均已删除。Phase 5.1 已加入 `BatchDescriptor -> ExecutionPlan` dispatcher 与逐 step execution metrics，但不改变执行结果：pure single 在 graph 可用时 replay，含 extend 的 step 单次 eager，`enforce_eager=True` 无条件 eager；策略 B split 尚未实现。
 
 重构后的核心不变量是：
 
@@ -78,6 +78,13 @@ Lyyca-101 提交 `7405bc785f89d1983e172f0e73ae40c08f82f1cc` 的直接父提交�
 由于历史树没有当前 Qwen3-MoE 执行栈，MoE 对比应在固定当前模型、kernel、
 ModelRunner 和硬件后，精确移植 `2f214426` 的调度 policy 作为 baseline adapter；
 不能用整个旧树与当前栈直接比较，也不能把旧 mixed scheduler 的结果称为 baseline。
+
+调度器 policy A/B 与 CUDA Graph A/B 是两项独立实验。当前 Qwen3-MoE runner
+强制 `enforce_eager=True`，因此不能测量 graph replay 或 graph/eager split，
+但完全可以在两侧使用同一个 Qwen3-MoE eager ModelRunner，对比 pre-Lyyca
+baseline adapter 与 unified scheduler 的 TTFT、ITL/TPOT、吞吐、scheduled
+tokens、forward 次数、prefix hit 和 preemption。没有 dense 模型不是调度器
+A/B 的阻塞条件。
 
 ## 2. 重构目标与非目标
 
@@ -963,14 +970,16 @@ sample_indices only point to the last token of a request range
 
 ### 19.3 workload/performance（有 GPU 后）
 
-扩展 `bench_mixed.py` 输出：scheduled tokens、request count、prefill/extend-shaped tokens、decode-shaped tokens、model forward count、graph replay decode tokens、eager decode tokens、preemption、prefix hits、rollback。至少比较：
+扩展 `bench_mixed.py` 输出：scheduled tokens、request count、prefill/extend-shaped tokens、decode-shaped tokens、model forward count、graph replay decode tokens、eager decode tokens、preemption、prefix hits、rollback。仅使用 Qwen3-MoE 时至少比较：
 
-- legacy mixed single eager；
+- 移植到当前 Qwen3-MoE runner 的 pre-Lyyca `2f214426` scheduler policy baseline adapter；
 - unified heterogeneous eager；
-- unified split graph/eager；
-- disjoint scheduling baseline。
 
-分别记录 TTFT、ITL/TPOT、吞吐、graph capture memory 和 CUDA launch 数；不能只用总 tokens/s 判断策略 B。
+两侧固定相同模型权重、kernel backend、eager 执行、请求到达 trace、采样参数和
+GPU，分别记录 TTFT、ITL/TPOT、吞吐、scheduled tokens、forward 次数、prefix
+hit 与 preemption。当前 Qwen3-MoE 强制 eager，所以 graph replay decode tokens
+应为 0；这不影响 scheduler policy A/B，只表示不能据此评价策略 B 的 CUDA
+Graph 收益。
 
 ## 20. 分阶段迁移计划、文件清单与完成标准
 
@@ -1048,6 +1057,9 @@ sample_indices only point to the last token of a request range
 兼容性：`enforce_eager=True` 始终强制策略 A；默认 auto 在没有已捕获 shape 时安全回退 eager。
 
 风险：split 双 forward 开销、TP collective order、graph padding污染 slot mapping。完成标准：纯 decode 命中率不回退；mixed 中被 split 的 decode tokens 确实 replay；所有 fallback 有明确 reason metric。
+
+当前进度：dispatcher 骨架、策略 A 路由及指标已实现；策略 B split 和 MoE CUDA
+Graph replay 当前没有实现。
 
 ### Phase 6：切默认、删除 legacy（已完成）
 

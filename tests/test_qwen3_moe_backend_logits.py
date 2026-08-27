@@ -19,7 +19,12 @@ class ModelRunnerLogitsTest(unittest.TestCase):
         runner.rank = 0
         runner.world_size = 1
         layout = SimpleNamespace(
-            execution_requests=(SimpleNamespace(request_id=3),)
+            execution_requests=(
+                SimpleNamespace(request_id=3, num_scheduled_tokens=1),
+            ),
+            num_extend_requests=0,
+            input_ids=(1,),
+            max_seqlen_q=0,
         )
         runner.prepare_inputs = Mock(
             return_value=(

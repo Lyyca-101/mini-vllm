@@ -2,6 +2,7 @@ import pickle
 import unittest
 
 from nanovllm.engine.scheduler_output import (
+    ExecutionMetrics,
     ModelRunnerOutput,
     ScheduledRequest,
     SchedulerOutput,
@@ -68,10 +69,21 @@ class TestSchedulerOutput(unittest.TestCase):
             )
 
     def test_model_runner_output_round_trip(self):
+        metrics = ExecutionMetrics(
+            batch_shape="heterogeneous",
+            execution_mode="eager",
+            decision_reason="eager_enforced",
+            model_forward_count=1,
+            graph_replay_decode_tokens=0,
+            eager_decode_tokens=2,
+            eager_extend_tokens=8,
+            fallback_reason="eager_enforced",
+        )
         output = ModelRunnerOutput(
             step_id=8,
             sampled_token_ids={7: 42},
             executed_request_ids=(7,),
+            execution_metrics=metrics,
         )
         self.assertEqual(pickle.loads(pickle.dumps(output)), output)
 

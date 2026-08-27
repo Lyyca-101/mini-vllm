@@ -65,7 +65,7 @@ class TestLLMEngineUnifiedTransaction(unittest.TestCase):
 
     def test_success_commits_without_rollback(self):
         scheduler = FakeScheduler()
-        runner_output = object()
+        runner_output = SimpleNamespace(execution_metrics="metrics")
         engine = make_engine(scheduler, FakeRunner(result=runner_output))
 
         seqs, output = engine.execute_step()
@@ -74,6 +74,8 @@ class TestLLMEngineUnifiedTransaction(unittest.TestCase):
         self.assertIs(output, scheduler.output)
         self.assertFalse(scheduler.pending)
         self.assertEqual(scheduler.rollback_ids, [])
+
+        self.assertEqual(engine.last_execution_metrics, "metrics")
 
     def test_runner_failure_rolls_back(self):
         scheduler = FakeScheduler()

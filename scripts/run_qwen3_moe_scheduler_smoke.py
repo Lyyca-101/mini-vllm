@@ -141,6 +141,11 @@ def _run_step(llm, records, steps, started, phase):
     _sync()
     step_started = time.perf_counter()
     scheduled_seqs, scheduler_output = llm.execute_step()
+    execution_metrics = llm.last_execution_metrics
+    if execution_metrics is None:
+        raise RuntimeError(
+            "model runner did not report execution metrics"
+        )
     _sync()
     step_ended = time.perf_counter()
     end_time_s = step_ended - started
@@ -200,6 +205,16 @@ def _run_step(llm, records, steps, started, phase):
             scheduler_output.total_num_scheduled_tokens
         ),
         "request_state": request_state,
+        "dispatcher_batch_shape": execution_metrics.batch_shape,
+        "execution_plan": execution_metrics.execution_mode,
+        "execution_reason": execution_metrics.decision_reason,
+        "model_forward_count": execution_metrics.model_forward_count,
+        "graph_replay_decode_tokens": (
+            execution_metrics.graph_replay_decode_tokens
+        ),
+        "eager_decode_tokens": execution_metrics.eager_decode_tokens,
+        "eager_extend_tokens": execution_metrics.eager_extend_tokens,
+        "fallback_reason": execution_metrics.fallback_reason,
     }
     steps.append(step)
     return step
@@ -413,8 +428,19 @@ def main(argv=None):
     prefix_cache_hit = (
         hit_state["num_computed_tokens"] == PREFIX_BLOCK_TOKENS
     )
+    dispatcher_metrics_valid = all(
+        step["dispatcher_batch_shape"] == step["execution_shape"]
+        and step["execution_reason"] == "eager_enforced"
+        and step["model_forward_count"] == 1
+        and step["graph_replay_decode_tokens"] == 0
+        and step["eager_decode_tokens"] == step["single_token_count"]
+        and step["eager_extend_tokens"] == step["extend_token_count"]
+        and step["fallback_reason"] == "eager_enforced"
+        for step in steps
+    )
     passed = bool(
         heterogeneous_steps
+        and dispatcher_metrics_valid
         and prefix_cache_hit
         and prefix_block_reused
         and all(record["completion_token_ids"] for record in request_results)
@@ -433,6 +459,7 @@ def main(argv=None):
         "prefix_block_tokens": PREFIX_BLOCK_TOKENS,
         "prefix_cached_tokens": hit_state["num_computed_tokens"],
         "prefix_block_reused": prefix_block_reused,
+        "dispatcher_metrics_valid": dispatcher_metrics_valid,
         "requests": request_results,
         "steps": steps,
         "passed": passed,

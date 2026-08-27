@@ -227,6 +227,28 @@ def make_phase_stats(steps: list[dict[str, Any]]) -> dict[str, Any]:
         "single_step_time_p90_s": percentile(single_step_times, 90),
     }
 
+def make_execution_stats(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    fallback_reasons: dict[str, int] = {}
+    for step in steps:
+        reason = step["fallback_reason"]
+        if reason is not None:
+            fallback_reasons[reason] = fallback_reasons.get(reason, 0) + 1
+    return {
+        "model_forward_count": sum(
+            step["model_forward_count"] for step in steps
+        ),
+        "graph_replay_decode_tokens": sum(
+            step["graph_replay_decode_tokens"] for step in steps
+        ),
+        "eager_decode_tokens": sum(
+            step["eager_decode_tokens"] for step in steps
+        ),
+        "eager_extend_tokens": sum(
+            step["eager_extend_tokens"] for step in steps
+        ),
+        "fallback_reasons": fallback_reasons,
+    }
+
 
 def finish_reason(seq, eos_token_id: int | None, planned_output_tokens: int) -> str:
     actual_output_tokens = len(seq.completion_token_ids)
@@ -277,6 +299,27 @@ def validate_result(result: dict[str, Any]):
             raise AssertionError(
                 f"step {step['step_index']} scheduled token invariant failed"
             )
+        if step["dispatcher_batch_shape"] != step["execution_shape"]:
+            raise AssertionError(
+                f"step {step['step_index']} batch shape invariant failed"
+            )
+        if step["model_forward_count"] != 1:
+            raise AssertionError(
+                f"step {step['step_index']} forward count invariant failed"
+            )
+        if (
+            step["graph_replay_decode_tokens"]
+            + step["eager_decode_tokens"]
+            != step["single_token_count"]
+        ):
+            raise AssertionError(
+                f"step {step['step_index']} decode placement invariant failed"
+            )
+        if step["eager_extend_tokens"] != step["extend_token_count"]:
+            raise AssertionError(
+                f"step {step['step_index']} extend placement invariant failed"
+            )
+
 
 
 def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, Any]:
@@ -381,6 +424,11 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                 request.num_scheduled_tokens
                 for request in single_requests
             )
+            execution_metrics = llm.last_execution_metrics
+            if execution_metrics is None:
+                raise RuntimeError(
+                    "model runner did not report execution metrics"
+                )
             sync_cuda_if_needed(config.sync_step_timing)
             end_perf = time.perf_counter()
             end_time_s = end_perf - benchmark_start
@@ -406,6 +454,9 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                 "execution_shape": execution_shape(
                     len(extend_requests), len(single_requests)
                 ),
+                "dispatcher_batch_shape": (
+                    execution_metrics.batch_shape
+                ),
                 "start_time_s": start_time_s,
                 "end_time_s": end_time_s,
                 "step_time_s": end_perf - start_perf,
@@ -424,6 +475,15 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                     for request in scheduler_output.scheduled_requests
                 ),
                 "running_request_count": len(llm.scheduler.running),
+                "execution_plan": execution_metrics.execution_mode,
+                "execution_reason": execution_metrics.decision_reason,
+                "model_forward_count": execution_metrics.model_forward_count,
+                "graph_replay_decode_tokens": (
+                    execution_metrics.graph_replay_decode_tokens
+                ),
+                "eager_decode_tokens": execution_metrics.eager_decode_tokens,
+                "eager_extend_tokens": execution_metrics.eager_extend_tokens,
+                "fallback_reason": execution_metrics.fallback_reason,
             })
             step_index += 1
 
@@ -461,6 +521,7 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
         step_times = [s["step_time_s"] for s in steps]
 
         phase_stats = make_phase_stats(steps)
+        execution_stats = make_execution_stats(steps)
 
         config_echo = make_config_echo(config)
         config_echo["decode_attention_backend_effective"] = getattr(
@@ -527,6 +588,7 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                     "step_time_p90_s": percentile(step_times, 90),
                     "step_time_p99_s": percentile(step_times, 99),
                 },
+                "execution": execution_stats,
                 "phase_stats": phase_stats,
                 "memory": get_memory_stats(),
             },
@@ -568,6 +630,7 @@ def print_result(result: dict[str, Any]):
     workload = result["workload"]
     metrics = result["metrics"]
     scheduler = metrics["scheduler"]
+    execution = metrics["execution"]
     phase_stats = metrics["phase_stats"]
     memory = metrics["memory"]
 
@@ -579,6 +642,7 @@ def print_result(result: dict[str, Any]):
     print_section("Service TTFT", list(metrics["service_ttft"].items()))
     print_section("TPOT", list(metrics["tpot"].items()))
     print_section("Scheduler", list(scheduler.items()))
+    print_section("Execution", list(execution.items()))
     print_section("Phase stats", list(phase_stats.items()))
     print_section("Memory", list(memory.items()))
 

@@ -303,11 +303,26 @@ def main(argv=None):
 
         def tracked_execute_step():
             scheduled_seqs, scheduler_output = execute_step()
+            execution_metrics = llm.last_execution_metrics
+            if execution_metrics is None:
+                raise RuntimeError(
+                    "model runner did not report execution metrics"
+                )
             step_records.append({
                 "step_id": scheduler_output.step_id,
                 "total_num_scheduled_tokens": (
                     scheduler_output.total_num_scheduled_tokens
                 ),
+                "dispatcher_batch_shape": execution_metrics.batch_shape,
+                "execution_plan": execution_metrics.execution_mode,
+                "execution_reason": execution_metrics.decision_reason,
+                "model_forward_count": execution_metrics.model_forward_count,
+                "graph_replay_decode_tokens": (
+                    execution_metrics.graph_replay_decode_tokens
+                ),
+                "eager_decode_tokens": execution_metrics.eager_decode_tokens,
+                "eager_extend_tokens": execution_metrics.eager_extend_tokens,
+                "fallback_reason": execution_metrics.fallback_reason,
                 "requests": [
                     {
                         "request_id": request.request_id,
@@ -360,11 +375,29 @@ def main(argv=None):
         records[0]["completion_token_ids"][:2]
         == EXPECTED_OUTPUT_PREFIX
     )
+    dispatcher_metrics_valid = all(
+        step["execution_reason"] == "eager_enforced"
+        and step["model_forward_count"] == 1
+        and step["graph_replay_decode_tokens"] == 0
+        and step["eager_decode_tokens"] == sum(
+            request["num_scheduled_tokens"]
+            for request in step["requests"]
+            if request["num_scheduled_tokens"] == 1
+        )
+        and step["eager_extend_tokens"] == sum(
+            request["num_scheduled_tokens"]
+            for request in step["requests"]
+            if request["num_scheduled_tokens"] > 1
+        )
+        and step["fallback_reason"] == "eager_enforced"
+        for step in step_records
+    )
     passed = bool(
         len(records) == len(DEFAULT_CASES)
         and output_prefix_match
         and all(record["completion_token_ids"] for record in records)
         and logits_comparison["passed"]
+        and dispatcher_metrics_valid
     )
     payload = {
         "schema_version": 2,
@@ -388,6 +421,7 @@ def main(argv=None):
             else args.max_model_len
         ),
         "generation_ms": generation_ms,
+        "dispatcher_metrics_valid": dispatcher_metrics_valid,
         "heterogeneous_shape_step_count": sum(
             any(req["num_scheduled_tokens"] > 1 for req in step["requests"])
             and any(

@@ -33,6 +33,7 @@ class LLMEngine:
         self.tokenizer = AutoTokenizer.from_pretrained(config.model, use_fast=True)
         config.eos = self.tokenizer.eos_token_id
         self.scheduler = Scheduler(config)
+        self.last_execution_metrics = None
         atexit.register(self.exit)
 
     def exit(self):
@@ -61,6 +62,9 @@ class LLMEngine:
                 "run", scheduler_output
             )
             self.scheduler.commit_step(scheduler_output, runner_output)
+            self.last_execution_metrics = (
+                runner_output.execution_metrics
+            )
         except BaseException:
             if self.scheduler.has_pending_step(scheduler_output.step_id):
                 self.scheduler.rollback_step(scheduler_output.step_id)

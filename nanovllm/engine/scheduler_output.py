@@ -56,9 +56,24 @@ class SchedulerOutput:
 
 
 @dataclass(frozen=True)
+class ExecutionMetrics:
+    """Observed execution decision and token placement for one model step."""
+
+    batch_shape: str
+    execution_mode: str
+    decision_reason: str
+    model_forward_count: int
+    graph_replay_decode_tokens: int
+    eager_decode_tokens: int
+    eager_extend_tokens: int
+    fallback_reason: str | None
+
+
+@dataclass(frozen=True)
 class ModelRunnerOutput:
     """Execution result keyed by request instead of positional batch type."""
 
     step_id: int
     sampled_token_ids: dict[int, int]
     executed_request_ids: tuple[int, ...]
+    execution_metrics: ExecutionMetrics | None = None

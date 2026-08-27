@@ -8,6 +8,7 @@ from multiprocessing.shared_memory import SharedMemory
 
 from nanovllm.config import Config
 from nanovllm.engine.scheduler_output import (
+    ExecutionMetrics,
     ModelRunnerOutput,
     ScheduledRequest,
     SchedulerOutput,
@@ -51,6 +52,114 @@ class UnifiedInputLayout:
     sample_row_indices: tuple[int, ...]
     sample_request_ids: tuple[int, ...]
     temperatures: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class BatchDescriptor:
+    """Execution shape derived from unified per-request token ranges."""
+
+    batch_shape: str
+    num_requests: int
+    total_num_tokens: int
+    num_extend_requests: int
+    num_single_requests: int
+    num_extend_tokens: int
+    num_single_tokens: int
+    max_query_len: int
+
+    @classmethod
+    def from_layout(cls, layout: UnifiedInputLayout) -> "BatchDescriptor":
+        num_requests = len(layout.execution_requests)
+        num_extend_requests = layout.num_extend_requests
+        num_single_requests = num_requests - num_extend_requests
+        num_extend_tokens = sum(
+            request.num_scheduled_tokens
+            for request in layout.execution_requests[:num_extend_requests]
+        )
+        num_single_tokens = num_single_requests
+        if num_extend_requests and num_single_requests:
+            batch_shape = "heterogeneous"
+        elif num_extend_requests:
+            batch_shape = "extend"
+        elif num_single_requests:
+            batch_shape = "single"
+        else:
+            raise ValueError("cannot describe an empty execution batch")
+        return cls(
+            batch_shape=batch_shape,
+            num_requests=num_requests,
+            total_num_tokens=len(layout.input_ids),
+            num_extend_requests=num_extend_requests,
+            num_single_requests=num_single_requests,
+            num_extend_tokens=num_extend_tokens,
+            num_single_tokens=num_single_tokens,
+            max_query_len=max(layout.max_seqlen_q, 1),
+        )
+
+
+@dataclass(frozen=True)
+class ExecutionPlan:
+    """A dispatcher decision; split execution is reserved for a later phase."""
+
+    execution_mode: str
+    decision_reason: str
+    graph_batch_size: int | None = None
+
+    DECODE_GRAPH = "decode_graph"
+    EAGER_ENFORCED = "eager_enforced"
+    EAGER_EXTEND = "eager_extend"
+    EAGER_GRAPH_UNAVAILABLE = "eager_graph_unavailable"
+    SPLIT_GRAPH_EAGER = "split_graph_eager"
+
+    def to_metrics(self, batch: BatchDescriptor) -> ExecutionMetrics:
+        uses_graph = self.decision_reason == self.DECODE_GRAPH
+        uses_eager = self.execution_mode == "eager"
+        return ExecutionMetrics(
+            batch_shape=batch.batch_shape,
+            execution_mode=self.execution_mode,
+            decision_reason=self.decision_reason,
+            model_forward_count=1,
+            graph_replay_decode_tokens=(
+                batch.num_single_tokens if uses_graph else 0
+            ),
+            eager_decode_tokens=(
+                batch.num_single_tokens if uses_eager else 0
+            ),
+            eager_extend_tokens=(
+                batch.num_extend_tokens if uses_eager else 0
+            ),
+            fallback_reason=(
+                None if uses_graph else self.decision_reason
+            ),
+        )
+
+
+def build_execution_plan(
+    batch: BatchDescriptor,
+    enforce_eager: bool,
+    graph_batch_sizes: tuple[int, ...],
+) -> ExecutionPlan:
+    """Choose the existing eager/decode-graph path without changing policy."""
+    if enforce_eager:
+        return ExecutionPlan("eager", ExecutionPlan.EAGER_ENFORCED)
+    if batch.num_extend_tokens:
+        return ExecutionPlan("eager", ExecutionPlan.EAGER_EXTEND)
+    graph_batch_size = next(
+        (
+            size for size in sorted(graph_batch_sizes)
+            if size >= batch.num_single_requests
+        ),
+        None,
+    )
+    if graph_batch_size is None:
+        return ExecutionPlan(
+            "eager", ExecutionPlan.EAGER_GRAPH_UNAVAILABLE
+        )
+    return ExecutionPlan(
+        "cuda_graph",
+        ExecutionPlan.DECODE_GRAPH,
+        graph_batch_size=graph_batch_size,
+    )
 
 
 def build_unified_input_layout(
@@ -341,7 +450,17 @@ class ModelRunner:
             logit_indices=cu_seqlens[1:] - 1,
         ))
         try:
-            logits = self.run_model(input_ids, positions)
+            descriptor = BatchDescriptor(
+                batch_shape="extend",
+                num_requests=num_seqs,
+                total_num_tokens=num_tokens,
+                num_extend_requests=num_seqs,
+                num_single_requests=0,
+                num_extend_tokens=num_tokens,
+                num_single_tokens=0,
+                max_query_len=max_model_len,
+            )
+            logits = self.run_model(input_ids, positions, descriptor)
             if self.rank == 0:
                 temperatures = torch.ones(
                     num_seqs, dtype=torch.float32
@@ -460,17 +579,24 @@ class ModelRunner:
         return input_ids, positions, layout
 
     @torch.inference_mode()
-    def run_model(self, input_ids: torch.Tensor, positions: torch.Tensor):
+    def run_model(
+        self,
+        input_ids: torch.Tensor,
+        positions: torch.Tensor,
+        batch: BatchDescriptor,
+    ):
         context = get_context()
-        if (
-            self.enforce_eager
-            or input_ids.size(0) > 512
-            or context.has_extend
-        ):
+        graph_batch_sizes = tuple(getattr(self, "graphs", ()))
+        plan = build_execution_plan(
+            batch, self.enforce_eager, graph_batch_sizes
+        )
+        self.last_execution_plan = plan
+        self.last_execution_metrics = plan.to_metrics(batch)
+        if plan.execution_mode == "eager":
             hidden_states = self.model(input_ids, positions)
         else:
             bs = input_ids.size(0)
-            graph = self.graphs[next(x for x in self.graph_bs if x >= bs)]
+            graph = self.graphs[plan.graph_batch_size]
             graph_vars = self.graph_vars
             graph_vars["input_ids"][:bs] = input_ids
             graph_vars["positions"][:bs] = positions
@@ -496,7 +622,8 @@ class ModelRunner:
             scheduler_output
         )
         try:
-            logits = self.run_model(input_ids, positions)
+            descriptor = BatchDescriptor.from_layout(layout)
+            logits = self.run_model(input_ids, positions, descriptor)
             sampled_token_ids = {}
             if self.rank == 0 and layout.sample_row_indices:
                 sample_logits = logits[list(layout.sample_row_indices)]
@@ -518,6 +645,7 @@ class ModelRunner:
                     request.request_id
                     for request in scheduler_output.scheduled_requests
                 ),
+                execution_metrics=self.last_execution_metrics,
             )
         finally:
             reset_context()
@@ -535,7 +663,8 @@ class ModelRunner:
             scheduler_output
         )
         try:
-            logits = self.run_model(input_ids, positions)
+            descriptor = BatchDescriptor.from_layout(layout)
+            logits = self.run_model(input_ids, positions, descriptor)
             request_ids = tuple(
                 request.request_id
                 for request in layout.execution_requests

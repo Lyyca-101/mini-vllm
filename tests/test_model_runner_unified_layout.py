@@ -5,7 +5,10 @@ from unittest.mock import Mock, patch
 import torch
 
 from nanovllm.engine.model_runner import (
+    BatchDescriptor,
+    ExecutionPlan,
     ModelRunner,
+    build_execution_plan,
     build_unified_input_layout,
 )
 from nanovllm.engine.scheduler_output import ScheduledRequest, SchedulerOutput
@@ -107,6 +110,109 @@ class TestUnifiedInputLayout(unittest.TestCase):
             build_unified_input_layout(output, block_size=256)
 
 
+class TestExecutionDispatcher(unittest.TestCase):
+
+    @staticmethod
+    def describe(*requests):
+        output = SchedulerOutput(
+            step_id=1,
+            scheduled_requests=tuple(requests),
+            num_scheduled_tokens={
+                item.request_id: item.num_scheduled_tokens
+                for item in requests
+            },
+            total_num_scheduled_tokens=sum(
+                item.num_scheduled_tokens for item in requests
+            ),
+        )
+        return BatchDescriptor.from_layout(
+            build_unified_input_layout(output, block_size=256)
+        )
+
+    def test_descriptor_derives_single_extend_and_heterogeneous_shapes(self):
+        single = request(1, 1, 1, [10, 11], [1], True, 1.0)
+        extend = request(2, 0, 3, [20, 21, 22], [2], True, 1.0)
+
+        single_batch = self.describe(single)
+        extend_batch = self.describe(extend)
+        heterogeneous_batch = self.describe(single, extend)
+
+        self.assertEqual(single_batch.batch_shape, "single")
+        self.assertEqual(single_batch.num_single_tokens, 1)
+        self.assertEqual(extend_batch.batch_shape, "extend")
+        self.assertEqual(extend_batch.num_extend_tokens, 3)
+        self.assertEqual(heterogeneous_batch.batch_shape, "heterogeneous")
+        self.assertEqual(heterogeneous_batch.total_num_tokens, 4)
+        self.assertEqual(heterogeneous_batch.num_extend_tokens, 3)
+        self.assertEqual(heterogeneous_batch.num_single_tokens, 1)
+
+    def test_pure_single_uses_smallest_available_decode_graph(self):
+        batch = BatchDescriptor(
+            "single", 3, 3, 0, 3, 0, 3, 1
+        )
+
+        plan = build_execution_plan(batch, False, (1, 2, 4, 8))
+        metrics = plan.to_metrics(batch)
+
+        self.assertEqual(plan.execution_mode, "cuda_graph")
+        self.assertEqual(plan.decision_reason, ExecutionPlan.DECODE_GRAPH)
+        self.assertEqual(plan.graph_batch_size, 4)
+        self.assertEqual(metrics.graph_replay_decode_tokens, 3)
+        self.assertEqual(metrics.eager_decode_tokens, 0)
+        self.assertIsNone(metrics.fallback_reason)
+
+    def test_enforce_eager_overrides_decode_graph(self):
+        batch = BatchDescriptor(
+            "single", 2, 2, 0, 2, 0, 2, 1
+        )
+
+        plan = build_execution_plan(batch, True, (1, 2, 4))
+        metrics = plan.to_metrics(batch)
+
+        self.assertEqual(plan.execution_mode, "eager")
+        self.assertEqual(plan.decision_reason, ExecutionPlan.EAGER_ENFORCED)
+        self.assertEqual(metrics.eager_decode_tokens, 2)
+        self.assertEqual(metrics.fallback_reason, "eager_enforced")
+
+    def test_extend_and_heterogeneous_batches_remain_single_eager_forward(self):
+        for batch in (
+            BatchDescriptor("extend", 1, 8, 1, 0, 8, 0, 8),
+            BatchDescriptor("heterogeneous", 3, 10, 1, 2, 8, 2, 8),
+        ):
+            with self.subTest(batch_shape=batch.batch_shape):
+                plan = build_execution_plan(batch, False, (1, 2, 4))
+                metrics = plan.to_metrics(batch)
+                self.assertEqual(plan.execution_mode, "eager")
+                self.assertEqual(
+                    plan.decision_reason, ExecutionPlan.EAGER_EXTEND
+                )
+                self.assertEqual(metrics.model_forward_count, 1)
+                self.assertEqual(
+                    metrics.eager_decode_tokens, batch.num_single_tokens
+                )
+                self.assertEqual(
+                    metrics.eager_extend_tokens, batch.num_extend_tokens
+                )
+
+    def test_missing_decode_graph_falls_back_with_explicit_reason(self):
+        batch = BatchDescriptor(
+            "single", 5, 5, 0, 5, 0, 5, 1
+        )
+
+        plan = build_execution_plan(batch, False, (1, 2, 4))
+        metrics = plan.to_metrics(batch)
+
+        self.assertEqual(plan.execution_mode, "eager")
+        self.assertEqual(
+            plan.decision_reason,
+            ExecutionPlan.EAGER_GRAPH_UNAVAILABLE,
+        )
+        self.assertEqual(
+            metrics.fallback_reason, "eager_graph_unavailable"
+        )
+        self.assertEqual(metrics.eager_decode_tokens, 5)
+
+
 class TestModelRunnerWarmup(unittest.TestCase):
     def tearDown(self):
         reset_context()
@@ -127,8 +233,9 @@ class TestModelRunnerWarmup(unittest.TestCase):
         runner.rank = 0
         captured = {}
 
-        def run_model(input_ids, positions):
+        def run_model(input_ids, positions, descriptor):
             context = get_context()
+            captured["descriptor"] = descriptor
             captured["input_ids"] = input_ids.clone()
             captured["positions"] = positions.clone()
             captured["cu_seqlens"] = (
@@ -143,6 +250,7 @@ class TestModelRunnerWarmup(unittest.TestCase):
         runner.warmup_model()
 
         self.assertEqual(tuple(captured["input_ids"].shape), (8,))
+        self.assertEqual(captured["descriptor"].batch_shape, "extend")
         self.assertEqual(captured["positions"].tolist(), [0, 1, 2, 3] * 2)
         self.assertEqual(captured["cu_seqlens"].tolist(), [0, 4, 8])
         self.assertEqual(captured["slot_mapping"].tolist(), [-1] * 8)
@@ -172,9 +280,23 @@ class TestModelRunnerLogitSelection(unittest.TestCase):
         actual = runner.run_model(
             torch.arange(5),
             torch.arange(5),
+            BatchDescriptor(
+                batch_shape="extend",
+                num_requests=1,
+                total_num_tokens=5,
+                num_extend_requests=1,
+                num_single_requests=0,
+                num_extend_tokens=5,
+                num_single_tokens=0,
+                max_query_len=5,
+            ),
         )
 
         torch.testing.assert_close(actual, hidden_states[[2, 4]])
+        self.assertEqual(
+            runner.last_execution_metrics.decision_reason,
+            ExecutionPlan.EAGER_ENFORCED,
+        )
 
 
 if __name__ == "__main__":
