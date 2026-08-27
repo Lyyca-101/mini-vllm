@@ -107,7 +107,7 @@ def add_common_args(cmd: list[str], args: argparse.Namespace):
         cmd.append("--no-sync-step-timing")
 
 
-def run_unified(args: argparse.Namespace, out_dir: Path) -> dict[str, Any]:
+def run_workload(args: argparse.Namespace, out_dir: Path) -> dict[str, Any]:
     json_path = out_dir / "unified.json"
     cmd = [sys.executable, "bench.py"]
     add_common_args(cmd, args)
@@ -181,7 +181,7 @@ def write_json(path: str, data: dict[str, Any]):
 def main():
     args = build_parser().parse_args()
     with tempfile.TemporaryDirectory(prefix="nanovllm-unified-bench-") as tmp:
-        unified = run_unified(args, Path(tmp))
+        unified = run_workload(args, Path(tmp))
     output = {
         "benchmark_kind": "unified_heterogeneous_workload",
         "git_commit": git_commit(),

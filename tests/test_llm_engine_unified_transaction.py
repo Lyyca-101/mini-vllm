@@ -13,7 +13,7 @@ class FakeScheduler:
         self.commit_error = commit_error
         self.rollback_ids = []
 
-    def schedule_unified(self):
+    def schedule(self):
         return self.output
 
     def get_pending_sequences(self, step_id):
@@ -47,7 +47,7 @@ class FakeRunner:
         self.error = error
 
     def call(self, method_name, scheduler_output):
-        if method_name != "run_unified":
+        if method_name != "run":
             raise AssertionError(f"unexpected method {method_name}")
         if self.error is not None:
             raise self.error

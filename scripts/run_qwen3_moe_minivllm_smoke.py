@@ -19,7 +19,6 @@ import torch
 
 from nanovllm import LLM, SamplingParams
 from nanovllm.engine.scheduler_output import ScheduledRequest, SchedulerOutput
-from nanovllm.utils.context import reset_context
 
 
 DEFAULT_CASES = [
@@ -157,19 +156,11 @@ def _make_scheduled_request(
     )
 
 
-def _run_unified_logits(runner, scheduler_output):
-    input_ids, positions, layout = runner.prepare_unified(scheduler_output)
-    try:
-        logits = runner.run_model(input_ids, positions)
-        request_ids = tuple(
-            request.request_id for request in layout.execution_requests
-        )
-        return request_ids, logits.detach().float().cpu()
-    finally:
-        reset_context()
+def _run_logits(runner, scheduler_output):
+    return runner.run_with_logits(scheduler_output)
 
 
-def _compare_mixed_and_disjoint_logits(llm, prompt_token_ids):
+def _compare_heterogeneous_and_disjoint_logits(llm, prompt_token_ids):
     runner = llm.model_runner
     if runner.world_size != 1 or runner.rank != 0:
         raise RuntimeError("logits comparison requires TP=1")
@@ -186,7 +177,7 @@ def _compare_mixed_and_disjoint_logits(llm, prompt_token_ids):
     prime_a = _make_scheduled_request(
         1001, tokens_a, 0, 4, block_a, False
     )
-    _run_unified_logits(
+    _run_logits(
         runner,
         _make_scheduler_output(1001, (prime_a,)),
     )
@@ -198,17 +189,17 @@ def _compare_mixed_and_disjoint_logits(llm, prompt_token_ids):
     extend_b = _make_scheduled_request(
         1002, tokens_b, 0, 3, block_b, True
     )
-    mixed_ids, mixed_logits = _run_unified_logits(
+    heterogeneous_ids, heterogeneous_logits = _run_logits(
         runner,
         _make_scheduler_output(1002, (single_a, extend_b)),
     )
 
     runner.kv_cache[:, :, block_a].copy_(prefix_kv)
-    extend_ids, extend_logits = _run_unified_logits(
+    extend_ids, extend_logits = _run_logits(
         runner,
         _make_scheduler_output(1003, (extend_b,)),
     )
-    single_ids, single_logits = _run_unified_logits(
+    single_ids, single_logits = _run_logits(
         runner,
         _make_scheduler_output(1004, (single_a,)),
     )
@@ -217,25 +208,25 @@ def _compare_mixed_and_disjoint_logits(llm, prompt_token_ids):
         single_ids[0]: single_logits[0],
     }
     reference_logits = torch.stack([
-        reference_by_id[request_id] for request_id in mixed_ids
+        reference_by_id[request_id] for request_id in heterogeneous_ids
     ])
-    error = (mixed_logits - reference_logits).abs()
-    mixed_top_ids = mixed_logits.argmax(dim=-1)
+    error = (heterogeneous_logits - reference_logits).abs()
+    heterogeneous_top_ids = heterogeneous_logits.argmax(dim=-1)
     reference_top_ids = reference_logits.argmax(dim=-1)
     logits_close = torch.allclose(
-        mixed_logits,
+        heterogeneous_logits,
         reference_logits,
         rtol=0.02,
         atol=0.25,
     )
-    top1_match = torch.equal(mixed_top_ids, reference_top_ids)
+    top1_match = torch.equal(heterogeneous_top_ids, reference_top_ids)
     return {
         "candidate": "unified_heterogeneous_eager",
         "reference": "unified_disjoint_eager",
-        "request_ids": list(mixed_ids),
+        "request_ids": list(heterogeneous_ids),
         "max_abs_error": float(error.max().item()),
         "mean_abs_error": float(error.mean().item()),
-        "mixed_top_token_ids": mixed_top_ids.tolist(),
+        "heterogeneous_top_token_ids": heterogeneous_top_ids.tolist(),
         "disjoint_top_token_ids": reference_top_ids.tolist(),
         "rtol": 0.02,
         "atol": 0.25,
@@ -337,7 +328,7 @@ def main(argv=None):
             use_tqdm=False,
         )
         generation_ms = (time.perf_counter() - started) * 1000
-        logits_comparison = _compare_mixed_and_disjoint_logits(
+        logits_comparison = _compare_heterogeneous_and_disjoint_logits(
             llm, prompt_token_ids
         )
     except (AssertionError, KeyError, RuntimeError, TypeError, ValueError) as error:
@@ -397,7 +388,7 @@ def main(argv=None):
             else args.max_model_len
         ),
         "generation_ms": generation_ms,
-        "mixed_shape_step_count": sum(
+        "heterogeneous_shape_step_count": sum(
             any(req["num_scheduled_tokens"] > 1 for req in step["requests"])
             and any(
                 req["num_scheduled_tokens"] == 1
@@ -412,7 +403,7 @@ def main(argv=None):
         "steps": step_records,
         "expected_output_prefix": EXPECTED_OUTPUT_PREFIX,
         "output_prefix_match": output_prefix_match,
-        "mixed_disjoint_logits": logits_comparison,
+        "heterogeneous_disjoint_logits": logits_comparison,
         "cases": records,
         "passed": passed,
     }

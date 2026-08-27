@@ -37,18 +37,18 @@ class TestUnifiedScheduler(unittest.TestCase):
         )
         scheduler.add(seq)
 
-        first = scheduler.schedule_unified()
+        first = scheduler.schedule()
         self.assertEqual(first.num_scheduled_tokens, {seq.seq_id: 128})
         self.assertFalse(first.scheduled_requests[0].needs_sampling)
         scheduler.commit_step(first, runner_output(first))
         self.assertEqual(seq.num_computed_tokens, 128)
 
-        second = scheduler.schedule_unified()
+        second = scheduler.schedule()
         self.assertEqual(second.num_scheduled_tokens[seq.seq_id], 128)
         scheduler.commit_step(second, runner_output(second))
         self.assertEqual(seq.num_computed_tokens, 256)
 
-        third = scheduler.schedule_unified()
+        third = scheduler.schedule()
         self.assertEqual(third.num_scheduled_tokens[seq.seq_id], 44)
         self.assertTrue(third.scheduled_requests[0].needs_sampling)
         scheduler.commit_step(
@@ -57,7 +57,7 @@ class TestUnifiedScheduler(unittest.TestCase):
         self.assertEqual(seq.num_computed_tokens, 300)
         self.assertEqual(seq.num_pending_tokens, 1)
 
-        fourth = scheduler.schedule_unified()
+        fourth = scheduler.schedule()
         self.assertEqual(fourth.num_scheduled_tokens[seq.seq_id], 1)
         scheduler.commit_step(
             fourth, runner_output(fourth, {seq.seq_id: 901})
@@ -71,7 +71,7 @@ class TestUnifiedScheduler(unittest.TestCase):
             SamplingParams(max_tokens=3, ignore_eos=True),
         )
         scheduler.add(running)
-        first = scheduler.schedule_unified()
+        first = scheduler.schedule()
         scheduler.commit_step(
             first, runner_output(first, {running.seq_id: 10})
         )
@@ -81,21 +81,24 @@ class TestUnifiedScheduler(unittest.TestCase):
             SamplingParams(max_tokens=2, ignore_eos=True),
         )
         scheduler.add(late)
-        mixed = scheduler.schedule_unified()
+        heterogeneous = scheduler.schedule()
 
         self.assertEqual(
-            mixed.num_scheduled_tokens,
+            heterogeneous.num_scheduled_tokens,
             {running.seq_id: 1, late.seq_id: 5},
         )
-        self.assertEqual(mixed.total_num_scheduled_tokens, 6)
+        self.assertEqual(heterogeneous.total_num_scheduled_tokens, 6)
         self.assertEqual(
-            tuple(request.request_id for request in mixed.scheduled_requests),
+            tuple(
+                request.request_id
+                for request in heterogeneous.scheduled_requests
+            ),
             (running.seq_id, late.seq_id),
         )
         scheduler.commit_step(
-            mixed,
+            heterogeneous,
             runner_output(
-                mixed, {running.seq_id: 11, late.seq_id: 12}
+                heterogeneous, {running.seq_id: 11, late.seq_id: 12}
             ),
         )
 
@@ -104,7 +107,7 @@ class TestUnifiedScheduler(unittest.TestCase):
         seq = Sequence(list(range(300)))
         scheduler.add(seq)
 
-        output = scheduler.schedule_unified()
+        output = scheduler.schedule()
         self.assertEqual(seq.status, SequenceStatus.RUNNING)
         self.assertTrue(seq.block_table)
         scheduler.rollback_step(output.step_id)
@@ -123,7 +126,7 @@ class TestUnifiedScheduler(unittest.TestCase):
         scheduler.add(first_seq)
         scheduler.add(victim)
 
-        first = scheduler.schedule_unified()
+        first = scheduler.schedule()
         scheduler.commit_step(
             first,
             runner_output(
@@ -134,7 +137,7 @@ class TestUnifiedScheduler(unittest.TestCase):
         self.assertEqual(first_seq.num_computed_tokens, 256)
         self.assertEqual(victim.num_computed_tokens, 256)
 
-        second = scheduler.schedule_unified()
+        second = scheduler.schedule()
         self.assertEqual(
             tuple(second.num_scheduled_tokens),
             (first_seq.seq_id,),
@@ -147,7 +150,7 @@ class TestUnifiedScheduler(unittest.TestCase):
         )
         self.assertTrue(first_seq.is_finished)
 
-        resumed = scheduler.schedule_unified()
+        resumed = scheduler.schedule()
         request = resumed.scheduled_requests[0]
         self.assertEqual(request.request_id, victim.seq_id)
         self.assertEqual(request.num_computed_tokens, 256)

@@ -30,9 +30,6 @@ class Sequence:
         self.num_tokens = len(self.token_ids)
         # only record the number of prompt tokens
         self.num_prompt_tokens = len(token_ids)
-        # Tokens restored through prefix caching. This is cache state, not the
-        # scheduler's execution frontier.
-        self.num_cached_tokens = 0
         # Unified request-level execution frontier and optional future tokens.
         self.num_computed_tokens = 0
         self.spec_token_ids: list[int] = []
@@ -85,19 +82,11 @@ class Sequence:
         self.num_computed_tokens = value
 
     @property
-    def num_cached_blocks(self):
-        return self.num_cached_tokens // self.block_size
-
-    @property
     def num_blocks(self):
         # upper bound of the number of blocks
         # if the last block is not full
         # it still counts as a block
         return (self.num_tokens + self.block_size - 1) // self.block_size
-
-    @property
-    def last_block_num_tokens(self):
-        return self.num_tokens - (self.num_blocks - 1) * self.block_size
 
     def block(self, i):
         assert 0 <= i < self.num_blocks
@@ -107,18 +96,3 @@ class Sequence:
         self.token_ids.append(token_id)
         self.last_token = token_id
         self.num_tokens += 1
-
-    def __getstate__(self):
-        return (
-            self.num_tokens, self.num_prompt_tokens, self.num_cached_tokens,
-            self.num_computed_tokens, self.spec_token_ids, self.block_table,
-            self.token_ids if self.num_completion_tokens == 0 else self.last_token,
-        )
-
-    def __setstate__(self, state):
-        (self.num_tokens, self.num_prompt_tokens, self.num_cached_tokens,
-         self.num_computed_tokens, self.spec_token_ids, self.block_table) = state[:-1]
-        if self.num_completion_tokens == 0:
-            self.token_ids = state[-1]
-        else:
-            self.last_token = state[-1]

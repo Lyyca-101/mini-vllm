@@ -52,13 +52,13 @@ class LLMEngine:
         return self.scheduler.abort(seq_id)
 
     def execute_step(self):
-        scheduler_output = self.scheduler.schedule_unified()
+        scheduler_output = self.scheduler.schedule()
         scheduled_seqs = self.scheduler.get_pending_sequences(
             scheduler_output.step_id
         )
         try:
             runner_output = self.model_runner.call(
-                "run_unified", scheduler_output
+                "run", scheduler_output
             )
             self.scheduler.commit_step(scheduler_output, runner_output)
         except BaseException:

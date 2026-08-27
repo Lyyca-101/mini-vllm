@@ -184,7 +184,7 @@ class AttentionDecodeRoutingTest(unittest.TestCase):
 
     @patch("nanovllm.layers.attention.store_kvcache")
     @patch("nanovllm.layers.attention.flash_attn_varlen_func")
-    def test_mixed_batch_routes_only_decode_slice(
+    def test_heterogeneous_batch_routes_only_single_slice(
         self,
         flash_prefill,
         _store_kvcache,

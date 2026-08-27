@@ -1,5 +1,6 @@
 import unittest
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import torch
 
@@ -8,7 +9,12 @@ from nanovllm.engine.model_runner import (
     build_unified_input_layout,
 )
 from nanovllm.engine.scheduler_output import ScheduledRequest, SchedulerOutput
-from nanovllm.utils.context import AttentionMetadata, reset_context, set_context
+from nanovllm.utils.context import (
+    AttentionMetadata,
+    get_context,
+    reset_context,
+    set_context,
+)
 
 
 def request(
@@ -99,6 +105,50 @@ class TestUnifiedInputLayout(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             build_unified_input_layout(output, block_size=256)
+
+
+class TestModelRunnerWarmup(unittest.TestCase):
+    def tearDown(self):
+        reset_context()
+
+    @patch("torch.cuda.reset_peak_memory_stats")
+    @patch("torch.cuda.empty_cache")
+    def test_warmup_uses_extend_metadata_without_sequences(
+        self,
+        _empty_cache,
+        _reset_peak_memory_stats,
+    ):
+        runner = ModelRunner.__new__(ModelRunner)
+        runner.config = SimpleNamespace(
+            max_num_batched_tokens=8,
+            max_model_len=4,
+            max_num_seqs=3,
+        )
+        runner.rank = 0
+        captured = {}
+
+        def run_model(input_ids, positions):
+            context = get_context()
+            captured["input_ids"] = input_ids.clone()
+            captured["positions"] = positions.clone()
+            captured["cu_seqlens"] = (
+                context.extend_cu_seqlens_q.clone()
+            )
+            captured["slot_mapping"] = context.slot_mapping.clone()
+            return torch.zeros((2, 5))
+
+        runner.run_model = Mock(side_effect=run_model)
+        runner.sampler = Mock(return_value=torch.tensor([1, 2]))
+
+        runner.warmup_model()
+
+        self.assertEqual(tuple(captured["input_ids"].shape), (8,))
+        self.assertEqual(captured["positions"].tolist(), [0, 1, 2, 3] * 2)
+        self.assertEqual(captured["cu_seqlens"].tolist(), [0, 4, 8])
+        self.assertEqual(captured["slot_mapping"].tolist(), [-1] * 8)
+        runner.sampler.assert_called_once()
+        self.assertFalse(get_context().has_extend)
+        self.assertFalse(get_context().has_single)
 
 
 class TestModelRunnerLogitSelection(unittest.TestCase):

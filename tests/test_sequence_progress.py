@@ -40,18 +40,16 @@ class TestSequenceProgress(unittest.TestCase):
         with self.assertRaises(ValueError):
             seq.set_num_computed_tokens(3)
 
-    def test_prefill_pickle_preserves_progress(self):
+    def test_prompt_pickle_preserves_progress(self):
         seq = Sequence([1, 2, 3])
-        seq.num_cached_tokens = 2
         seq.set_num_computed_tokens(2)
         seq.block_table = [7]
         restored = pickle.loads(pickle.dumps(seq))
         self.assertEqual(restored.token_ids, [1, 2, 3])
-        self.assertEqual(restored.num_cached_tokens, 2)
         self.assertEqual(restored.num_computed_tokens, 2)
         self.assertEqual(restored.block_table, [7])
 
-    def test_decode_pickle_preserves_progress(self):
+    def test_completion_pickle_preserves_progress(self):
         seq = Sequence([1, 2])
         seq.set_num_computed_tokens(2)
         seq.append_token(9)

@@ -21,7 +21,7 @@ class ModelRunnerLogitsTest(unittest.TestCase):
         layout = SimpleNamespace(
             execution_requests=(SimpleNamespace(request_id=3),)
         )
-        runner.prepare_unified = Mock(
+        runner.prepare_inputs = Mock(
             return_value=(
                 torch.tensor([1]),
                 torch.tensor([0]),
@@ -44,14 +44,14 @@ class ModelRunnerLogitsTest(unittest.TestCase):
         runner = self.make_runner()
         scheduler_output = object()
 
-        request_ids, logits = runner.run_unified_with_logits(
+        request_ids, logits = runner.run_with_logits(
             scheduler_output
         )
 
         self.assertEqual(request_ids, (3,))
         self.assertEqual(logits.device.type, "cpu")
         self.assertEqual(logits.dtype, torch.float32)
-        runner.prepare_unified.assert_called_once_with(scheduler_output)
+        runner.prepare_inputs.assert_called_once_with(scheduler_output)
         runner.run_model.assert_called_once()
         reset_context.assert_called_once_with()
 
@@ -60,7 +60,7 @@ class ModelRunnerLogitsTest(unittest.TestCase):
         runner.world_size = 2
 
         with self.assertRaisesRegex(RuntimeError, "requires TP=1"):
-            runner.run_unified_with_logits(object())
+            runner.run_with_logits(object())
 
 
 class LogitsComparisonTest(unittest.TestCase):

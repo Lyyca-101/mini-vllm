@@ -13,12 +13,12 @@ class TestBlockManagerTransactions(unittest.TestCase):
 
         reservation = manager.reserve_slots(seq, 0, 256)
         self.assertIsNotNone(reservation)
-        self.assertEqual(manager.lookup_prefix(tokens).num_cached_tokens, 0)
+        self.assertEqual(manager.lookup_prefix(tokens).num_computed_tokens, 0)
 
         published = manager.commit(reservation.reservation_id)
         seq.set_num_computed_tokens(256)
         self.assertEqual(published, (seq.block_table[0],))
-        self.assertEqual(manager.lookup_prefix(tokens).num_cached_tokens, 256)
+        self.assertEqual(manager.lookup_prefix(tokens).num_computed_tokens, 256)
 
     def test_rollback_releases_new_blocks_without_publishing(self):
         manager = BlockManager(num_blocks=2, block_size=256)
@@ -31,7 +31,7 @@ class TestBlockManagerTransactions(unittest.TestCase):
 
         self.assertEqual(seq.block_table, [])
         self.assertEqual(len(manager.free_block_ids), 2)
-        self.assertEqual(manager.lookup_prefix(tokens).num_cached_tokens, 0)
+        self.assertEqual(manager.lookup_prefix(tokens).num_computed_tokens, 0)
         self.assertEqual(seq.num_computed_tokens, 0)
 
     def test_partial_block_is_reused_and_published_when_full(self):

@@ -185,14 +185,14 @@ def run_profile(
         steps = []
         step_index = 0
         while not llm.is_finished():
-            scheduler_output = llm.scheduler.schedule_unified()
+            scheduler_output = llm.scheduler.schedule()
             requests_by_id = {
                 request.request_id: request
                 for request in scheduler_output.scheduled_requests
             }
             try:
                 execution_ids, all_logits = llm.model_runner.call(
-                    "run_unified_with_logits",
+                    "run_with_logits",
                     scheduler_output,
                 )
                 sample_rows = [
