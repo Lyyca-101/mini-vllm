@@ -39,7 +39,6 @@ class BenchmarkConfig:
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
     quant_gemm_backend: str = "cutlass"
-    mixed_batch: bool = True
     json_out: str | None = None
     warmup: bool = True
     sync_step_timing: bool = True
@@ -86,7 +85,7 @@ def make_config_echo(config: BenchmarkConfig) -> dict[str, Any]:
         "max_num_batched_tokens": config.max_num_batched_tokens,
         "engine_max_num_seqs": config.engine_max_num_seqs,
         "gpu_memory_utilization": config.gpu_memory_utilization,
-        "mixed_batch": config.mixed_batch,
+        "scheduler_policy": "unified",
         "enforce_eager": config.enforce_eager,
         "decode_attention_backend_requested": (
             config.decode_attention_backend
@@ -182,47 +181,50 @@ def summarize_distribution(values: list[float], prefix: str) -> dict[str, float 
     }
 
 
-def step_type(prefill_count: int, decode_count: int) -> str:
-    if prefill_count > 0 and decode_count > 0:
-        return "mixed"
-    if prefill_count > 0:
-        return "prefill"
-    if decode_count > 0:
-        return "decode"
+def execution_shape(extend_count: int, single_count: int) -> str:
+    if extend_count > 0 and single_count > 0:
+        return "heterogeneous"
+    if extend_count > 0:
+        return "extend"
+    if single_count > 0:
+        return "single"
     return "empty"
 
 
 def make_phase_stats(steps: list[dict[str, Any]]) -> dict[str, Any]:
-    decode_step_times = [
+    single_step_times = [
         step["step_time_s"]
         for step in steps
-        if step["step_type"] == "decode"
+        if step["execution_shape"] == "single"
     ]
     return {
-        "prefill_tokens": sum(
-            step["prefill_token_count"] for step in steps
+        "scheduled_tokens": sum(
+            step["total_scheduled_tokens"] for step in steps
         ),
-        "decode_tokens": sum(
-            step["decode_token_count"] for step in steps
+        "extend_tokens": sum(
+            step["extend_token_count"] for step in steps
         ),
-        "prefill_only_wall_time_s": sum(
+        "single_tokens": sum(
+            step["single_token_count"] for step in steps
+        ),
+        "extend_only_wall_time_s": sum(
             step["step_time_s"]
             for step in steps
-            if step["step_type"] == "prefill"
+            if step["execution_shape"] == "extend"
         ),
-        "decode_only_wall_time_s": sum(
+        "single_only_wall_time_s": sum(
             step["step_time_s"]
             for step in steps
-            if step["step_type"] == "decode"
+            if step["execution_shape"] == "single"
         ),
-        "mixed_wall_time_s": sum(
+        "heterogeneous_wall_time_s": sum(
             step["step_time_s"]
             for step in steps
-            if step["step_type"] == "mixed"
+            if step["execution_shape"] == "heterogeneous"
         ),
-        "decode_step_time_avg_s": avg(decode_step_times),
-        "decode_step_time_p50_s": percentile(decode_step_times, 50),
-        "decode_step_time_p90_s": percentile(decode_step_times, 90),
+        "single_step_time_avg_s": avg(single_step_times),
+        "single_step_time_p50_s": percentile(single_step_times, 50),
+        "single_step_time_p90_s": percentile(single_step_times, 90),
     }
 
 
@@ -268,6 +270,13 @@ def validate_result(result: dict[str, Any]):
     for step in steps:
         if step["step_time_s"] < 0:
             raise AssertionError(f"step {step['step_index']} negative step time invariant failed")
+        if (
+            step["extend_token_count"] + step["single_token_count"]
+            != step["total_scheduled_tokens"]
+        ):
+            raise AssertionError(
+                f"step {step['step_index']} scheduled token invariant failed"
+            )
 
 
 def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, Any]:
@@ -290,10 +299,6 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             llm_kwargs["max_num_seqs"] = config.engine_max_num_seqs
         llm = LLM(model_path, **llm_kwargs)
     try:
-        if not hasattr(llm.scheduler, "mixed_batch"):
-            raise RuntimeError("Scheduler does not expose mixed_batch; cannot honor --mixed-batch/--no-mixed-batch")
-        llm.scheduler.mixed_batch = config.mixed_batch
-
         vocab_size = getattr(llm.tokenizer, "vocab_size", None) or getattr(llm.model_runner.config.hf_config, "vocab_size", None)
         special_ids = set(getattr(llm.tokenizer, "all_special_ids", []) or [])
         workload = make_workload(config, int(vocab_size), special_ids)
@@ -352,23 +357,35 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             sync_cuda_if_needed(config.sync_step_timing)
             start_perf = time.perf_counter()
             start_time_s = start_perf - benchmark_start
-            prefill_seqs, decode_seqs = llm.scheduler.schedule()
-            scheduled_time_s = time.perf_counter() - benchmark_start
-            all_seqs = prefill_seqs + decode_seqs
-            for seq in all_seqs:
+            scheduled_seqs, scheduler_output = llm.execute_step()
+            for seq in scheduled_seqs:
                 record = request_records[seq.seq_id]
                 if record["first_scheduled_time_s"] is None:
-                    record["first_scheduled_time_s"] = scheduled_time_s
+                    record["first_scheduled_time_s"] = start_time_s
 
-            prefill_token_count = sum(len(seq) - seq.num_cached_tokens for seq in prefill_seqs)
-            decode_token_count = len(decode_seqs)
-            token_ids = llm.model_runner.call("run", prefill_seqs, decode_seqs)
-            llm.scheduler.postprocess(all_seqs, token_ids)
+            extend_requests = [
+                request
+                for request in scheduler_output.scheduled_requests
+                if request.num_scheduled_tokens > 1
+            ]
+            single_requests = [
+                request
+                for request in scheduler_output.scheduled_requests
+                if request.num_scheduled_tokens == 1
+            ]
+            extend_token_count = sum(
+                request.num_scheduled_tokens
+                for request in extend_requests
+            )
+            single_token_count = sum(
+                request.num_scheduled_tokens
+                for request in single_requests
+            )
             sync_cuda_if_needed(config.sync_step_timing)
             end_perf = time.perf_counter()
             end_time_s = end_perf - benchmark_start
 
-            for seq in all_seqs:
+            for seq in scheduled_seqs:
                 record = request_records[seq.seq_id]
                 actual_output_tokens = len(seq.completion_token_ids)
                 if actual_output_tokens > 0 and record["first_token_time_s"] is None:
@@ -385,14 +402,27 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
 
             steps.append({
                 "step_index": step_index,
-                "step_type": step_type(len(prefill_seqs), len(decode_seqs)),
+                "step_id": scheduler_output.step_id,
+                "execution_shape": execution_shape(
+                    len(extend_requests), len(single_requests)
+                ),
                 "start_time_s": start_time_s,
                 "end_time_s": end_time_s,
                 "step_time_s": end_perf - start_perf,
-                "prefill_seq_count": len(prefill_seqs),
-                "decode_seq_count": len(decode_seqs),
-                "prefill_token_count": prefill_token_count,
-                "decode_token_count": decode_token_count,
+                "scheduled_request_count": len(
+                    scheduler_output.scheduled_requests
+                ),
+                "extend_request_count": len(extend_requests),
+                "single_request_count": len(single_requests),
+                "extend_token_count": extend_token_count,
+                "single_token_count": single_token_count,
+                "total_scheduled_tokens": (
+                    scheduler_output.total_num_scheduled_tokens
+                ),
+                "sampling_request_count": sum(
+                    request.needs_sampling
+                    for request in scheduler_output.scheduled_requests
+                ),
                 "running_request_count": len(llm.scheduler.running),
             })
             step_index += 1
@@ -480,9 +510,18 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
                 "tpot": summarize_distribution(tpots, "tpot"),
                 "scheduler": {
                     "total_steps": len(steps),
-                    "prefill_steps": sum(1 for s in steps if s["step_type"] == "prefill"),
-                    "mixed_steps": sum(1 for s in steps if s["step_type"] == "mixed"),
-                    "decode_steps": sum(1 for s in steps if s["step_type"] == "decode"),
+                    "extend_steps": sum(
+                        1 for s in steps
+                        if s["execution_shape"] == "extend"
+                    ),
+                    "heterogeneous_steps": sum(
+                        1 for s in steps
+                        if s["execution_shape"] == "heterogeneous"
+                    ),
+                    "single_steps": sum(
+                        1 for s in steps
+                        if s["execution_shape"] == "single"
+                    ),
                     "step_time_avg_s": avg(step_times),
                     "step_time_p50_s": percentile(step_times, 50),
                     "step_time_p90_s": percentile(step_times, 90),
@@ -592,8 +631,6 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("triton", "cutlass", "auto"),
         default="cutlass",
     )
-    parser.add_argument("--mixed-batch", dest="mixed_batch", action="store_true", default=True)
-    parser.add_argument("--no-mixed-batch", dest="mixed_batch", action="store_false")
     parser.add_argument("--json-out", default=None)
     parser.add_argument("--warmup", dest="warmup", action="store_true", default=True)
     parser.add_argument("--no-warmup", dest="warmup", action="store_false")

@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import torch
@@ -17,10 +18,14 @@ class ModelRunnerLogitsTest(unittest.TestCase):
         runner = ModelRunner.__new__(ModelRunner)
         runner.rank = 0
         runner.world_size = 1
-        runner._prepare_run = Mock(
+        layout = SimpleNamespace(
+            execution_requests=(SimpleNamespace(request_id=3),)
+        )
+        runner.prepare_unified = Mock(
             return_value=(
                 torch.tensor([1]),
                 torch.tensor([0]),
+                layout,
             )
         )
         runner.run_model = Mock(
@@ -32,39 +37,30 @@ class ModelRunnerLogitsTest(unittest.TestCase):
         return runner
 
     @patch("nanovllm.engine.model_runner.reset_context")
-    def test_run_with_logits_returns_cpu_fp32_and_resets_context(
+    def test_unified_logits_returns_ids_cpu_fp32_and_resets_context(
         self,
         reset_context,
     ):
         runner = self.make_runner()
+        scheduler_output = object()
 
-        actual = runner.run_with_logits([object()], [])
+        request_ids, logits = runner.run_unified_with_logits(
+            scheduler_output
+        )
 
-        self.assertEqual(actual.device.type, "cpu")
-        self.assertEqual(actual.dtype, torch.float32)
-        runner._prepare_run.assert_called_once()
+        self.assertEqual(request_ids, (3,))
+        self.assertEqual(logits.device.type, "cpu")
+        self.assertEqual(logits.dtype, torch.float32)
+        runner.prepare_unified.assert_called_once_with(scheduler_output)
         runner.run_model.assert_called_once()
         reset_context.assert_called_once_with()
 
-    @patch("nanovllm.engine.model_runner.reset_context")
-    def test_regular_run_still_samples_logits(self, reset_context):
-        runner = self.make_runner()
-        runner.prepare_sample = Mock(return_value=torch.tensor([1.0]))
-        runner.sampler = Mock(return_value=torch.tensor([7]))
-
-        actual = runner.run([object()], [])
-
-        self.assertEqual(actual, [7])
-        runner.prepare_sample.assert_called_once()
-        runner.sampler.assert_called_once()
-        reset_context.assert_called_once_with()
-
-    def test_run_with_logits_rejects_tensor_parallel_execution(self):
+    def test_unified_logits_rejects_tensor_parallel_execution(self):
         runner = self.make_runner()
         runner.world_size = 2
 
         with self.assertRaisesRegex(RuntimeError, "requires TP=1"):
-            runner.run_with_logits([object()], [])
+            runner.run_unified_with_logits(object())
 
 
 class LogitsComparisonTest(unittest.TestCase):
@@ -106,7 +102,7 @@ class LogitsComparisonTest(unittest.TestCase):
     def make_step(self, logits):
         return {
             "step_index": 0,
-            "phase": "prefill",
+            "execution_shape": "extend",
             "workload_indices": [0, 1],
             "selected_tokens": [2, 0],
             "logits": torch.tensor(logits, dtype=torch.float32),

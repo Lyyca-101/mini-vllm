@@ -657,6 +657,28 @@ class ModelRunner:
         finally:
             reset_context()
 
+    def run_unified_with_logits(
+        self,
+        scheduler_output: SchedulerOutput,
+    ) -> tuple[tuple[int, ...], torch.Tensor]:
+        """Return execution-ordered CPU FP32 logits for diagnostics."""
+        if self.world_size != 1 or self.rank != 0:
+            raise RuntimeError(
+                "run_unified_with_logits currently requires TP=1"
+            )
+        input_ids, positions, layout = self.prepare_unified(
+            scheduler_output
+        )
+        try:
+            logits = self.run_model(input_ids, positions)
+            request_ids = tuple(
+                request.request_id
+                for request in layout.execution_requests
+            )
+            return request_ids, logits.detach().float().cpu()
+        finally:
+            reset_context()
+
     def run(
         self,
         prefill_seqs: list[Sequence],

@@ -86,7 +86,6 @@ checkpoint 后，可使用以下方式做相同 workload 的 A/B：
   --model <MODEL_PATH> \
   --kv-cache-write-backend triton \
   --num-seqs 32 --input-len 512 --output-len 128 \
-  --no-mixed-batch \
   --json-out /tmp/kv_write_triton.json
 
 CUTLASS_HOME=/root/CUTLASS \
@@ -95,9 +94,8 @@ TORCH_CUDA_ARCH_LIST=8.0 \
   --model <MODEL_PATH> \
   --kv-cache-write-backend cutlass \
   --num-seqs 32 --input-len 512 --output-len 128 \
-  --no-mixed-batch \
   --json-out /tmp/kv_write_cutlass.json
 ~~~
 
-主要比较 decode step P50、TPOT 和 output tokens/s，同时检查结果中的 requested
+主要比较 single-only step P50、TPOT 和 output tokens/s，同时检查结果中的 requested
 与 effective backend，避免把自动回退误认为 CuTe 测量。

@@ -64,7 +64,6 @@ class ServerConfig:
     gpu_memory_utilization: float = 0.8
     tensor_parallel_size: int = 1
     enforce_eager: bool = False
-    mixed_batch: bool = True
     max_num_seqs: int | None = None
     max_queue_size: int = 1024
     request_timeout_s: float = 300.0
@@ -129,12 +128,6 @@ class NanoVLLMServer:
         with suppress(Exception):
             atexit.unregister(self.llm.exit)
 
-        if not hasattr(self.llm.scheduler, "mixed_batch"):
-            raise RuntimeError(
-                "--mixed-batch/--no-mixed-batch requested, but scheduler does not support this control"
-            )
-        self.llm.scheduler.mixed_batch = config.mixed_batch
-
         self.pending_queue: asyncio.Queue[ServerRequestState] | None = None
         self.request_event: asyncio.Event | None = None
         self.background_task: asyncio.Task | None = None
@@ -156,9 +149,8 @@ class NanoVLLMServer:
             self.request_event = asyncio.Event()
             self.background_task = asyncio.create_task(self.generation_loop())
             logger.info(
-                "server ready: model=%s mixed_batch=%s max_queue_size=%s",
+                "server ready: model=%s scheduler=unified max_queue_size=%s",
                 self.model_id,
-                self.config.mixed_batch,
                 self.config.max_queue_size,
             )
 
@@ -751,8 +743,6 @@ def parse_args() -> ServerConfig:
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.8)
     parser.add_argument("--tensor-parallel-size", type=int, default=1)
     parser.add_argument("--enforce-eager", action="store_true")
-    parser.add_argument("--mixed-batch", dest="mixed_batch", action="store_true", default=True)
-    parser.add_argument("--no-mixed-batch", dest="mixed_batch", action="store_false")
     parser.add_argument("--max-num-seqs", type=int, default=None)
     parser.add_argument("--max-queue-size", type=int, default=1024)
     parser.add_argument("--request-timeout-s", type=float, default=300.0)

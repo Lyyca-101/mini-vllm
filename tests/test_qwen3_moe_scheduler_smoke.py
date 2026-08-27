@@ -4,7 +4,7 @@ from scripts.run_qwen3_moe_scheduler_smoke import (
     PREFIX_BLOCK_TOKENS,
     _build_prefix_prompts,
     _finalize_records,
-    _step_type,
+    _execution_shape,
 )
 
 
@@ -36,10 +36,10 @@ class Qwen3MoeSchedulerSmokeTest(unittest.TestCase):
             second[PREFIX_BLOCK_TOKENS:],
         )
 
-    def test_step_type_distinguishes_mixed_batches(self):
-        self.assertEqual(_step_type(1, 1), "mixed")
-        self.assertEqual(_step_type(1, 0), "prefill")
-        self.assertEqual(_step_type(0, 1), "decode")
+    def test_execution_shape_distinguishes_unified_groups(self):
+        self.assertEqual(_execution_shape(1, 1), "heterogeneous")
+        self.assertEqual(_execution_shape(1, 0), "extend")
+        self.assertEqual(_execution_shape(0, 1), "single")
 
     def test_request_metrics_match_ttft_and_tpot_definitions(self):
         records = {

@@ -81,33 +81,37 @@ class DecodeAttentionBackendResolutionTest(unittest.TestCase):
                 enforce_eager=False,
             )
 
-    def test_benchmark_phase_stats_include_decode_latency(self):
+    def test_benchmark_phase_stats_include_single_latency(self):
         steps = [
             {
-                "step_type": "prefill",
+                "execution_shape": "extend",
                 "step_time_s": 0.1,
-                "prefill_token_count": 8,
-                "decode_token_count": 0,
+                "extend_token_count": 8,
+                "single_token_count": 0,
+                "total_scheduled_tokens": 8,
             },
             {
-                "step_type": "decode",
+                "execution_shape": "single",
                 "step_time_s": 0.2,
-                "prefill_token_count": 0,
-                "decode_token_count": 4,
+                "extend_token_count": 0,
+                "single_token_count": 4,
+                "total_scheduled_tokens": 4,
             },
             {
-                "step_type": "decode",
+                "execution_shape": "single",
                 "step_time_s": 0.4,
-                "prefill_token_count": 0,
-                "decode_token_count": 2,
+                "extend_token_count": 0,
+                "single_token_count": 2,
+                "total_scheduled_tokens": 2,
             },
         ]
         stats = make_phase_stats(steps)
-        self.assertEqual(stats["prefill_tokens"], 8)
-        self.assertEqual(stats["decode_tokens"], 6)
-        self.assertAlmostEqual(stats["decode_step_time_avg_s"], 0.3)
-        self.assertAlmostEqual(stats["decode_step_time_p50_s"], 0.2)
-        self.assertAlmostEqual(stats["decode_step_time_p90_s"], 0.4)
+        self.assertEqual(stats["scheduled_tokens"], 14)
+        self.assertEqual(stats["extend_tokens"], 8)
+        self.assertEqual(stats["single_tokens"], 6)
+        self.assertAlmostEqual(stats["single_step_time_avg_s"], 0.3)
+        self.assertAlmostEqual(stats["single_step_time_p50_s"], 0.2)
+        self.assertAlmostEqual(stats["single_step_time_p90_s"], 0.4)
 
     def test_benchmark_cli_records_backend(self):
         args = build_parser().parse_args(

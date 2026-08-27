@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Validate Qwen3-MoE mixed scheduling and prefix caching in mini-vLLM."""
+"""Validate Qwen3-MoE unified scheduling and prefix caching."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ PREFIX_BLOCK_TOKENS = 256
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Force mixed prefill/decode scheduling, then verify one full "
+            "Force a heterogeneous unified step, then verify one full "
             "prefix-cache block with the CUTLASS Qwen3-MoE backend."
         )
     )
@@ -115,12 +115,12 @@ def _build_prefix_prompts(tokenizer):
     )
 
 
-def _step_type(prefill_count, decode_count):
-    if prefill_count and decode_count:
-        return "mixed"
-    if prefill_count:
-        return "prefill"
-    return "decode"
+def _execution_shape(extend_count, single_count):
+    if extend_count and single_count:
+        return "heterogeneous"
+    if extend_count:
+        return "extend"
+    return "single"
 
 
 def _submit(llm, records, name, prompt_ids, sampling_params, started):
@@ -138,32 +138,33 @@ def _submit(llm, records, name, prompt_ids, sampling_params, started):
 
 
 def _run_step(llm, records, steps, started, phase):
-    prefill_seqs, decode_seqs = llm.scheduler.schedule()
-    all_seqs = prefill_seqs + decode_seqs
-    prefill_state = {
-        str(seq.seq_id): {
-            "num_cached_tokens": seq.num_cached_tokens,
-            "block_table": list(seq.block_table),
-        }
-        for seq in prefill_seqs
-    }
-    prefill_tokens = sum(
-        len(seq) - seq.num_cached_tokens for seq in prefill_seqs
-    )
-
     _sync()
     step_started = time.perf_counter()
-    token_ids = llm.model_runner.call(
-        "run",
-        prefill_seqs,
-        decode_seqs,
-    )
-    llm.scheduler.postprocess(all_seqs, token_ids)
+    scheduled_seqs, scheduler_output = llm.execute_step()
     _sync()
     step_ended = time.perf_counter()
     end_time_s = step_ended - started
 
-    for seq in all_seqs:
+    requests = scheduler_output.scheduled_requests
+    extend_requests = [
+        request for request in requests
+        if request.num_scheduled_tokens > 1
+    ]
+    single_requests = [
+        request for request in requests
+        if request.num_scheduled_tokens == 1
+    ]
+    request_state = {
+        str(request.request_id): {
+            "num_computed_tokens": request.num_computed_tokens,
+            "num_scheduled_tokens": request.num_scheduled_tokens,
+            "block_table": list(request.block_table),
+            "needs_sampling": request.needs_sampling,
+        }
+        for request in requests
+    }
+
+    for seq in scheduled_seqs:
         record = records[seq.seq_id]
         if (
             seq.completion_token_ids
@@ -178,17 +179,27 @@ def _run_step(llm, records, steps, started, phase):
 
     step = {
         "step_index": len(steps),
+        "step_id": scheduler_output.step_id,
         "phase": phase,
-        "step_type": _step_type(
-            len(prefill_seqs),
-            len(decode_seqs),
+        "execution_shape": _execution_shape(
+            len(extend_requests), len(single_requests)
         ),
         "latency_ms": (step_ended - step_started) * 1000,
-        "prefill_seq_ids": [seq.seq_id for seq in prefill_seqs],
-        "decode_seq_ids": [seq.seq_id for seq in decode_seqs],
-        "prefill_token_count": prefill_tokens,
-        "decode_token_count": len(decode_seqs),
-        "prefill_state": prefill_state,
+        "extend_request_ids": [
+            request.request_id for request in extend_requests
+        ],
+        "single_request_ids": [
+            request.request_id for request in single_requests
+        ],
+        "extend_token_count": sum(
+            request.num_scheduled_tokens
+            for request in extend_requests
+        ),
+        "single_token_count": len(single_requests),
+        "total_scheduled_tokens": (
+            scheduler_output.total_num_scheduled_tokens
+        ),
+        "request_state": request_state,
     }
     steps.append(step)
     return step
@@ -293,7 +304,7 @@ def main(argv=None):
             records,
             steps,
             benchmark_started,
-            "mixed_batch",
+            "online_heterogeneous",
         )
 
         second_case = MIXED_CASES[1]
@@ -316,7 +327,7 @@ def main(argv=None):
             steps,
             [first_request, second_request],
             benchmark_started,
-            "mixed_batch",
+            "online_heterogeneous",
         )
 
         prime_prompt, hit_prompt = _build_prefix_prompts(tokenizer)
@@ -338,7 +349,7 @@ def main(argv=None):
             benchmark_started,
             "prefix_prime",
         )
-        prime_state = prime_step["prefill_state"][str(prime_request)]
+        prime_state = prime_step["request_state"][str(prime_request)]
 
         hit_request = _submit(
             llm,
@@ -355,7 +366,7 @@ def main(argv=None):
             benchmark_started,
             "prefix_hit",
         )
-        hit_state = hit_step["prefill_state"][str(hit_request)]
+        hit_state = hit_step["request_state"][str(hit_request)]
         _run_until_finished(
             llm,
             records,
@@ -388,8 +399,10 @@ def main(argv=None):
     atexit.unregister(llm.exit)
     llm.exit()
 
-    mixed_steps = [
-        step for step in steps if step["step_type"] == "mixed"
+    heterogeneous_steps = [
+        step
+        for step in steps
+        if step["execution_shape"] == "heterogeneous"
     ]
     prefix_block_reused = bool(
         prime_state["block_table"]
@@ -398,17 +411,17 @@ def main(argv=None):
         == hit_state["block_table"][0]
     )
     prefix_cache_hit = (
-        hit_state["num_cached_tokens"] == PREFIX_BLOCK_TOKENS
+        hit_state["num_computed_tokens"] == PREFIX_BLOCK_TOKENS
     )
     passed = bool(
-        mixed_steps
+        heterogeneous_steps
         and prefix_cache_hit
         and prefix_block_reused
         and all(record["completion_token_ids"] for record in request_results)
     )
     payload = {
-        "schema_version": 1,
-        "implementation": "qwen3_moe_minivllm_scheduler_cutlass_v0",
+        "schema_version": 2,
+        "implementation": "qwen3_moe_minivllm_unified_scheduler_cutlass_v1",
         "model_dir": str(args.model_dir),
         "device": device_name,
         "init_ms": init_ms,
@@ -416,9 +429,9 @@ def main(argv=None):
         "temperature": args.temperature,
         "max_model_len": args.max_model_len,
         "num_kvcache_blocks": num_kvcache_blocks,
-        "mixed_step_count": len(mixed_steps),
+        "heterogeneous_step_count": len(heterogeneous_steps),
         "prefix_block_tokens": PREFIX_BLOCK_TOKENS,
-        "prefix_cached_tokens": hit_state["num_cached_tokens"],
+        "prefix_cached_tokens": hit_state["num_computed_tokens"],
         "prefix_block_reused": prefix_block_reused,
         "requests": request_results,
         "steps": steps,

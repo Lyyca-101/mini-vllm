@@ -111,7 +111,6 @@ checkpoint；当前 mini-vLLM 尚无对应 MoE 模型层和 GPTQ loader，不能
   --enforce-eager \
   --decode-attention-backend flash \
   --num-seqs 32 --input-len 512 --output-len 128 \
-  --no-mixed-batch \
   --json-out /tmp/paged_decode_e2e_flash.json
 
 CUTLASS_HOME=/root/CUTLASS \
@@ -122,9 +121,8 @@ CUTLASS_PAGED_ATTN_OPT=3 \
   --enforce-eager \
   --decode-attention-backend cutlass \
   --num-seqs 32 --input-len 512 --output-len 128 \
-  --no-mixed-batch \
   --json-out /tmp/paged_decode_e2e_cutlass.json
 ~~~
 
-结构化结果同时记录 requested/effective backend，以及 decode-only step 的
-avg/P50/P90；对比时主要查看 TPOT、output tokens/s 和 decode step P50。
+结构化结果同时记录 requested/effective backend，以及 single-only execution step 的
+avg/P50/P90；对比时主要查看 TPOT、output tokens/s 和 single-only step P50。

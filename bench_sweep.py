@@ -41,8 +41,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-model-len", type=int, default=4096)
     parser.add_argument("--enforce-eager", action="store_true")
-    parser.add_argument("--mixed-batch", dest="mixed_batch", action="store_true", default=True)
-    parser.add_argument("--no-mixed-batch", dest="mixed_batch", action="store_false")
     parser.add_argument("--warmup", dest="warmup", action="store_true", default=True)
     parser.add_argument("--no-warmup", dest="warmup", action="store_false")
     parser.add_argument("--sync-step-timing", dest="sync_step_timing", action="store_true", default=True)
@@ -64,7 +62,6 @@ def base_config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
         seed=args.seed,
         max_model_len=args.max_model_len,
         enforce_eager=args.enforce_eager,
-        mixed_batch=args.mixed_batch,
         json_out=None,
         warmup=args.warmup,
         sync_step_timing=args.sync_step_timing,

@@ -1,8 +1,10 @@
 # Unified Scheduler 重构设计方案
 
-## 结论先行
+## 重构前结论
 
-当前 Scheduler **不能严格称为 unified scheduler**。它支持 decode-first mixed batching，但核心仍以 `prefill_seqs` / `decode_seqs` 两类请求进行调度、KV 分配、执行准备和返回，因此属于“部分统一/具有 unified 特征，但核心仍是 prefill/decode 类型化 scheduler”。最直接的证据是 [`Scheduler.schedule()`](../nanovllm/engine/scheduler.py#L39-L97) 返回 `tuple[list[Sequence], list[Sequence]]`，而 [`ModelRunner._prepare_run()`](../nanovllm/engine/model_runner.py#L368-L386) 再按三种类型组合选择 `prepare_prefill`、`prepare_decode` 或 `prepare_mixed`。
+在本文固定的重构前快照中，Scheduler **不能严格称为 unified scheduler**。它支持 decode-first mixed batching，但核心仍以 `prefill_seqs` / `decode_seqs` 两类请求进行调度、KV 分配、执行准备和返回，因此属于“部分统一/具有 unified 特征，但核心仍是 prefill/decode 类型化 scheduler”。最直接的证据是 [`Scheduler.schedule()`](../nanovllm/engine/scheduler.py#L39-L97) 返回 `tuple[list[Sequence], list[Sequence]]`，而 [`ModelRunner._prepare_run()`](../nanovllm/engine/model_runner.py#L368-L386) 再按三种类型组合选择 `prepare_prefill`、`prepare_decode` 或 `prepare_mixed`。
+
+截至 2026-08-27，默认 engine、server、benchmark 和 Qwen3-MoE 诊断调用链已经切换为 `SchedulerOutput -> run_unified -> commit/rollback`；benchmark 的执行形态只从 `num_scheduled_tokens` 派生为 `extend/single/heterogeneous`。迁移期的 legacy `Scheduler.schedule()/postprocess()` 与 `ModelRunner.run()/prepare_*()` 仍保留在源码中，等待全量验证后单独删除；Phase 5 CUDA Graph dispatcher 尚未实现。因此，默认产品路径已经统一，但 Phase 6 的 legacy 清理和 Phase 5 的 graph-aware execution 仍未完成。
 
 重构后的核心不变量是：
 

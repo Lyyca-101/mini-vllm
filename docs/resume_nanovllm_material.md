@@ -55,7 +55,7 @@ Python, Triton, PyTorch
 - 实现 nearest-rank percentile，避免引入 numpy。
 - 增加 warmup、CUDA synchronize step timing、CUDA memory stats、invariant check。
 - 增强 `bench_sweep.py`，复用 `bench.py` 的 benchmark 函数做 num_seqs sweep，并支持失败 case 不中断整体 sweep。
-- 整理 `bench_mixed.py`，保留 subprocess 公平对比设计，避免同进程 CUDA allocator 和模型缓存污染 mixed/disjoint 对比。
+- `bench_mixed.py` 现只运行 unified heterogeneous workload，不再把旧 mixed/disjoint 实现作为性能基线；历史对比必须使用 pre-Lyyca policy。
 
 ### OpenAI-compatible serving
 
@@ -66,8 +66,8 @@ Python, Triton, PyTorch
   - `POST /v1/completions`
 - 非 streaming `/v1/completions` 支持单字符串 prompt、真实 tokenizer token 数统计、OpenAI-style text completion response。
 - HTTP handler 不直接调用 `llm.generate()`，所有请求进入统一 pending queue。
-- 后台 generation loop 独占调用 scheduler/model_runner/postprocess，维持 nano-vLLM 原有 continuous batching 模型。
-- `--mixed-batch/--no-mixed-batch` 真实作用于 scheduler 行为。
+- 后台 generation loop 独占调用统一 schedule/run/commit/rollback 事务，维持 continuous batching。
+- Scheduler 固定使用统一 request-level token allocation；旧 `--mixed-batch/--no-mixed-batch` 开关已删除。
 - 增加 OpenAI-style 错误响应，覆盖非法 JSON、缺少 prompt、batch prompt、streaming 不支持阶段、max_tokens 非法、temperature 非法、队列满、超时、内部异常等场景。
 
 ### SSE streaming serving
@@ -75,7 +75,7 @@ Python, Triton, PyTorch
 - 为 `/v1/completions` 增加 `stream=true` SSE streaming。
 - streaming 和 non-streaming 请求共用同一个 LLM、scheduler、model_runner 和全局 generation loop。
 - HTTP handler 只负责解析请求、创建 state、入队、消费自己的 stream queue 并写 SSE chunk。
-- token 分发不假设 `zip(all_seqs, token_ids)` 一一对应，而是通过 postprocess 前后 `completion_token_ids` 差分获取新增 token。
+- token 分发不依赖执行层分组顺序，而是根据统一 step 返回的 request id 读取 `completion_token_ids` 增量。
 - streaming 文本输出使用完整 decode 后的 suffix diff；如果 tokenizer 边界导致 full text 不以前缀开头，则回退新增 token decode 并记录 warning。
 - 支持 `stream_options.include_usage`，默认发送 usage chunk，兼容 GuideLLM。
 - engine failed 后拒绝新请求，并向已有请求传播 error/exception，避免坏状态继续服务。
@@ -192,22 +192,22 @@ serving batching 验证：
 
 ### 为什么需要 mixed batch scheduling
 
-- 纯 decode-first 或 prefill-first 容易在不同负载下偏向某类请求。
-- serving 中新请求不断到来，如果 decode 阶段长期占据调度，prefill 请求 TTFT 会变差。
-- mixed batch 允许同一 step 同时处理 prefill 与 decode，在吞吐和首 token 延迟之间做折中。
-- 需要避免 mixed step 误用 decode CUDA graph，因为 prefill/decode 的 shape、KV 写入和 attention 行为不同。
+- 统一 scheduler 按每个 request 的 `target - num_computed_tokens` 分配 token，不维护 prefill/decode 两套状态机。
+- serving 中新请求不断到来时，running-first policy 与 token budget 共同决定 TTFT；需要用在线 late-arrival workload 测量，而不是把旧 mixed 实现当 baseline。
+- 同一 step 可自然包含多 token extend range 与单 token range，执行层由 `num_scheduled_tokens` 派生 heterogeneous shape。
+- 当前只捕获 single-only CUDA Graph；任何含 extend range 的 step 都走 eager，尚无 graph-aware split scheduling。
 
 ### 为什么 streaming handler 不能直接调用 `llm.step()`
 
 - 如果每个 HTTP handler 自己跑推理循环，请求之间会变成并发争抢 GPU 路径，破坏 scheduler 的全局视角。
 - 这种实现虽然能返回 SSE，但测不到真实 continuous batching。
-- 正确做法是 handler 只入队和消费自己的 stream queue，唯一后台 generation loop 统一调用 scheduler/model_runner/postprocess。
+- 正确做法是 handler 只入队和消费自己的 stream queue，唯一后台 generation loop 调用统一 `execute_step()` 事务。
 
 ### 为什么通过 completion_token_ids 差分分发 token
 
-- `model_runner.run()` 返回的 token ids 与 `all_seqs` 不应在 server 层假设一一 zip 对应。
-- token 归属应以 scheduler.postprocess 后 seq 内部状态为准。
-- 对每个 seq 记录 postprocess 前 completion 长度，postprocess 后用差分得到新增 token，更稳健。
+- 执行层会把 extend/single request 重排为适合 attention kernel 的顺序，server 不能按 tensor row 位置猜测 token 归属。
+- `ModelRunnerOutput.sampled_token_ids` 和 commit 都以 request id 为键；server 再从对应 `Sequence.completion_token_ids` 读取增量。
+- 对每个 sequence 记录 step 前 completion 长度，commit 后用差分得到新增 token，可避免执行层重排造成错配。
 
 ### 为什么 GuideLLM HTML 不是权威数据源
 

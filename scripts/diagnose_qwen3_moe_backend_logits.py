@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 
 from bench import BenchmarkConfig, make_workload
 from nanovllm import LLM, SamplingParams
+from nanovllm.engine.scheduler_output import ModelRunnerOutput
 from scripts.compare_qwen3_moe_model_backends import DEFAULT_MODEL
 
 
@@ -130,12 +131,12 @@ def _make_profile_workload(
     return make_workload(config, int(vocab_size), special_ids)
 
 
-def _phase(prefill_count: int, decode_count: int) -> str:
-    if prefill_count and decode_count:
-        return "mixed"
-    if prefill_count:
-        return "prefill"
-    return "decode"
+def _execution_shape(extend_count: int, single_count: int) -> str:
+    if extend_count and single_count:
+        return "heterogeneous"
+    if extend_count:
+        return "extend"
+    return "single"
 
 
 def _continuations(
@@ -184,42 +185,81 @@ def run_profile(
         steps = []
         step_index = 0
         while not llm.is_finished():
-            prefill_seqs, decode_seqs = llm.scheduler.schedule()
-            all_seqs = prefill_seqs + decode_seqs
-            logits = llm.model_runner.call(
-                "run_with_logits",
-                prefill_seqs,
-                decode_seqs,
-            )
-            greedy_tokens = logits.argmax(dim=-1).tolist()
-            if forced_steps is None:
-                selected_tokens = greedy_tokens
-            else:
-                if step_index >= len(forced_steps):
-                    raise ValueError("forced continuation ended early")
-                selected_tokens = forced_steps[step_index]
-                if len(selected_tokens) != len(all_seqs):
-                    raise ValueError(
-                        "forced continuation batch size does not match "
-                        f"step {step_index}"
-                    )
-            workload_indices = [
-                seq_to_workload[seq.seq_id] for seq in all_seqs
-            ]
-            steps.append(
-                {
-                    "step_index": step_index,
-                    "phase": _phase(
-                        len(prefill_seqs),
-                        len(decode_seqs),
+            scheduler_output = llm.scheduler.schedule_unified()
+            requests_by_id = {
+                request.request_id: request
+                for request in scheduler_output.scheduled_requests
+            }
+            try:
+                execution_ids, all_logits = llm.model_runner.call(
+                    "run_unified_with_logits",
+                    scheduler_output,
+                )
+                sample_rows = [
+                    row
+                    for row, request_id in enumerate(execution_ids)
+                    if requests_by_id[request_id].needs_sampling
+                ]
+                sample_request_ids = [
+                    execution_ids[row] for row in sample_rows
+                ]
+                logits = all_logits[sample_rows]
+                greedy_tokens = logits.argmax(dim=-1).tolist()
+                if forced_steps is None:
+                    selected_tokens = greedy_tokens
+                else:
+                    if step_index >= len(forced_steps):
+                        raise ValueError("forced continuation ended early")
+                    selected_tokens = forced_steps[step_index]
+                    if len(selected_tokens) != len(sample_request_ids):
+                        raise ValueError(
+                            "forced continuation batch size does not match "
+                            f"step {step_index}"
+                        )
+                workload_indices = [
+                    seq_to_workload[request_id]
+                    for request_id in sample_request_ids
+                ]
+                extend_count = sum(
+                    request.num_scheduled_tokens > 1
+                    for request in scheduler_output.scheduled_requests
+                )
+                single_count = (
+                    len(scheduler_output.scheduled_requests)
+                    - extend_count
+                )
+                steps.append(
+                    {
+                        "step_index": step_index,
+                        "step_id": scheduler_output.step_id,
+                        "execution_shape": _execution_shape(
+                            extend_count, single_count
+                        ),
+                        "workload_indices": workload_indices,
+                        "greedy_tokens": greedy_tokens,
+                        "selected_tokens": list(selected_tokens),
+                        "logits": logits,
+                    }
+                )
+                llm.scheduler.commit_step(
+                    scheduler_output,
+                    ModelRunnerOutput(
+                        step_id=scheduler_output.step_id,
+                        sampled_token_ids=dict(zip(
+                            sample_request_ids, selected_tokens
+                        )),
+                        executed_request_ids=tuple(
+                            request.request_id
+                            for request in scheduler_output.scheduled_requests
+                        ),
                     ),
-                    "workload_indices": workload_indices,
-                    "greedy_tokens": greedy_tokens,
-                    "selected_tokens": list(selected_tokens),
-                    "logits": logits,
-                }
-            )
-            llm.scheduler.postprocess(all_seqs, selected_tokens)
+                )
+            except BaseException:
+                if llm.scheduler.has_pending_step(
+                    scheduler_output.step_id
+                ):
+                    llm.scheduler.rollback_step(scheduler_output.step_id)
+                raise
             step_index += 1
 
         if forced_steps is not None and step_index != len(forced_steps):
@@ -261,8 +301,8 @@ def compare_profile_logits(
     first_mismatch = None
 
     for reference, candidate in zip(reference_steps, candidate_steps):
-        if reference["phase"] != candidate["phase"]:
-            raise ValueError("profile phases differ")
+        if reference["execution_shape"] != candidate["execution_shape"]:
+            raise ValueError("profile execution shapes differ")
         if reference["workload_indices"] != candidate["workload_indices"]:
             raise ValueError("profile workload order differs")
         reference_logits = reference["logits"]
@@ -293,7 +333,7 @@ def compare_profile_logits(
             )
             record = {
                 "step_index": reference["step_index"],
-                "phase": reference["phase"],
+                "execution_shape": reference["execution_shape"],
                 "workload_index": workload_index,
                 "forced_token": forced_token,
                 "reference_top1": expected_top1,
@@ -317,7 +357,7 @@ def compare_profile_logits(
             if not top1_equal and first_mismatch is None:
                 first_mismatch = {
                     "step_index": record["step_index"],
-                    "phase": record["phase"],
+                    "execution_shape": record["execution_shape"],
                     "workload_index": workload_index,
                     "reference_top1": expected_top1,
                     "candidate_top1": actual_top1,
