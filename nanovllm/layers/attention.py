@@ -189,16 +189,16 @@ class Attention(nn.Module):
                 q,
                 k_cache,
                 v_cache,
-                context.block_tables,
-                context.context_lens,
+                context.single_block_tables,
+                context.single_context_lens,
                 self.scale,
             )
         return flash_attn_with_kvcache(
             q.unsqueeze(1),
             k_cache,
             v_cache,
-            cache_seqlens=context.context_lens,
-            block_table=context.block_tables,
+            cache_seqlens=context.single_context_lens,
+            block_table=context.single_block_tables,
             softmax_scale=self.scale,
             causal=True,
         ).squeeze(1)
@@ -215,28 +215,37 @@ class Attention(nn.Module):
                 context.slot_mapping,
                 self.kv_cache_write_backend,
             )
-        if context.is_prefill:
-            if context.block_tables is not None:    # prefix cache
-                k, v = k_cache, v_cache
-            o = flash_attn_varlen_func(q, k, v,
-                                       max_seqlen_q=context.max_seqlen_q, cu_seqlens_q=context.cu_seqlens_q,
-                                       max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k,
-                                       softmax_scale=self.scale, causal=True, block_table=context.block_tables)
-        elif context.num_prefill_tokens > 0:    # mixed batch
-            P = context.num_prefill_tokens
-            q_p, k_p, v_p = q[:P], k[:P], v[:P]
-            if context.prefill_block_tables is not None:
-                k_p, v_p = k_cache, v_cache
-            o_p = flash_attn_varlen_func(q_p, k_p, v_p,
-                                         max_seqlen_q=context.max_seqlen_q, cu_seqlens_q=context.cu_seqlens_q,
-                                         max_seqlen_k=context.max_seqlen_k, cu_seqlens_k=context.cu_seqlens_k,
-                                         softmax_scale=self.scale, causal=True, block_table=context.prefill_block_tables)
-            q_d = q[P:]
-            o_d = self.decode(q_d, k_cache, v_cache, context)
-            o = torch.cat([o_p, o_d])
-        else:    # decode
-            o = self.decode(q, k_cache, v_cache, context)
-        return o
+        outputs = []
+        num_extend = context.num_extend_tokens
+        if context.has_extend:
+            q_extend = q[:num_extend]
+            k_extend = k[:num_extend]
+            v_extend = v[:num_extend]
+            if context.extend_block_tables is not None:
+                k_extend, v_extend = k_cache, v_cache
+            outputs.append(
+                flash_attn_varlen_func(
+                    q_extend,
+                    k_extend,
+                    v_extend,
+                    max_seqlen_q=context.max_extend_seqlen_q,
+                    cu_seqlens_q=context.extend_cu_seqlens_q,
+                    max_seqlen_k=context.max_extend_seqlen_k,
+                    cu_seqlens_k=context.extend_cu_seqlens_k,
+                    softmax_scale=self.scale,
+                    causal=True,
+                    block_table=context.extend_block_tables,
+                )
+            )
+        if context.has_single:
+            outputs.append(
+                self.decode(q[num_extend:], k_cache, v_cache, context)
+            )
+        if not outputs:
+            raise RuntimeError("attention metadata has no execution group")
+        if len(outputs) == 1:
+            return outputs[0]
+        return torch.cat(outputs)
 
 
 def configure_kv_cache_write_backend(

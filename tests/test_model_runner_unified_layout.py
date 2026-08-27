@@ -1,7 +1,14 @@
 import unittest
+from unittest.mock import Mock
 
-from nanovllm.engine.model_runner import build_unified_input_layout
+import torch
+
+from nanovllm.engine.model_runner import (
+    ModelRunner,
+    build_unified_input_layout,
+)
 from nanovllm.engine.scheduler_output import ScheduledRequest, SchedulerOutput
+from nanovllm.utils.context import AttentionMetadata, reset_context, set_context
 
 
 def request(
@@ -55,9 +62,10 @@ class TestUnifiedInputLayout(unittest.TestCase):
         )
         self.assertEqual(layout.cu_seqlens_q, (0, 3, 5))
         self.assertEqual(layout.cu_seqlens_k, (0, 5, 7))
-        self.assertEqual(layout.context_lens, (5,))
+        self.assertEqual(layout.single_context_lens, (5,))
         self.assertEqual(layout.extend_block_tables, ((5,), (7,)))
-        self.assertEqual(layout.decode_block_tables, ((3,),))
+        self.assertEqual(layout.single_block_tables, ((3,),))
+        self.assertEqual(layout.logit_token_indices, (2, 4, 5))
         self.assertEqual(layout.sample_row_indices, (0, 2))
         self.assertEqual(layout.sample_request_ids, (2, 1))
         self.assertEqual(layout.temperatures, (0.2, 0.1))
@@ -91,6 +99,32 @@ class TestUnifiedInputLayout(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             build_unified_input_layout(output, block_size=256)
+
+
+class TestModelRunnerLogitSelection(unittest.TestCase):
+    def tearDown(self):
+        reset_context()
+
+    def test_run_model_selects_one_hidden_state_per_request(self):
+        runner = ModelRunner.__new__(ModelRunner)
+        runner.enforce_eager = True
+        hidden_states = torch.arange(20, dtype=torch.float32).reshape(5, 4)
+        runner.model = Mock()
+        runner.model.return_value = hidden_states
+        runner.model.compute_logits.side_effect = lambda hidden: hidden
+        set_context(
+            AttentionMetadata(
+                num_extend_tokens=3,
+                logit_indices=torch.tensor([2, 4]),
+            )
+        )
+
+        actual = runner.run_model(
+            torch.arange(5),
+            torch.arange(5),
+        )
+
+        torch.testing.assert_close(actual, hidden_states[[2, 4]])
 
 
 if __name__ == "__main__":

@@ -21,7 +21,6 @@ class ModelRunnerLogitsTest(unittest.TestCase):
             return_value=(
                 torch.tensor([1]),
                 torch.tensor([0]),
-                True,
             )
         )
         runner.run_model = Mock(

@@ -17,7 +17,7 @@ from nanovllm.models.qwen3_moe_layer import (
 from nanovllm.models.qwen3_moe_resident import (
     Qwen3MoeResidentForCausalLM,
 )
-from nanovllm.utils.context import reset_context, set_context
+from nanovllm.utils.context import reset_context
 from nanovllm.utils.qwen3_moe_checkpoint import Qwen3MoeCheckpointSpec
 from nanovllm.utils.qwen3_moe_loader import (
     load_qwen3_moe_resident_model,
@@ -172,16 +172,15 @@ class Qwen3MoeResidentModelTest(unittest.TestCase):
             torch.tensor([[1, 2, 3], [5, 6, 11]], dtype=torch.float32),
         )
 
-    def test_compute_logits_selects_last_prefill_token_per_sequence(self):
+    def test_compute_logits_projects_every_input_row(self):
         hidden_states = model_io().embed_tokens
-        set_context(
-            True,
-            cu_seqlens_q=torch.tensor([0, 1, 3], dtype=torch.int32),
-        )
         logits = self.model.compute_logits(hidden_states)
         torch.testing.assert_close(
             logits,
-            torch.tensor([[1, 2, 3], [5, 6, 11]], dtype=torch.float32),
+            torch.tensor(
+                [[1, 2, 3], [3, 4, 7], [5, 6, 11]],
+                dtype=torch.float32,
+            ),
         )
 
     def test_rejects_incomplete_layer_iterable(self):

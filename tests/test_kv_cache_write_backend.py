@@ -16,7 +16,11 @@ from nanovllm.layers.attention import (
     resolve_kv_cache_write_backend,
     store_kvcache,
 )
-from nanovllm.utils.context import reset_context, set_context
+from nanovllm.utils.context import (
+    AttentionMetadata,
+    reset_context,
+    set_context,
+)
 
 
 class KVCacheWriteBackendResolutionTest(unittest.TestCase):
@@ -193,12 +197,14 @@ class KVCacheWriteBackendRoutingTest(unittest.TestCase):
         slots = torch.zeros(1, dtype=torch.int32)
         flash_attention.return_value = torch.ones_like(query)
         set_context(
-            True,
-            cu_seqlens_q=torch.tensor([0, 1], dtype=torch.int32),
-            cu_seqlens_k=torch.tensor([0, 1], dtype=torch.int32),
-            max_seqlen_q=1,
-            max_seqlen_k=1,
-            slot_mapping=slots,
+            AttentionMetadata(
+                slot_mapping=slots,
+                num_extend_tokens=1,
+                extend_cu_seqlens_q=torch.tensor([0, 1], dtype=torch.int32),
+                extend_cu_seqlens_k=torch.tensor([0, 1], dtype=torch.int32),
+                max_extend_seqlen_q=1,
+                max_extend_seqlen_k=1,
+            )
         )
         try:
             attention(query, key, value)

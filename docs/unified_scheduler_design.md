@@ -748,40 +748,46 @@ extend_seq_lens        = [456, 896]
 
 ## 15. Attention、KV 读写与 mixed execution
 
-### 15.1 metadata context（提案）
+### 15.1 metadata context（MVP 已实现）
 
-将当前全局 [`Context`](../nanovllm/utils/context.py#L5-L25) 替换为只描述通用 batch 的 `AttentionMetadata`。短期仍可通过 global context 传递以避免改所有 layer signature，但字段不再包含 Scheduler 类型：
+当前 [`AttentionMetadata`](../nanovllm/utils/context.py) 只描述由本轮 token allocation 派生的 execution groups。短期仍通过 global context 传递以避免修改所有 layer signature，但字段不包含 Scheduler 的 prefill/decode request 类型：
 
 ```python
 @dataclass
 class AttentionMetadata:
-    slot_mapping: Tensor
-    block_tables: Tensor
-    query_start_loc: Tensor
-    seq_lens: Tensor
-    extend: ExtendAttentionMetadata | None
-    decode: DecodeAttentionMetadata | None
+    slot_mapping: Tensor | None
+    num_extend_tokens: int
+    extend_cu_seqlens_q: Tensor | None
+    extend_cu_seqlens_k: Tensor | None
+    max_extend_seqlen_q: int
+    max_extend_seqlen_k: int
+    extend_block_tables: Tensor | None
+    single_context_lens: Tensor | None
+    single_block_tables: Tensor | None
+    logit_indices: Tensor | None
 ```
+
+[`UnifiedInputLayout`](../nanovllm/engine/model_runner.py) 将 `num_scheduled_tokens > 1` 的 request 排在连续 extend group，将 `num_scheduled_tokens == 1` 的 request 排在连续 single-token group，并显式保存 `logit_token_indices` 与 sampling request 映射。这个重排只属于执行层；SchedulerOutput 仍保持 request-level token allocation contract。
 
 ### 15.2 一次 forward 还是多个 forward
 
 统一 Scheduler 与 forward 数量正交：
 
-- **heterogeneous eager 策略**：将全部 input tokens 合并，一次完整 model forward；每个 Attention 层用 gather indices 分成 extend/decode attention operator，再 scatter 回原 token order。这是当前 mixed 单 forward 的通用化版本。
-- **decode-graph split 策略**：ModelRunner 从同一个 SchedulerOutput 派生两个 execution groups，extend eager 一次、decode CUDA Graph replay 一次；这是两个完整 model forward，但 Scheduler 仍是 unified。
+- **heterogeneous eager 策略**：当前实现将全部 input tokens 按连续 extend group、single-token group 拼接后执行一次完整 model forward；每个 Attention 层按 `num_extend_tokens` 切片，分别调用 varlen extend 与 paged single-token operator，再按同一 execution order 拼接。无需在每层 gather/scatter 回原 SchedulerOutput 顺序，request/logits 对应关系由显式 indices 保留。
+- **decode-graph split 策略**：ModelRunner 从同一个 SchedulerOutput 派生两个 execution groups，extend eager 一次、single-token CUDA Graph replay 一次；这是两个完整 model forward，但 Scheduler 仍是 unified。
 - **piecewise graph 策略**：逻辑上一次模型调用，支持的非-attention片段 graph replay，attention 或不支持的 op eager。
 
 因此，文档与指标必须分别报告 `scheduler_batch_count`、`model_forward_count` 和 `attention_kernel_group_count`，不能把“一个 SchedulerOutput”误称为“一次 forward”。
 
-### 15.3 KV 写入与读取（提案）
+### 15.3 KV 写入与读取（MVP 已实现）
 
 [`store_kvcache`](../nanovllm/layers/attention.py#L94-L165) 可继续按 flat `slot_mapping` 写所有 token，`-1` 只用于 graph padding。读取侧：
 
-- decode group 使用其 request rows 的 `block_tables + decode_context_lens` 调 paged decode attention；
+- single-token group 使用 `single_block_tables + single_context_lens` 调 paged decode attention；
 - extend group使用其 rows 的 block tables、query/key cumulative lengths 调 paged varlen attention；
-- operator 输出按 `decode_token_indices/extend_token_indices` scatter 回完整 `[T, H]`。
+- 两组 operator 输出按 execution group order 拼接，`logit_indices` 再选择每个 request 本轮最后一个 hidden state。
 
-第一版应保留“先写本轮 K/V，再从 paged cache 读取”的顺序，并用 CPU reference/GPU logits 对比验证 causal mask 在 `computed > 0` 的 chunked range 上正确。当前 pure prefill 在无 prefix hit 时可直接使用本轮 dense K/V；chunked prefill引入后，第二个 chunk 必须读 prior paged KV，因此不能继续依赖当前的 `cu_k == cu_q` 快捷假设。
+当前 unified 路径先按统一 `slot_mapping` 写本轮 K/V，再让 extend/single-token 两组从 paged cache 读取；因此 `computed > 0` 的后续 chunk 会自然读取 prior KV。Qwen3-MoE smoke 额外从同一份 decode-prefix KV 比较 heterogeneous eager 与 unified disjoint eager 的完整 logits，并报告最大/平均误差与 top-1 是否一致。
 
 ## 16. CUDA Graph 三种策略与建议
 

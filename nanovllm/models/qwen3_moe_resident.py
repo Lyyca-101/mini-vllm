@@ -23,7 +23,6 @@ from nanovllm.models.qwen3_moe_layer import (
     Qwen3MoeLayerBackend,
     Qwen3MoeLayerStageOutputs,
 )
-from nanovllm.utils.context import get_context
 from nanovllm.utils.qwen3_moe_checkpoint import Qwen3MoeCheckpointSpec
 
 
@@ -211,10 +210,6 @@ class Qwen3MoeResidentForCausalLM(nn.Module):
         )
 
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
-        context = get_context()
-        if context.is_prefill and context.cu_seqlens_q is not None:
-            last_indices = context.cu_seqlens_q[1:] - 1
-            hidden_states = hidden_states[last_indices].contiguous()
         return F.linear(hidden_states, self.lm_head).float()
 
 

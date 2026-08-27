@@ -16,7 +16,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from nanovllm.models.qwen3_moe_cutlass import Qwen3MoeCutlassBackend
-from nanovllm.utils.context import reset_context, set_context
+from nanovllm.utils.context import (
+    AttentionMetadata,
+    reset_context,
+    set_context,
+)
 from nanovllm.utils.qwen3_moe_loader import (
     load_qwen3_moe_resident_model,
 )
@@ -130,16 +134,18 @@ def main(argv=None):
         device=device,
     )
     set_context(
-        True,
-        cu_seqlens_q=cu_seqlens,
-        cu_seqlens_k=cu_seqlens,
-        max_seqlen_q=prompt_tokens,
-        max_seqlen_k=prompt_tokens,
-        slot_mapping=torch.arange(
-            prompt_tokens,
-            dtype=torch.int32,
-            device=device,
-        ),
+        AttentionMetadata(
+            slot_mapping=torch.arange(
+                prompt_tokens,
+                dtype=torch.int32,
+                device=device,
+            ),
+            num_extend_tokens=prompt_tokens,
+            extend_cu_seqlens_q=cu_seqlens,
+            extend_cu_seqlens_k=cu_seqlens,
+            max_extend_seqlen_q=prompt_tokens,
+            max_extend_seqlen_k=prompt_tokens,
+        )
     )
     generated_ids = []
     decode_records = []
@@ -164,22 +170,23 @@ def main(argv=None):
                 position = prompt_tokens + step_index
                 context_length = position + 1
                 set_context(
-                    False,
-                    slot_mapping=torch.tensor(
-                        [position],
-                        dtype=torch.int32,
-                        device=device,
-                    ),
-                    context_lens=torch.tensor(
-                        [context_length],
-                        dtype=torch.int32,
-                        device=device,
-                    ),
-                    block_tables=torch.tensor(
-                        [[0]],
-                        dtype=torch.int32,
-                        device=device,
-                    ),
+                    AttentionMetadata(
+                        slot_mapping=torch.tensor(
+                            [position],
+                            dtype=torch.int32,
+                            device=device,
+                        ),
+                        single_context_lens=torch.tensor(
+                            [context_length],
+                            dtype=torch.int32,
+                            device=device,
+                        ),
+                        single_block_tables=torch.tensor(
+                            [[0]],
+                            dtype=torch.int32,
+                            device=device,
+                        ),
+                    )
                 )
                 started = time.perf_counter()
                 hidden_states = model(

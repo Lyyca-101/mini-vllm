@@ -15,8 +15,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from transformers import AutoTokenizer
+import torch
 
 from nanovllm import LLM, SamplingParams
+from nanovllm.engine.scheduler_output import ScheduledRequest, SchedulerOutput
+from nanovllm.utils.context import reset_context
 
 
 DEFAULT_CASES = [
@@ -118,6 +121,130 @@ def _encode_cases(tokenizer, thinking):
     return prompt_token_ids
 
 
+def _make_scheduler_output(step_id, requests):
+    requests = tuple(requests)
+    return SchedulerOutput(
+        step_id=step_id,
+        scheduled_requests=requests,
+        num_scheduled_tokens={
+            request.request_id: request.num_scheduled_tokens
+            for request in requests
+        },
+        total_num_scheduled_tokens=sum(
+            request.num_scheduled_tokens for request in requests
+        ),
+    )
+
+
+def _make_scheduled_request(
+    request_id,
+    token_ids,
+    computed,
+    scheduled,
+    block_id,
+    needs_sampling,
+):
+    return ScheduledRequest(
+        request_id=request_id,
+        num_prompt_tokens=len(token_ids),
+        num_computed_tokens=computed,
+        num_scheduled_tokens=scheduled,
+        token_ids=tuple(token_ids),
+        block_table=(block_id,),
+        reservation_id=request_id,
+        needs_sampling=needs_sampling,
+        temperature=1.0,
+    )
+
+
+def _run_unified_logits(runner, scheduler_output):
+    input_ids, positions, layout = runner.prepare_unified(scheduler_output)
+    try:
+        logits = runner.run_model(input_ids, positions)
+        request_ids = tuple(
+            request.request_id for request in layout.execution_requests
+        )
+        return request_ids, logits.detach().float().cpu()
+    finally:
+        reset_context()
+
+
+def _compare_mixed_and_disjoint_logits(llm, prompt_token_ids):
+    runner = llm.model_runner
+    if runner.world_size != 1 or runner.rank != 0:
+        raise RuntimeError("logits comparison requires TP=1")
+    if runner.kv_cache.size(2) < 2:
+        raise RuntimeError("logits comparison requires at least two KV blocks")
+
+    block_a = runner.kv_cache.size(2) - 2
+    block_b = runner.kv_cache.size(2) - 1
+    tokens_a = prompt_token_ids[0][:5]
+    tokens_b = prompt_token_ids[1][:3]
+    if len(tokens_a) != 5 or len(tokens_b) != 3:
+        raise RuntimeError("logits comparison prompts are unexpectedly short")
+
+    prime_a = _make_scheduled_request(
+        1001, tokens_a, 0, 4, block_a, False
+    )
+    _run_unified_logits(
+        runner,
+        _make_scheduler_output(1001, (prime_a,)),
+    )
+    prefix_kv = runner.kv_cache[:, :, block_a].clone()
+
+    single_a = _make_scheduled_request(
+        1001, tokens_a, 4, 1, block_a, True
+    )
+    extend_b = _make_scheduled_request(
+        1002, tokens_b, 0, 3, block_b, True
+    )
+    mixed_ids, mixed_logits = _run_unified_logits(
+        runner,
+        _make_scheduler_output(1002, (single_a, extend_b)),
+    )
+
+    runner.kv_cache[:, :, block_a].copy_(prefix_kv)
+    extend_ids, extend_logits = _run_unified_logits(
+        runner,
+        _make_scheduler_output(1003, (extend_b,)),
+    )
+    single_ids, single_logits = _run_unified_logits(
+        runner,
+        _make_scheduler_output(1004, (single_a,)),
+    )
+    reference_by_id = {
+        extend_ids[0]: extend_logits[0],
+        single_ids[0]: single_logits[0],
+    }
+    reference_logits = torch.stack([
+        reference_by_id[request_id] for request_id in mixed_ids
+    ])
+    error = (mixed_logits - reference_logits).abs()
+    mixed_top_ids = mixed_logits.argmax(dim=-1)
+    reference_top_ids = reference_logits.argmax(dim=-1)
+    logits_close = torch.allclose(
+        mixed_logits,
+        reference_logits,
+        rtol=0.02,
+        atol=0.25,
+    )
+    top1_match = torch.equal(mixed_top_ids, reference_top_ids)
+    return {
+        "candidate": "unified_heterogeneous_eager",
+        "reference": "unified_disjoint_eager",
+        "request_ids": list(mixed_ids),
+        "max_abs_error": float(error.max().item()),
+        "mean_abs_error": float(error.mean().item()),
+        "mixed_top_token_ids": mixed_top_ids.tolist(),
+        "disjoint_top_token_ids": reference_top_ids.tolist(),
+        "rtol": 0.02,
+        "atol": 0.25,
+        "logits_close": bool(logits_close),
+        "top1_match": bool(top1_match),
+        "passed": bool(logits_close and top1_match),
+    }
+
+
 def main(argv=None):
     args = parse_args(argv)
     if args.max_new_tokens <= 0:
@@ -210,6 +337,9 @@ def main(argv=None):
             use_tqdm=False,
         )
         generation_ms = (time.perf_counter() - started) * 1000
+        logits_comparison = _compare_mixed_and_disjoint_logits(
+            llm, prompt_token_ids
+        )
     except (AssertionError, KeyError, RuntimeError, TypeError, ValueError) as error:
         if llm is not None:
             atexit.unregister(llm.exit)
@@ -243,6 +373,7 @@ def main(argv=None):
         len(records) == len(DEFAULT_CASES)
         and output_prefix_match
         and all(record["completion_token_ids"] for record in records)
+        and logits_comparison["passed"]
     )
     payload = {
         "schema_version": 2,
@@ -281,6 +412,7 @@ def main(argv=None):
         "steps": step_records,
         "expected_output_prefix": EXPECTED_OUTPUT_PREFIX,
         "output_prefix_match": output_prefix_match,
+        "mixed_disjoint_logits": logits_comparison,
         "cases": records,
         "passed": passed,
     }

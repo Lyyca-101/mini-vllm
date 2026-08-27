@@ -17,7 +17,11 @@ if str(ROOT) not in sys.path:
 
 from nanovllm.models.qwen3_moe_cutlass import Qwen3MoeCutlassBackend
 from nanovllm.models.qwen3_moe_reference import Qwen3MoeReferenceBackend
-from nanovllm.utils.context import reset_context, set_context
+from nanovllm.utils.context import (
+    AttentionMetadata,
+    reset_context,
+    set_context,
+)
 from nanovllm.utils.qwen3_moe_loader import (
     load_qwen3_moe_resident_model,
 )
@@ -123,11 +127,13 @@ def main(argv=None):
         device=device,
     )
     set_context(
-        True,
-        cu_seqlens_q=cu_seqlens,
-        cu_seqlens_k=cu_seqlens,
-        max_seqlen_q=input_ids.numel(),
-        max_seqlen_k=input_ids.numel(),
+        AttentionMetadata(
+            num_extend_tokens=input_ids.numel(),
+            extend_cu_seqlens_q=cu_seqlens,
+            extend_cu_seqlens_k=cu_seqlens,
+            max_extend_seqlen_q=input_ids.numel(),
+            max_extend_seqlen_k=input_ids.numel(),
+        )
     )
     try:
         with torch.inference_mode():

@@ -9,7 +9,11 @@ from nanovllm.layers.attention import (
     Attention,
     resolve_decode_attention_backend,
 )
-from nanovllm.utils.context import reset_context, set_context
+from nanovllm.utils.context import (
+    AttentionMetadata,
+    reset_context,
+    set_context,
+)
 
 
 class DecodeAttentionBackendResolutionTest(unittest.TestCase):
@@ -131,8 +135,8 @@ class AttentionDecodeRoutingTest(unittest.TestCase):
             "DecodeContext",
             (),
             {
-                "block_tables": self.block_tables,
-                "context_lens": self.context_lens,
+                "single_block_tables": self.block_tables,
+                "single_context_lens": self.context_lens,
             },
         )()
 
@@ -189,15 +193,16 @@ class AttentionDecodeRoutingTest(unittest.TestCase):
         flash_prefill.return_value = torch.ones((2, 32, 128))
 
         set_context(
-            False,
-            cu_seqlens_q=torch.tensor([0, 2], dtype=torch.int32),
-            cu_seqlens_k=torch.tensor([0, 2], dtype=torch.int32),
-            max_seqlen_q=2,
-            max_seqlen_k=2,
-            slot_mapping=torch.tensor([0, 1, 2], dtype=torch.int32),
-            context_lens=torch.tensor([128], dtype=torch.int32),
-            block_tables=torch.zeros((1, 1), dtype=torch.int32),
-            num_prefill_tokens=2,
+            AttentionMetadata(
+                slot_mapping=torch.tensor([0, 1, 2], dtype=torch.int32),
+                num_extend_tokens=2,
+                extend_cu_seqlens_q=torch.tensor([0, 2], dtype=torch.int32),
+                extend_cu_seqlens_k=torch.tensor([0, 2], dtype=torch.int32),
+                max_extend_seqlen_q=2,
+                max_extend_seqlen_k=2,
+                single_context_lens=torch.tensor([128], dtype=torch.int32),
+                single_block_tables=torch.zeros((1, 1), dtype=torch.int32),
+            )
         )
         decode_output = torch.full((1, 32, 128), 2.0)
         with patch.object(

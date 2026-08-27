@@ -26,7 +26,12 @@ from nanovllm.layers.attention import (
     resolve_decode_attention_backend,
 )
 from nanovllm.layers.layernorm import configure_rms_norm_backend
-from nanovllm.utils.context import set_context, get_context, reset_context
+from nanovllm.utils.context import (
+    AttentionMetadata,
+    get_context,
+    reset_context,
+    set_context,
+)
 
 
 @dataclass(frozen=True)
@@ -40,9 +45,10 @@ class UnifiedInputLayout:
     cu_seqlens_k: tuple[int, ...]
     max_seqlen_q: int
     max_seqlen_k: int
-    context_lens: tuple[int, ...]
+    single_context_lens: tuple[int, ...]
     extend_block_tables: tuple[tuple[int, ...], ...]
-    decode_block_tables: tuple[tuple[int, ...], ...]
+    single_block_tables: tuple[tuple[int, ...], ...]
+    logit_token_indices: tuple[int, ...]
     sample_row_indices: tuple[int, ...]
     sample_request_ids: tuple[int, ...]
     temperatures: tuple[float, ...]
@@ -60,10 +66,10 @@ def build_unified_input_layout(
     extend_requests = tuple(
         request for request in requests if request.num_scheduled_tokens > 1
     )
-    decode_requests = tuple(
+    single_requests = tuple(
         request for request in requests if request.num_scheduled_tokens == 1
     )
-    execution_requests = extend_requests + decode_requests
+    execution_requests = extend_requests + single_requests
 
     input_ids = []
     positions = []
@@ -72,7 +78,8 @@ def build_unified_input_layout(
     cu_seqlens_k = [0]
     max_seqlen_q = 0
     max_seqlen_k = 0
-    context_lens = []
+    single_context_lens = []
+    logit_token_indices = []
     sample_row_indices = []
     sample_request_ids = []
     temperatures = []
@@ -94,6 +101,7 @@ def build_unified_input_layout(
                 request.block_table[logical_block] * block_size
                 + position % block_size
             )
+        logit_token_indices.append(len(input_ids) - 1)
 
         if request.num_scheduled_tokens > 1:
             cu_seqlens_q.append(
@@ -105,7 +113,7 @@ def build_unified_input_layout(
             )
             max_seqlen_k = max(max_seqlen_k, end)
         else:
-            context_lens.append(end)
+            single_context_lens.append(end)
 
         if request.needs_sampling:
             sample_row_indices.append(row)
@@ -122,13 +130,14 @@ def build_unified_input_layout(
         cu_seqlens_k=tuple(cu_seqlens_k),
         max_seqlen_q=max_seqlen_q,
         max_seqlen_k=max_seqlen_k,
-        context_lens=tuple(context_lens),
+        single_context_lens=tuple(single_context_lens),
         extend_block_tables=tuple(
             request.block_table for request in extend_requests
         ),
-        decode_block_tables=tuple(
-            request.block_table for request in decode_requests
+        single_block_tables=tuple(
+            request.block_table for request in single_requests
         ),
+        logit_token_indices=tuple(logit_token_indices),
         sample_row_indices=tuple(sample_row_indices),
         sample_request_ids=tuple(sample_request_ids),
         temperatures=tuple(temperatures),
@@ -370,7 +379,16 @@ class ModelRunner:
         cu_seqlens_q = torch.tensor(cu_seqlens_q, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         cu_seqlens_k = torch.tensor(cu_seqlens_k, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         slot_mapping = torch.tensor(slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
-        set_context(True, cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k, slot_mapping, None, block_tables)
+        set_context(AttentionMetadata(
+            slot_mapping=slot_mapping,
+            num_extend_tokens=input_ids.numel(),
+            extend_cu_seqlens_q=cu_seqlens_q,
+            extend_cu_seqlens_k=cu_seqlens_k,
+            max_extend_seqlen_q=max_seqlen_q,
+            max_extend_seqlen_k=max_seqlen_k,
+            extend_block_tables=block_tables,
+            logit_indices=cu_seqlens_q[1:] - 1,
+        ))
         return input_ids, positions
 
     def prepare_decode(self, seqs: list[Sequence]):
@@ -388,7 +406,14 @@ class ModelRunner:
         slot_mapping = torch.tensor(slot_mapping, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         context_lens = torch.tensor(context_lens, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         block_tables = self.prepare_block_tables(seqs)
-        set_context(False, slot_mapping=slot_mapping, context_lens=context_lens, block_tables=block_tables)
+        set_context(AttentionMetadata(
+            slot_mapping=slot_mapping,
+            single_context_lens=context_lens,
+            single_block_tables=block_tables,
+            logit_indices=torch.arange(
+                input_ids.size(0), device=input_ids.device
+            ),
+        ))
         return input_ids, positions
 
     def prepare_mixed(self, prefill_seqs: list[Sequence], decode_seqs: list[Sequence]):
@@ -418,7 +443,7 @@ class ModelRunner:
                     end = start + seq.last_block_num_tokens
                 slot_mapping.extend(list(range(start, end)))
 
-        num_prefill_tokens = len(input_ids)
+        num_extend_tokens = len(input_ids)
         context_lens = []
 
         for seq in decode_seqs:
@@ -434,16 +459,30 @@ class ModelRunner:
         cu_seqlens_k = torch.tensor(cu_seqlens_k, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
         context_lens = torch.tensor(context_lens, dtype=torch.int32, pin_memory=True).cuda(non_blocking=True)
 
-        prefill_block_tables = None
+        extend_block_tables = None
         if cu_seqlens_k[-1] > cu_seqlens_q[-1]:    # prefix cache
-            prefill_block_tables = self.prepare_block_tables(prefill_seqs)
+            extend_block_tables = self.prepare_block_tables(prefill_seqs)
         decode_block_tables = self.prepare_block_tables(decode_seqs)
 
-        set_context(False, cu_seqlens_q=cu_seqlens_q, cu_seqlens_k=cu_seqlens_k,
-                    max_seqlen_q=max_seqlen_q, max_seqlen_k=max_seqlen_k,
-                    slot_mapping=slot_mapping, context_lens=context_lens,
-                    block_tables=decode_block_tables, num_prefill_tokens=num_prefill_tokens,
-                    prefill_block_tables=prefill_block_tables)
+        set_context(AttentionMetadata(
+            slot_mapping=slot_mapping,
+            num_extend_tokens=num_extend_tokens,
+            extend_cu_seqlens_q=cu_seqlens_q,
+            extend_cu_seqlens_k=cu_seqlens_k,
+            max_extend_seqlen_q=max_seqlen_q,
+            max_extend_seqlen_k=max_seqlen_k,
+            extend_block_tables=extend_block_tables,
+            single_context_lens=context_lens,
+            single_block_tables=decode_block_tables,
+            logit_indices=torch.cat((
+                cu_seqlens_q[1:] - 1,
+                torch.arange(
+                    num_extend_tokens,
+                    input_ids.size(0),
+                    device=input_ids.device,
+                ),
+            )),
+        ))
         return input_ids, positions
 
     def prepare_block_table_rows(
@@ -464,7 +503,7 @@ class ModelRunner:
     def prepare_unified(
         self,
         scheduler_output: SchedulerOutput,
-    ) -> tuple[torch.Tensor, torch.Tensor, bool, UnifiedInputLayout]:
+    ) -> tuple[torch.Tensor, torch.Tensor, UnifiedInputLayout]:
         layout = build_unified_input_layout(
             scheduler_output, self.block_size
         )
@@ -500,52 +539,38 @@ class ModelRunner:
             extend_block_tables = None
 
         if num_extend < num_requests:
-            context_lens = torch.tensor(
-                layout.context_lens,
+            single_context_lens = torch.tensor(
+                layout.single_context_lens,
                 dtype=torch.int32,
                 pin_memory=True,
             ).cuda(non_blocking=True)
-            decode_block_tables = self.prepare_block_table_rows(
-                layout.decode_block_tables
+            single_block_tables = self.prepare_block_table_rows(
+                layout.single_block_tables
             )
         else:
-            context_lens = None
-            decode_block_tables = None
+            single_context_lens = None
+            single_block_tables = None
 
-        if num_extend == num_requests:
-            set_context(
-                True,
-                cu_seqlens_q=cu_seqlens_q,
-                cu_seqlens_k=cu_seqlens_k,
-                max_seqlen_q=layout.max_seqlen_q,
-                max_seqlen_k=layout.max_seqlen_k,
-                slot_mapping=slot_mapping,
-                block_tables=extend_block_tables,
-            )
-            is_prefill = True
-        elif num_extend:
-            set_context(
-                False,
-                cu_seqlens_q=cu_seqlens_q,
-                cu_seqlens_k=cu_seqlens_k,
-                max_seqlen_q=layout.max_seqlen_q,
-                max_seqlen_k=layout.max_seqlen_k,
-                slot_mapping=slot_mapping,
-                context_lens=context_lens,
-                block_tables=decode_block_tables,
-                num_prefill_tokens=layout.cu_seqlens_q[-1],
-                prefill_block_tables=extend_block_tables,
-            )
-            is_prefill = False
-        else:
-            set_context(
-                False,
-                slot_mapping=slot_mapping,
-                context_lens=context_lens,
-                block_tables=decode_block_tables,
-            )
-            is_prefill = False
-        return input_ids, positions, is_prefill, layout
+        logit_indices = torch.tensor(
+            layout.logit_token_indices,
+            dtype=torch.int64,
+            pin_memory=True,
+        ).cuda(non_blocking=True)
+        set_context(AttentionMetadata(
+            slot_mapping=slot_mapping,
+            num_extend_tokens=(
+                layout.cu_seqlens_q[-1] if num_extend else 0
+            ),
+            extend_cu_seqlens_q=cu_seqlens_q,
+            extend_cu_seqlens_k=cu_seqlens_k,
+            max_extend_seqlen_q=layout.max_seqlen_q,
+            max_extend_seqlen_k=layout.max_seqlen_k,
+            extend_block_tables=extend_block_tables,
+            single_context_lens=single_context_lens,
+            single_block_tables=single_block_tables,
+            logit_indices=logit_indices,
+        ))
+        return input_ids, positions, layout
 
     def prepare_sample(self, seqs: list[Sequence]):
         temperatures = []
@@ -555,18 +580,14 @@ class ModelRunner:
         return temperatures
 
     @torch.inference_mode()
-    def run_model(self, input_ids: torch.Tensor, positions: torch.Tensor, is_prefill: bool):
+    def run_model(self, input_ids: torch.Tensor, positions: torch.Tensor):
         context = get_context()
-        # Mixed batches include prefill tokens, so they cannot reuse decode-only CUDA graphs.
-        if is_prefill or self.enforce_eager or input_ids.size(0) > 512 or context.num_prefill_tokens > 0:
+        if (
+            self.enforce_eager
+            or input_ids.size(0) > 512
+            or context.has_extend
+        ):
             hidden_states = self.model(input_ids, positions)
-            # Mixed batch: select correct hidden states before compute_logits
-            # ParallelLMHead only handles is_prefill=True selection, not mixed
-            if not is_prefill and context.num_prefill_tokens > 0:
-                prefill_last_indices = (context.cu_seqlens_q[1:] - 1).tolist()
-                decode_indices = list(range(context.num_prefill_tokens, hidden_states.size(0)))
-                hidden_states = hidden_states[prefill_last_indices + decode_indices]
-            return self.model.compute_logits(hidden_states)
         else:
             bs = input_ids.size(0)
             graph = self.graphs[next(x for x in self.graph_bs if x >= bs)]
@@ -576,40 +597,41 @@ class ModelRunner:
             graph_vars["slot_mapping"].fill_(-1)
             graph_vars["slot_mapping"][:bs] = context.slot_mapping
             graph_vars["context_lens"].zero_()
-            graph_vars["context_lens"][:bs] = context.context_lens
-            graph_vars["block_tables"][:bs, :context.block_tables.size(1)] = context.block_tables
+            graph_vars["context_lens"][:bs] = context.single_context_lens
+            graph_vars["block_tables"].fill_(-1)
+            graph_vars["block_tables"][
+                :bs, :context.single_block_tables.size(1)
+            ] = context.single_block_tables
             graph.replay()
-            return self.model.compute_logits(graph_vars["outputs"][:bs])
+            hidden_states = graph_vars["outputs"][:bs]
+        if context.logit_indices is not None:
+            hidden_states = hidden_states[context.logit_indices].contiguous()
+        return self.model.compute_logits(hidden_states)
 
     def _prepare_run(
         self,
         prefill_seqs: list[Sequence],
         decode_seqs: list[Sequence],
-    ) -> tuple[torch.Tensor, torch.Tensor, bool]:
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         num_prefill_seqs = len(prefill_seqs)
         if num_prefill_seqs > 0 and decode_seqs:
-            input_ids, positions = self.prepare_mixed(
+            return self.prepare_mixed(
                 prefill_seqs,
                 decode_seqs,
             )
-            is_prefill = False
-        elif num_prefill_seqs > 0:
-            input_ids, positions = self.prepare_prefill(prefill_seqs)
-            is_prefill = True
-        else:
-            input_ids, positions = self.prepare_decode(decode_seqs)
-            is_prefill = False
-        return input_ids, positions, is_prefill
+        if num_prefill_seqs > 0:
+            return self.prepare_prefill(prefill_seqs)
+        return self.prepare_decode(decode_seqs)
 
     def run_unified(
         self,
         scheduler_output: SchedulerOutput,
     ) -> ModelRunnerOutput:
-        input_ids, positions, is_prefill, layout = self.prepare_unified(
+        input_ids, positions, layout = self.prepare_unified(
             scheduler_output
         )
         try:
-            logits = self.run_model(input_ids, positions, is_prefill)
+            logits = self.run_model(input_ids, positions)
             sampled_token_ids = {}
             if self.rank == 0 and layout.sample_row_indices:
                 sample_logits = logits[list(layout.sample_row_indices)]
@@ -640,7 +662,7 @@ class ModelRunner:
         prefill_seqs: list[Sequence],
         decode_seqs: list[Sequence],
     ) -> list[int]:
-        input_ids, positions, is_prefill = self._prepare_run(
+        input_ids, positions = self._prepare_run(
             prefill_seqs,
             decode_seqs,
         )
@@ -649,7 +671,7 @@ class ModelRunner:
             temperatures = (
                 self.prepare_sample(all_seqs) if self.rank == 0 else None
             )
-            logits = self.run_model(input_ids, positions, is_prefill)
+            logits = self.run_model(input_ids, positions)
             return (
                 self.sampler(logits, temperatures).tolist()
                 if self.rank == 0
@@ -666,12 +688,12 @@ class ModelRunner:
         """Return CPU FP32 logits for diagnostics without sampling."""
         if self.world_size != 1 or self.rank != 0:
             raise RuntimeError("run_with_logits currently requires TP=1")
-        input_ids, positions, is_prefill = self._prepare_run(
+        input_ids, positions = self._prepare_run(
             prefill_seqs,
             decode_seqs,
         )
         try:
-            logits = self.run_model(input_ids, positions, is_prefill)
+            logits = self.run_model(input_ids, positions)
             return logits.detach().float().cpu()
         finally:
             reset_context()
@@ -694,7 +716,11 @@ class ModelRunner:
 
         for bs in reversed(self.graph_bs):
             graph = torch.cuda.CUDAGraph()
-            set_context(False, slot_mapping=slot_mapping[:bs], context_lens=context_lens[:bs], block_tables=block_tables[:bs])
+            set_context(AttentionMetadata(
+                slot_mapping=slot_mapping[:bs],
+                single_context_lens=context_lens[:bs],
+                single_block_tables=block_tables[:bs],
+            ))
             outputs[:bs] = self.model(input_ids[:bs], positions[:bs])    # warmup
             with torch.cuda.graph(graph, self.graph_pool):
                 outputs[:bs] = self.model(input_ids[:bs], positions[:bs])    # capture
