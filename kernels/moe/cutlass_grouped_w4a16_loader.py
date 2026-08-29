@@ -23,6 +23,29 @@ _QWEN3_GROUP_SIZE = 128
 _module = None
 
 
+def _validate_canonical_g_idx(
+    g_idx: torch.Tensor,
+    input_size: int,
+    experts: int,
+    error_message: str,
+) -> None:
+    if torch.cuda.is_current_stream_capturing():
+        # Model capture reuses weights already checked by eager warmup.
+        # torch.equal would synchronize the captured CUDA stream with the
+        # host, which CUDA Graph capture forbids.
+        return
+    canonical_g_idx = (
+        torch.arange(
+            input_size,
+            dtype=g_idx.dtype,
+            device=g_idx.device,
+        )
+        // _QWEN3_GROUP_SIZE
+    ).expand(experts, -1)
+    if not torch.equal(g_idx, canonical_g_idx):
+        raise ValueError(error_message)
+
+
 def _resolve_cutlass_include() -> str:
     home = os.environ.get("CUTLASS_HOME", _DEFAULT_CUTLASS_HOME)
     include = Path(home) / "include"
@@ -205,6 +228,7 @@ def cutlass_grouped_w4a16(
         scales,
         g_idx,
         expert_offsets,
+        validate_values=not torch.cuda.is_current_stream_capturing(),
     )
     if hidden_states.dtype != torch.float16:
         raise TypeError("grouped W4A16 V3 requires float16 hidden states")
@@ -232,18 +256,10 @@ def cutlass_grouped_w4a16(
             f"so G must be {expected_groups}"
         )
 
-    canonical_g_idx = (
-        torch.arange(
-            input_size,
-            dtype=g_idx.dtype,
-            device=g_idx.device,
-        )
-        // _QWEN3_GROUP_SIZE
-    ).expand(experts, -1)
-    if not torch.equal(g_idx, canonical_g_idx):
-        raise ValueError(
-            "grouped W4A16 V3 requires desc_act=false canonical g_idx"
-        )
+    _validate_canonical_g_idx(
+        g_idx, input_size, experts,
+        "grouped W4A16 V3 requires desc_act=false canonical g_idx",
+    )
 
     if g_idx.dtype == torch.int64:
         g_idx = g_idx.to(torch.int32)
@@ -298,6 +314,7 @@ def cutlass_grouped_w4a16_indexed(
         scales,
         g_idx,
         expert_offsets,
+        validate_values=not torch.cuda.is_current_stream_capturing(),
     )
     if hidden_states.dtype != torch.float16:
         raise TypeError(
@@ -328,18 +345,10 @@ def cutlass_grouped_w4a16_indexed(
             f"so G must be {expected_groups}"
         )
 
-    canonical_g_idx = (
-        torch.arange(
-            input_size,
-            dtype=g_idx.dtype,
-            device=g_idx.device,
-        )
-        // _QWEN3_GROUP_SIZE
-    ).expand(experts, -1)
-    if not torch.equal(g_idx, canonical_g_idx):
-        raise ValueError(
-            "indexed grouped W4A16 requires desc_act=false canonical g_idx"
-        )
+    _validate_canonical_g_idx(
+        g_idx, input_size, experts,
+        "indexed grouped W4A16 requires desc_act=false canonical g_idx",
+    )
 
     if g_idx.dtype == torch.int64:
         g_idx = g_idx.to(torch.int32)
@@ -392,24 +401,17 @@ def cutlass_grouped_w4a16_gate_up_swiglu(
             scales,
             g_idx,
             expert_offsets,
+            validate_values=not torch.cuda.is_current_stream_capturing(),
         )
         if scales.dtype != torch.float16:
             raise TypeError(
                 f"{name} requires float16 scales"
             )
-        canonical_g_idx = (
-            torch.arange(
-                QWEN3_MOE_HIDDEN_SIZE,
-                dtype=g_idx.dtype,
-                device=g_idx.device,
-            )
-            // _QWEN3_GROUP_SIZE
-        ).expand(QWEN3_MOE_EXPERTS, -1)
-        if not torch.equal(g_idx, canonical_g_idx):
-            raise ValueError(
-                "fused gate/up SwiGLU requires "
-                "desc_act=false canonical g_idx"
-            )
+        _validate_canonical_g_idx(
+            g_idx, QWEN3_MOE_HIDDEN_SIZE, QWEN3_MOE_EXPERTS,
+            "fused gate/up SwiGLU requires "
+            "desc_act=false canonical g_idx",
+        )
         normalized_weights.append(
             (
                 qweight.contiguous(),
@@ -445,6 +447,7 @@ def cutlass_grouped_w4a16_down(
         scales,
         g_idx,
         expert_offsets,
+        validate_values=not torch.cuda.is_current_stream_capturing(),
     )
     if hidden_states.dtype != torch.float16:
         raise TypeError(
@@ -475,18 +478,10 @@ def cutlass_grouped_w4a16_down(
             f"so G must be {expected_groups}"
         )
 
-    canonical_g_idx = (
-        torch.arange(
-            input_size,
-            dtype=g_idx.dtype,
-            device=g_idx.device,
-        )
-        // _QWEN3_GROUP_SIZE
-    ).expand(experts, -1)
-    if not torch.equal(g_idx, canonical_g_idx):
-        raise ValueError(
-            "grouped W4A16 down requires desc_act=false canonical g_idx"
-        )
+    _validate_canonical_g_idx(
+        g_idx, input_size, experts,
+        "grouped W4A16 down requires desc_act=false canonical g_idx",
+    )
 
     if g_idx.dtype == torch.int64:
         g_idx = g_idx.to(torch.int32)

@@ -69,6 +69,37 @@ class CutlassMoeCombineTest(unittest.TestCase):
     def test_qwen3_token_count(self):
         self._run_case(128, "uniform", 20260817)
 
+    def test_cuda_graph_capture_and_replay(self):
+        expert_outputs = torch.randn(
+            (8, QWEN3_MOE_HIDDEN_SIZE),
+            dtype=torch.float16,
+            device="cuda",
+        )
+        route_positions = torch.arange(
+            8, dtype=torch.int32, device="cuda"
+        ).reshape(1, 8)
+        router_weights = torch.full(
+            (1, 8), 0.125, dtype=torch.float32, device="cuda"
+        )
+        expected = cutlass_moe_combine(
+            expert_outputs,
+            route_positions,
+            router_weights,
+        )
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            actual = cutlass_moe_combine(
+                expert_outputs,
+                route_positions,
+                router_weights,
+            )
+        graph.replay()
+        torch.cuda.synchronize()
+        torch.testing.assert_close(
+            actual, expected, atol=0, rtol=0
+        )
+
+
     def test_cpu_input_is_rejected(self):
         expert_outputs = torch.zeros(
             (8, QWEN3_MOE_HIDDEN_SIZE), dtype=torch.float16

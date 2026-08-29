@@ -195,6 +195,43 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
             )
 
 
+    def test_cuda_graph_capture_and_replay(self):
+        qweight, qzeros, scales, g_idx = self._make_weights(20260820)
+        expert_offsets = torch.full(
+            (QWEN3_MOE_EXPERTS + 1,),
+            8,
+            dtype=torch.int32,
+            device="cuda",
+        )
+        expert_offsets[0] = 0
+        hidden_states = torch.randn(
+            (8, QWEN3_MOE_HIDDEN_SIZE),
+            dtype=torch.float16,
+            device="cuda",
+        )
+        expected = cutlass_grouped_w4a16(
+            hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+        )
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            actual = cutlass_grouped_w4a16(
+                hidden_states,
+                qweight,
+                qzeros,
+                scales,
+                g_idx,
+                expert_offsets,
+            )
+        graph.replay()
+        torch.cuda.synchronize()
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+
     def test_down_projection_matches_reference(self):
         input_size = QWEN3_MOE_INTERMEDIATE_SIZE
         output_size = QWEN3_MOE_HIDDEN_SIZE

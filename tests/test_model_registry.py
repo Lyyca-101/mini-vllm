@@ -32,6 +32,7 @@ class RunnerModelConfigTest(unittest.TestCase):
     def test_qwen3_moe_accepts_hybrid_attention_and_quant_backends(self):
         validate_runner_model_config(
             make_config(
+                enforce_eager=False,
                 decode_attention_backend="flash",
                 kv_cache_write_backend="triton",
                 quant_gemm_backend="triton",
@@ -53,7 +54,6 @@ class RunnerModelConfigTest(unittest.TestCase):
 
         message = str(raised.exception)
         self.assertIn("tensor_parallel_size=1", message)
-        self.assertIn("enforce_eager=True", message)
         self.assertIn('rms_norm_backend="cutlass"', message)
         self.assertIn('qk_norm_rope_backend="cutlass"', message)
 

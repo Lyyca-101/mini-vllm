@@ -8,6 +8,7 @@ from nanovllm.engine.model_runner import (
     BatchDescriptor,
     ExecutionPlan,
     ModelRunner,
+    build_cudagraph_batch_sizes,
     build_execution_plan,
     build_unified_input_layout,
 )
@@ -211,6 +212,16 @@ class TestExecutionDispatcher(unittest.TestCase):
             metrics.fallback_reason, "eager_graph_unavailable"
         )
         self.assertEqual(metrics.eager_decode_tokens, 5)
+
+    def test_capture_batch_sizes_do_not_exceed_backing_buffers(self):
+        self.assertEqual(build_cudagraph_batch_sizes(1), (1,))
+        self.assertEqual(build_cudagraph_batch_sizes(4), (1, 2, 4))
+        self.assertEqual(
+            build_cudagraph_batch_sizes(20),
+            (1, 2, 4, 8, 16),
+        )
+        with self.assertRaisesRegex(ValueError, "must be positive"):
+            build_cudagraph_batch_sizes(0)
 
 
 class TestModelRunnerWarmup(unittest.TestCase):

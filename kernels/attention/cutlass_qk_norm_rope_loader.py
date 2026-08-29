@@ -116,11 +116,15 @@ def _validate_inputs(
         raise ValueError("cos_sin_cache must be on the query CUDA device")
     if not cos_sin_cache.is_contiguous():
         raise ValueError("cos_sin_cache must be contiguous")
-    min_position, max_position = torch.aminmax(positions)
-    if min_position.item() < 0:
-        raise ValueError("positions must be non-negative")
-    if max_position.item() >= cos_sin_cache.shape[0]:
-        raise ValueError("position exceeds cos_sin_cache capacity")
+    if not torch.cuda.is_current_stream_capturing():
+        # Eager calls retain value checks; replay positions are bounded by
+        # scheduler/model limits. .item() would synchronize the captured
+        # stream with the host, which CUDA Graph capture forbids.
+        min_position, max_position = torch.aminmax(positions)
+        if min_position.item() < 0:
+            raise ValueError("positions must be non-negative")
+        if max_position.item() >= cos_sin_cache.shape[0]:
+            raise ValueError("position exceeds cos_sin_cache capacity")
     if (
         not isinstance(eps, (float, int))
         or isinstance(eps, bool)

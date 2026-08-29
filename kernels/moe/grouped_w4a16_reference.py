@@ -15,6 +15,7 @@ def _validate_grouped_w4a16_inputs(
     scales: torch.Tensor,
     g_idx: torch.Tensor,
     expert_offsets: torch.Tensor,
+    validate_values: bool = True,
 ) -> list[int]:
     if hidden_states.ndim != 2:
         raise ValueError("hidden_states must be 2-D [assignments, K]")
@@ -58,6 +59,8 @@ def _validate_grouped_w4a16_inputs(
         raise ValueError("qzeros must have shape [E, G, N/8]")
     if expert_offsets.numel() != experts + 1:
         raise ValueError("expert_offsets must have experts + 1 entries")
+    if not validate_values:
+        return []
 
     offsets = expert_offsets.to(torch.int64).cpu().tolist()
     if offsets[0] != 0:

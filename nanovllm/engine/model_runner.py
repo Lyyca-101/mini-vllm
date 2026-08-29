@@ -162,6 +162,17 @@ def build_execution_plan(
     )
 
 
+def build_cudagraph_batch_sizes(max_batch_size: int) -> tuple[int, ...]:
+    """Return only decode graph shapes backed by the capture buffers."""
+    if max_batch_size <= 0:
+        raise ValueError("max_batch_size must be positive")
+    return tuple(
+        batch_size
+        for batch_size in (1, 2, 4, 8)
+        if batch_size <= max_batch_size
+    ) + tuple(range(16, max_batch_size + 1, 16))
+
+
 def build_unified_input_layout(
     scheduler_output: SchedulerOutput,
     block_size: int,
@@ -685,7 +696,7 @@ class ModelRunner:
         context_lens = torch.zeros(max_bs, dtype=torch.int32)
         block_tables = torch.zeros(max_bs, max_num_blocks, dtype=torch.int32)
         outputs = torch.zeros(max_bs, hf_config.hidden_size)
-        self.graph_bs = [1, 2, 4, 8] + list(range(16, max_bs + 1, 16))
+        self.graph_bs = build_cudagraph_batch_sizes(max_bs)
         self.graphs = {}
         self.graph_pool = None
 

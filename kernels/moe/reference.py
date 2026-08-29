@@ -158,6 +158,7 @@ def _validate_dispatch_inputs(
     expert_ids: torch.Tensor,
     router_weights: torch.Tensor,
     num_experts: int,
+    validate_values: bool = True,
 ) -> None:
     if hidden_states.ndim != 2:
         raise ValueError(
@@ -190,6 +191,8 @@ def _validate_dispatch_inputs(
         == router_weights.device
     ):
         raise ValueError("all dispatch inputs must be on the same device")
+    if not validate_values:
+        return
     if torch.any(expert_ids < 0).item():
         raise ValueError("expert_ids contains a negative expert")
     if torch.any(expert_ids >= num_experts).item():

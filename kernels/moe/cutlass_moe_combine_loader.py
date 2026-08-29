@@ -122,6 +122,15 @@ def cutlass_moe_combine(
         )
 
     assignments = num_tokens * top_k
+    # Captured model execution consumes route positions produced by dispatch.
+    # The permutation/finite checks below synchronize device values to the
+    # host, so capture keeps the structural checks above and trusts dispatch.
+    if torch.cuda.is_current_stream_capturing():
+        return _launch_cutlass_moe_combine(
+            expert_outputs.contiguous(),
+            route_positions.to(torch.int32).contiguous(),
+            router_weights.contiguous(),
+        )
     flat_positions = route_positions.reshape(-1).to(torch.int64)
     if torch.any(flat_positions < 0).item():
         raise ValueError("route_positions contains a negative position")

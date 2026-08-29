@@ -153,7 +153,7 @@ class Qwen3MoeResidentDecoderLayer(nn.Module):
 
 
 class Qwen3MoeResidentForCausalLM(nn.Module):
-    """Resident full-model adapter for TP=1 eager execution."""
+    """Resident full-model adapter for TP=1 execution."""
 
     def __init__(
         self,

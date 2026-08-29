@@ -34,8 +34,6 @@ def validate_runner_model_config(config: Config) -> None:
     unsupported = []
     if config.tensor_parallel_size != 1:
         unsupported.append("tensor_parallel_size=1")
-    if not config.enforce_eager:
-        unsupported.append("enforce_eager=True")
     required_backends = {
         "rms_norm_backend": "cutlass",
         "qk_norm_rope_backend": "cutlass",

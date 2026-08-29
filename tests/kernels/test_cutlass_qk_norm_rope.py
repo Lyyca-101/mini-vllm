@@ -97,6 +97,40 @@ class CutlassQKNormRoPETest(unittest.TestCase):
     def test_prefill_tokens(self):
         self._run_case(128, 20260907)
 
+    def test_cuda_graph_capture_and_replay(self):
+        query = torch.randn(
+            (1, 32, 128), dtype=torch.float16, device="cuda"
+        )
+        key = torch.randn(
+            (1, 4, 128), dtype=torch.float16, device="cuda"
+        )
+        query_weight = torch.ones(128, dtype=torch.float16, device="cuda")
+        key_weight = torch.ones(128, dtype=torch.float16, device="cuda")
+        positions = torch.zeros(1, dtype=torch.int64, device="cuda")
+        rotary = RotaryEmbedding(128, 128, 16, 1_000_000.0).cuda()
+        cutlass_qk_norm_rope(
+            query,
+            key,
+            query_weight,
+            key_weight,
+            positions,
+            rotary.cos_sin_cache,
+        )
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            actual_query, actual_key = cutlass_qk_norm_rope(
+                query,
+                key,
+                query_weight,
+                key_weight,
+                positions,
+                rotary.cos_sin_cache,
+            )
+        graph.replay()
+        torch.cuda.synchronize()
+        self.assertEqual(actual_query.shape, query.shape)
+        self.assertEqual(actual_key.shape, key.shape)
+
     def test_cpu_input_is_rejected(self):
         query = torch.zeros((1, 32, 128), dtype=torch.float16)
         key = torch.zeros((1, 4, 128), dtype=torch.float16)
@@ -130,6 +164,10 @@ class CutlassQKNormRoPETest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "capacity"):
             cutlass_qk_norm_rope(
                 query, key, weight, weight, positions + 1, cache
+            )
+        with self.assertRaisesRegex(ValueError, "non-negative"):
+            cutlass_qk_norm_rope(
+                query, key, weight, weight, positions - 1, cache
             )
         with self.assertRaisesRegex(ValueError, "same positive token count"):
             cutlass_qk_norm_rope(

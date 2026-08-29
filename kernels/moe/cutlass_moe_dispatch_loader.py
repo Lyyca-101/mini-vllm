@@ -159,11 +159,15 @@ def cutlass_moe_dispatch(
     """Stably group Qwen3-MoE token routes by expert using CuTe/CUDA."""
     if not hidden_states.is_cuda:
         raise ValueError("hidden_states must be a CUDA tensor")
+    # During model capture expert IDs and weights come directly from the
+    # trusted router kernel. Device-value checks use .item() and therefore
+    # cannot execute while the CUDA stream is being captured.
     _validate_dispatch_inputs(
         hidden_states,
         expert_ids,
         router_weights,
         num_experts,
+        validate_values=not torch.cuda.is_current_stream_capturing(),
     )
     if num_experts != QWEN3_MOE_EXPERTS:
         raise ValueError(

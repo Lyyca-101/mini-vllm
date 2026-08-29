@@ -108,6 +108,35 @@ class CutlassMoeDispatchTest(unittest.TestCase):
         )
         torch.testing.assert_close(block_offsets[1], block_counts[0])
 
+    def test_cuda_graph_capture_and_replay(self):
+        workload = generate_qwen3_moe_workload(
+            1,
+            routing_distribution="uniform",
+            seed=20260825,
+            dtype=torch.float16,
+            device="cuda",
+        )
+        expected = cutlass_moe_dispatch(
+            workload.hidden_states,
+            workload.expert_ids,
+            workload.router_weights,
+        )
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            actual = cutlass_moe_dispatch(
+                workload.hidden_states,
+                workload.expert_ids,
+                workload.router_weights,
+            )
+        graph.replay()
+        torch.cuda.synchronize()
+        torch.testing.assert_close(
+            actual.hidden_states, expected.hidden_states
+        )
+        torch.testing.assert_close(
+            actual.expert_offsets, expected.expert_offsets
+        )
+
     def test_cpu_input_is_rejected(self):
         hidden_states = torch.zeros(
             (1, QWEN3_MOE_HIDDEN_SIZE), dtype=torch.float16
