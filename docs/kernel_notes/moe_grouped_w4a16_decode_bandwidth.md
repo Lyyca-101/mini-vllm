@@ -80,14 +80,45 @@ per_expert 消融（逐 expert 调 dense kernel）：0.2–0.5%，比 grouped �
 - uniform 路由的 M_e 有随机波动（M_e max 见表），不影响趋势。
 - 仅覆盖 Qwen3-MoE 两个 expert 形状与本卡。
 
-## 7. 下一步（按本数据排序）
+## 7. V4 实验：寄存器分批预取（2026-08-30 追加）
 
-1. K-loop cp.async 双缓冲/宽加载改造，目标把 8% 天花板抬向 40%+；
-   以本 bench 为回归标尺（`bandwidth_pct_of_achieved_read` 字段）。
-2. gate/up 两次 grouped 调用合并（`cutlass_grouped_w4a16_gate_up_swiglu.cu`
-   原型已存在）：省一次激活重读与调度开销。
-3. 小 T 区（≤4）的占用问题：更细 N 切分或 K-split 提高并行度。
-4. 之后用同一方法测 dense W4A16 小 M（decode 路由到 Triton 路径）。
+针对 §4.2 的访存流水假设做了最小改造（`cutlass_grouped_w4a16.cu` v4）：
+把每线程每迭代 1 条依赖的 32-bit qword 加载改为**先一次性发射整个
+K tile 的 16 条独立加载到寄存器、再统一反量化写 smem**。算术逐位不变，
+9/9 kernel 单测误差与 v3 完全一致，cudagraph smoke 12/12 通过。
+
+结果（`results/moe_grouped_w4a16_v4_decode_*.json`）：
+
+```text
+gate_up:  T=1..512 延迟 1.00–1.24x，带宽 8% → 9–10.3%
+down:     T=1..512 延迟 1.01–1.11x，带宽 8% → 9–11.1%
+```
+
+**结论：加载 MLP 不是主要瓶颈，40% 目标未达成。** 两个补充证据修正
+了 §4.2 的归因：
+
+1. **predequantized 消融**（4 倍权重字节、同一 MMA 引擎、无反量化
+   ALU）只慢 1.27–1.62x（T=1/4/16/64）——若纯 DRAM-bound 应 ~4x，
+   若纯 MMA-bound 应 ~1.0x。实际处于混合区：**没有任何资源接近饱和**。
+2. **利用率核算**：有效 FLOPs 利用率 ~0.6%；kBlockM=64 对 M_e≈1 的
+   decode 有 8 倍 M 向浪费，折算 MMA 引擎（`cute::cooperative_gemm`，
+   CuTe 参考级实现）约为 tensor 峰值的 ~5%；DRAM 侧 ~10%。
+
+修正后的模型：kernel 是**反量化 ALU、参考级 MMA、访存延迟三段串联、
+互不重叠**的混合低效；V4 只改善了访存段。
+
+## 8. 下一步（按 V4 后的证据重排）
+
+1. **替换 MMA 引擎**：`cooperative_gemm` 是参考实现；换成 warp-tiled
+   主循环（cp.async 多级流水 + 高效 MMA）是把带宽抬向 40%+ 的真正
+   杠杆，V4 数据证明单独优化加载无此效果。
+2. **decode 专用 kBlockM 缩减**（64→16/32）：直接砍掉 M 向 8 倍浪费，
+   需重排 MMA atom tiling，配合本 bench 验证。
+3. **反量化与 MMA 重叠**：双缓冲 smem（需动态 smem opt-in，当前静态
+   48KB 已到上限）。
+4. gate/up 两次 grouped 调用合并（`gate_up_swiglu` 原型已在库）。
+5. 小 T 区占用（更细 N 切分或 K-split）。
+6. 之后用同一方法测 dense W4A16 小 M 路径。
 
 ## 8. 复现命令
 

@@ -19,6 +19,10 @@
 // layouts use 48 KiB shared memory; one thread owns each N column, so zero and
 // scale stay in registers without a shared broadcast barrier. A compile-time
 // pre-dequantized branch exists only for controlled benchmarking.
+//
+// V4 register-stages the packed weight words of a K tile before dequantizing
+// so each thread keeps sixteen independent loads in flight instead of one
+// dependent load per iteration; per-weight arithmetic is unchanged.
 
 #include <cute/tensor.hpp>
 #include <cute/algorithm/cooperative_gemm.hpp>
@@ -230,10 +234,23 @@ __global__ void grouped_w4a16_kernel(
       const float scale =
           static_cast<float>(scales(expert, group, global_n));
 
+      // V4: stage the whole K tile of packed words in registers before
+      // dequantizing. V3 kept one dependent load->dequant->store chain per
+      // thread (a single 4-byte request in flight), which capped the kernel
+      // at ~8% of achievable read bandwidth. Issuing all kPackedRows loads
+      // up front keeps them independent and coalesced (a fixed packed_k
+      // reads consecutive N columns across the warp) while the arithmetic
+      // per weight stays bit-identical.
+      int32_t staged_qwords[kPackedRows];
+      #pragma unroll
       for (int packed_k = 0; packed_k < kPackedRows; ++packed_k) {
         const int global_k = kb + packed_k * kValuesPerPackedWord;
-        const int32_t qword =
+        staged_qwords[packed_k] =
             qweight(expert, global_k / kValuesPerPackedWord, global_n);
+      }
+      #pragma unroll
+      for (int packed_k = 0; packed_k < kPackedRows; ++packed_k) {
+        const int32_t qword = staged_qwords[packed_k];
         uint4 packed_weight = make_uint4(0, 0, 0, 0);
         auto unpacked_weight = reinterpret_cast<__half*>(&packed_weight);
         #pragma unroll

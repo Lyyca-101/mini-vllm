@@ -62,7 +62,7 @@ def _extension_name() -> str:
         character if character.isalnum() else "_"
         for character in torch.__version__
     )
-    return f"cutlass_moe_grouped_w4a16_v3_fused_v1_{torch_tag}"
+    return f"cutlass_moe_grouped_w4a16_v4_fused_v1_{torch_tag}"
 
 
 def _get_module():
