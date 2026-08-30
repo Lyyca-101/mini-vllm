@@ -51,6 +51,11 @@ def parse_args(argv=None):
     )
     parser.add_argument("--max-model-len", type=int, default=64)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.5)
+    parser.add_argument(
+        "--quant-gemm-backend",
+        choices=("triton", "cutlass", "auto"),
+        default="cutlass",
+    )
     parser.add_argument("--logits-atol", type=float, default=1e-3)
     parser.add_argument("--logits-rtol", type=float, default=1e-4)
     parser.add_argument("--split-extend-tokens", type=int, default=3)
@@ -479,7 +484,7 @@ def main(argv=None):
             kv_cache_write_backend="triton",
             rms_norm_backend="cutlass",
             qk_norm_rope_backend="cutlass",
-            quant_gemm_backend="cutlass",
+            quant_gemm_backend=args.quant_gemm_backend,
         )
         runner = llm.model_runner
         graph_ids_before = {
