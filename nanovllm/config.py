@@ -21,7 +21,9 @@ class Config:
     kv_cache_write_backend: str = "triton"
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
-    quant_gemm_backend: str = "cutlass"
+    # None defers to the per-family default resolved by the model registry:
+    # "auto" for Qwen3-MoE, "cutlass" for every other model family.
+    quant_gemm_backend: str | None = None
     execution_policy: str = "single_forward"
     hf_config: AutoConfig | None = None
     eos: int = -1
@@ -48,10 +50,10 @@ class Config:
             raise ValueError(
                 "qk_norm_rope_backend must be \"torch\" or \"cutlass\""
             )
-        if self.quant_gemm_backend not in ("triton", "cutlass", "auto"):
+        if self.quant_gemm_backend not in ("triton", "cutlass", "auto", None):
             raise ValueError(
                 "quant_gemm_backend must be \"triton\", \"cutlass\", "
-                "or \"auto\""
+                "\"auto\", or None (per-family default)"
             )
         if self.execution_policy not in (
             "single_forward",

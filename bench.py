@@ -40,7 +40,7 @@ class BenchmarkConfig:
     kv_cache_write_backend: str = "triton"
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
-    quant_gemm_backend: str = "cutlass"
+    quant_gemm_backend: str | None = None
     execution_policy: str = "single_forward"
     scheduler_policy: str = "unified"
     prompt_source: str = "random"
@@ -910,7 +910,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--quant-gemm-backend",
         choices=("triton", "cutlass", "auto"),
-        default="cutlass",
+        default=None,
+        help="unset defers to the per-model default (auto for Qwen3-MoE)",
     )
     parser.add_argument(
         "--execution-policy",

@@ -17,6 +17,7 @@ from nanovllm.models.qwen3 import configure_qk_norm_rope_backend
 from nanovllm.models.registry import (
     QWEN3_MOE_MODEL_TYPE,
     load_runner_model,
+    resolve_quant_gemm_backend,
 )
 from nanovllm.layers.sampler import Sampler
 from nanovllm.layers.attention import (
@@ -336,7 +337,9 @@ class ModelRunner:
             )
         self.model = load_runner_model(config, hf_config)
         self.quant_gemm_backend_requested = config.quant_gemm_backend
-        self.quant_gemm_backend = config.quant_gemm_backend
+        self.quant_gemm_backend = resolve_quant_gemm_backend(
+            config.quant_gemm_backend, hf_config.model_type
+        )
         self.kv_cache_write_backend_requested = (
             config.kv_cache_write_backend
         )

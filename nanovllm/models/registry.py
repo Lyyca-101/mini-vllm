@@ -25,6 +25,23 @@ DENSE_MODEL_REGISTRY = {
 QWEN3_MOE_MODEL_TYPE = "qwen3_moe"
 
 
+def resolve_quant_gemm_backend(
+    requested: str | None,
+    model_type: str,
+) -> str:
+    """Map an unset quant GEMM request to the per-family default.
+
+    Qwen3-MoE defaults to the shape-aware "auto" policy (validated by the
+    A800 sweep in docs/kernel_notes/w4a16_auto_sweep.md); every other model
+    family keeps the CUTLASS default.
+    """
+    if requested is not None:
+        return requested
+    if model_type == QWEN3_MOE_MODEL_TYPE:
+        return "auto"
+    return "cutlass"
+
+
 def validate_runner_model_config(config: Config) -> None:
     """Validate model-family constraints before allocating GPU resources."""
     model_type = config.hf_config.model_type
@@ -59,7 +76,9 @@ def load_runner_model(
         validate_runner_model_config(config)
         _, model = load_qwen3_moe_resident_model(
             config.model,
-            Qwen3MoeCutlassBackend(config.quant_gemm_backend),
+            Qwen3MoeCutlassBackend(
+                resolve_quant_gemm_backend(config.quant_gemm_backend, model_type)
+            ),
             device,
         )
         return model
@@ -79,5 +98,6 @@ __all__ = [
     "DENSE_MODEL_REGISTRY",
     "QWEN3_MOE_MODEL_TYPE",
     "load_runner_model",
+    "resolve_quant_gemm_backend",
     "validate_runner_model_config",
 ]

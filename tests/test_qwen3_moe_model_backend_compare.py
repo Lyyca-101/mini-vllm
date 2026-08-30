@@ -77,9 +77,29 @@ class QuantGemmBackendConfigTest(unittest.TestCase):
     def test_config_rejects_unknown_quant_backend(self, _isdir):
         with self.assertRaisesRegex(
             ValueError,
-            'must be "triton", "cutlass", or "auto"',
+            'must be "triton", "cutlass", "auto", or None',
         ):
             Config("/model", quant_gemm_backend="unknown")
+
+    @patch("nanovllm.config.AutoConfig.from_pretrained")
+    @patch("nanovllm.config.os.path.isdir", return_value=True)
+    def test_config_accepts_unset_quant_backend(
+        self,
+        _isdir,
+        from_pretrained,
+    ):
+        from_pretrained.return_value = SimpleNamespace(
+            max_position_embeddings=4096
+        )
+
+        config = Config("/model")
+
+        self.assertIsNone(config.quant_gemm_backend)
+
+    def test_benchmark_cli_defaults_to_per_model_backend(self):
+        args = build_parser().parse_args([])
+
+        self.assertIsNone(args.quant_gemm_backend)
 
     @patch("nanovllm.config.AutoConfig.from_pretrained")
     @patch("nanovllm.config.os.path.isdir", return_value=True)

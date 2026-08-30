@@ -101,9 +101,15 @@ Gate 判定：8/8 case 三条 gate 全过（TTFT 比值 0.9557–1.0039，TPOT �
    与 Triton 的 decode 优势，无任何 shape 类吞吐回退。
 2. 阈值表 `AUTO_CUTLASS_MIN_M` 无需修改，因此按 handoff 规则不强制重跑
    语义/NLL gate。
-3. 建议将 Qwen3-MoE 的默认 dense backend 由 `cutlass` 改为 `auto`
-   （需用户批准，单独提交；改默认前用 `auto` 复跑
-   `run_qwen3_moe_cudagraph_smoke.py` 验证 graph 组合）。
+3. 默认 backend 切换（2026-08-30 已执行）：`Config.quant_gemm_backend`
+   默认改为 `None`（未指定），由 model registry 按模型族解析——qwen3_moe
+   解析为 `auto`，其余模型保持 `cutlass`，显式传参始终优先。切换前置
+   验证：`run_qwen3_moe_cudagraph_smoke.py --quant-gemm-backend auto`
+   12/12 case 通过（pure-decode graph replay 与 heterogeneous split 的
+   logits/Top-1/KV 误差均为 0），归档
+   `docs/qwen3_moe_cudagraph_auto_a800_20260830.json`；切换后 bench.py
+   不传旗标的端到端 sanity 确认 `quant_gemm_backend_effective=auto`
+   且 b4_p128 吞吐 20.42 tok/s 与本 sweep 的 auto 中位数一致。
 4. 下一步进入 P0.2：与官方 vLLM 0.8.4 `gptq_marlin` 的公平 A/B baseline。
 
 ## 8. 复现命令
