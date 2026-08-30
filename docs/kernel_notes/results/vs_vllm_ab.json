@@ -1,0 +1,1666 @@
+{
+  "benchmark_kind": "qwen3_moe_vs_upstream_vllm_ab",
+  "schema_version": 1,
+  "source_handoff": "docs/qwen3_moe_cutlass_handoff.md#P0.2",
+  "git_commit": "d3e3add8ca4c4b878ae005a786be143ae945d787",
+  "git_dirty": true,
+  "workload_common": {
+    "model": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+    "seed": 20260920,
+    "temperature": 0.01,
+    "gpu_memory_utilization": 0.5,
+    "enforce_eager": false,
+    "warmup": true,
+    "repeats": 3,
+    "sampling": "near-greedy, ignore_eos, fixed max_tokens",
+    "prompt_source": "fixed TEXT_PROMPTS cycled per request",
+    "side_order": "alternates by (repeat + case) parity",
+    "minivllm_python": "/root/miniconda3/bin/python",
+    "vllm_python": "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+    "vllm_quantization": "gptq_marlin",
+    "raw_dir": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw"
+  },
+  "cases": [
+    {
+      "case_id": "b1_p128_o64",
+      "batch": 1,
+      "prompt_len": 128,
+      "output_len": 64,
+      "derived_limits": {
+        "max_model_len": 256,
+        "max_num_batched_tokens": 512
+      },
+      "runs": [
+        {
+          "order_index": 0,
+          "repeat_index": 0,
+          "case_id": "b1_p128_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/minivllm_r0.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/minivllm_r0.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.34 GB\n[minivllm] b1_p128_o64: 12.62 out tok/s, ttft_p50=0.27563006430864334, load=27.4s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 38.15585235133767
+        },
+        {
+          "order_index": 1,
+          "repeat_index": 0,
+          "case_id": "b1_p128_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/vllm_r0.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/vllm_r0.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": " with config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=256, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 22:44:12 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7f97b81f2f90>\nINFO 08-30 22:44:13 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 22:44:13 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 22:44:13 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 22:44:13 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 22:44:13 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 22:44:13 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 22:44:23 [loader.py:458] Loading weights took 10.16 seconds\nINFO 08-30 22:44:23 [gpu_model_runner.py:1291] Model loading took 15.5541 GiB and 10.389164 seconds\nINFO 08-30 22:44:38 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 22:44:38 [backends.py:426] Dynamo bytecode transform time: 14.50 s\nINFO 08-30 22:44:39 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 22:44:50 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 22:44:50 [monitor.py:33] torch.compile takes 14.50 s in total\nINFO 08-30 22:44:51 [kv_cache_utils.py:634] GPU KV cache size: 251,440 tokens\nINFO 08-30 22:44:51 [kv_cache_utils.py:637] Maximum concurrency for 256 tokens per request: 982.19x\nINFO 08-30 22:45:17 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.89 GiB\nINFO 08-30 22:45:17 [core.py:163] init engine (profile, create kv cache, warmup model) took 53.52 seconds\nINFO 08-30 22:45:17 [core_client.py:435] Core engine process 0 ready.\n[vllm] b1_p128_o64: 93.24 out tok/s, ttft_p50=0.06332222372293472, load=70.5s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.86s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.86s/it]\n\n[rank0]:[W830 22:45:18.581054446 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 85.91560263559222
+        },
+        {
+          "order_index": 8,
+          "repeat_index": 1,
+          "case_id": "b1_p128_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/vllm_r1.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/vllm_r1.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": " with config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=256, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 22:52:11 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7f3903b2e270>\nINFO 08-30 22:52:12 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 22:52:12 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 22:52:12 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 22:52:12 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 22:52:12 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 22:52:12 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 22:52:22 [loader.py:458] Loading weights took 10.16 seconds\nINFO 08-30 22:52:22 [gpu_model_runner.py:1291] Model loading took 15.5541 GiB and 10.387433 seconds\nINFO 08-30 22:52:37 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 22:52:37 [backends.py:426] Dynamo bytecode transform time: 14.80 s\nINFO 08-30 22:52:38 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 22:52:50 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 22:52:50 [monitor.py:33] torch.compile takes 14.80 s in total\nINFO 08-30 22:52:50 [kv_cache_utils.py:634] GPU KV cache size: 251,440 tokens\nINFO 08-30 22:52:50 [kv_cache_utils.py:637] Maximum concurrency for 256 tokens per request: 982.19x\nINFO 08-30 22:53:16 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.89 GiB\nINFO 08-30 22:53:16 [core.py:163] init engine (profile, create kv cache, warmup model) took 54.23 seconds\nINFO 08-30 22:53:16 [core_client.py:435] Core engine process 0 ready.\n[vllm] b1_p128_o64: 91.94 out tok/s, ttft_p50=0.06395000964403152, load=71.3s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.85s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.86s/it]\n\n[rank0]:[W830 22:53:18.264793173 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 86.38909296691418
+        },
+        {
+          "order_index": 9,
+          "repeat_index": 1,
+          "case_id": "b1_p128_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/minivllm_r1.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/minivllm_r1.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.34 GB\n[minivllm] b1_p128_o64: 12.63 out tok/s, ttft_p50=0.2730803471058607, load=26.4s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 36.95908969826996
+        },
+        {
+          "order_index": 16,
+          "repeat_index": 2,
+          "case_id": "b1_p128_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/minivllm_r2.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/minivllm_r2.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.34 GB\n[minivllm] b1_p128_o64: 12.62 out tok/s, ttft_p50=0.27217175625264645, load=27.7s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 38.38546819984913
+        },
+        {
+          "order_index": 17,
+          "repeat_index": 2,
+          "case_id": "b1_p128_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/vllm_r2.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b1_p128_o64/vllm_r2.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": " with config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=256, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 23:01:21 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7fb29f5c4050>\nINFO 08-30 23:01:22 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 23:01:22 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 23:01:22 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 23:01:22 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 23:01:22 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 23:01:22 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 23:01:33 [loader.py:458] Loading weights took 10.44 seconds\nINFO 08-30 23:01:33 [gpu_model_runner.py:1291] Model loading took 15.5541 GiB and 10.680155 seconds\nINFO 08-30 23:01:47 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 23:01:47 [backends.py:426] Dynamo bytecode transform time: 14.67 s\nINFO 08-30 23:01:49 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 23:02:00 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 23:02:00 [monitor.py:33] torch.compile takes 14.67 s in total\nINFO 08-30 23:02:01 [kv_cache_utils.py:634] GPU KV cache size: 251,440 tokens\nINFO 08-30 23:02:01 [kv_cache_utils.py:637] Maximum concurrency for 256 tokens per request: 982.19x\nINFO 08-30 23:02:27 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.89 GiB\nINFO 08-30 23:02:27 [core.py:163] init engine (profile, create kv cache, warmup model) took 54.02 seconds\nINFO 08-30 23:02:27 [core_client.py:435] Core engine process 0 ready.\n[vllm] b1_p128_o64: 93.08 out tok/s, ttft_p50=0.06349441222846508, load=71.2s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.14s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.14s/it]\n\n[rank0]:[W830 23:02:28.699393298 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 86.36131566762924
+        }
+      ],
+      "summaries": {
+        "minivllm": {
+          "ok_runs": 3,
+          "failed_runs": 0,
+          "metrics": {
+            "load_s": {
+              "values_by_repeat": [
+                27.366452718153596,
+                26.378475081175566,
+                27.710210625082254
+              ],
+              "median": 27.366452718153596,
+              "min": 26.378475081175566,
+              "max": 27.710210625082254
+            },
+            "ttft_p50_s": {
+              "values_by_repeat": [
+                0.27563006430864334,
+                0.2730803471058607,
+                0.27217175625264645
+              ],
+              "median": 0.2730803471058607,
+              "min": 0.27217175625264645,
+              "max": 0.27563006430864334
+            },
+            "ttft_p90_s": {
+              "values_by_repeat": [
+                0.27563006430864334,
+                0.2730803471058607,
+                0.27217175625264645
+              ],
+              "median": 0.2730803471058607,
+              "min": 0.27217175625264645,
+              "max": 0.27563006430864334
+            },
+            "tpot_p50_s": {
+              "values_by_repeat": [
+                0.07615097286918807,
+                0.07613006586001979,
+                0.07617584855428763
+              ],
+              "median": 0.07615097286918807,
+              "min": 0.07613006586001979,
+              "max": 0.07617584855428763
+            },
+            "output_tokens_per_s": {
+              "values_by_repeat": [
+                12.615337627949566,
+                12.625012005840338,
+                12.620090697844622
+              ],
+              "median": 12.620090697844622,
+              "min": 12.615337627949566,
+              "max": 12.625012005840338
+            },
+            "torch_max_allocated_bytes": {
+              "values_by_repeat": [
+                41919965184,
+                41919965184,
+                41919965184
+              ],
+              "median": 41919965184,
+              "min": 41919965184,
+              "max": 41919965184
+            }
+          }
+        },
+        "vllm": {
+          "ok_runs": 3,
+          "failed_runs": 0,
+          "metrics": {
+            "load_s": {
+              "values_by_repeat": [
+                70.51277141273022,
+                71.26996913552284,
+                71.20318388938904
+              ],
+              "median": 71.20318388938904,
+              "min": 70.51277141273022,
+              "max": 71.26996913552284
+            },
+            "ttft_p50_s": {
+              "values_by_repeat": [
+                0.06332222372293472,
+                0.06395000964403152,
+                0.06349441222846508
+              ],
+              "median": 0.06349441222846508,
+              "min": 0.06332222372293472,
+              "max": 0.06395000964403152
+            },
+            "ttft_p90_s": {
+              "values_by_repeat": [
+                0.06332222372293472,
+                0.06395000964403152,
+                0.06349441222846508
+              ],
+              "median": 0.06349441222846508,
+              "min": 0.06332222372293472,
+              "max": 0.06395000964403152
+            },
+            "tpot_p50_s": {
+              "values_by_repeat": [
+                0.009889286661904955,
+                0.010033474969012397,
+                0.009905153501128394
+              ],
+              "median": 0.009905153501128394,
+              "min": 0.009889286661904955,
+              "max": 0.010033474969012397
+            },
+            "output_tokens_per_s": {
+              "values_by_repeat": [
+                93.23904245737525,
+                91.93691974745903,
+                93.08008493237747
+              ],
+              "median": 93.08008493237747,
+              "min": 91.93691974745903,
+              "max": 93.23904245737525
+            },
+            "torch_max_allocated_bytes": {
+              "values_by_repeat": [
+                0,
+                0,
+                0
+              ],
+              "median": 0,
+              "min": 0,
+              "max": 0
+            }
+          }
+        }
+      },
+      "comparison": {
+        "ratio_definition": "mini_over_vllm",
+        "lower_is_better": [
+          "load_s",
+          "ttft_p50_s",
+          "ttft_p90_s",
+          "tpot_p50_s",
+          "torch_max_allocated_bytes"
+        ],
+        "ratios": {
+          "load_s": 0.38434310410425127,
+          "ttft_p50_s": 4.300856367065266,
+          "ttft_p90_s": 4.300856367065266,
+          "tpot_p50_s": 7.6880154215190055,
+          "output_tokens_per_s": 0.13558314549254116,
+          "torch_max_allocated_bytes": null
+        }
+      },
+      "token_agreement": {
+        "repeat_count": 3,
+        "request_count": 3,
+        "matching_request_count": 3,
+        "per_repeat": [
+          {
+            "repeat_index": 0,
+            "request_count": 1,
+            "matching_request_count": 1
+          },
+          {
+            "repeat_index": 1,
+            "request_count": 1,
+            "matching_request_count": 1
+          },
+          {
+            "repeat_index": 2,
+            "request_count": 1,
+            "matching_request_count": 1
+          }
+        ]
+      },
+      "attribution": {
+        "minivllm": {
+          "model_forward_time_s": [
+            null,
+            null,
+            null
+          ],
+          "scheduler_time_s": [
+            null,
+            null,
+            null
+          ]
+        },
+        "vllm": {
+          "model_forward_time_s": [
+            null,
+            null,
+            null
+          ],
+          "scheduler_time_s": [
+            null,
+            null,
+            null
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "b4_p128_o64",
+      "batch": 4,
+      "prompt_len": 128,
+      "output_len": 64,
+      "derived_limits": {
+        "max_model_len": 256,
+        "max_num_batched_tokens": 512
+      },
+      "runs": [
+        {
+          "order_index": 2,
+          "repeat_index": 0,
+          "case_id": "b4_p128_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/vllm_r0.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/vllm_r0.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": " with config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=256, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 22:45:38 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7f62179a8290>\nINFO 08-30 22:45:38 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 22:45:38 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 22:45:38 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 22:45:38 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 22:45:38 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 22:45:38 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 22:45:49 [loader.py:458] Loading weights took 10.44 seconds\nINFO 08-30 22:45:49 [gpu_model_runner.py:1291] Model loading took 15.5541 GiB and 10.696288 seconds\nINFO 08-30 22:46:04 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 22:46:04 [backends.py:426] Dynamo bytecode transform time: 14.86 s\nINFO 08-30 22:46:05 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 22:46:17 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 22:46:17 [monitor.py:33] torch.compile takes 14.86 s in total\nINFO 08-30 22:46:17 [kv_cache_utils.py:634] GPU KV cache size: 251,424 tokens\nINFO 08-30 22:46:17 [kv_cache_utils.py:637] Maximum concurrency for 256 tokens per request: 982.12x\nINFO 08-30 22:46:43 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.88 GiB\nINFO 08-30 22:46:43 [core.py:163] init engine (profile, create kv cache, warmup model) took 54.00 seconds\nINFO 08-30 22:46:43 [core_client.py:435] Core engine process 0 ready.\n[vllm] b4_p128_o64: 227.83 out tok/s, ttft_p50=0.1241589579731226, load=71.3s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.14s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.14s/it]\n\n[rank0]:[W830 22:46:45.452131115 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 86.924470404163
+        },
+        {
+          "order_index": 3,
+          "repeat_index": 0,
+          "case_id": "b4_p128_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/minivllm_r0.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/minivllm_r0.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.33 GB\n[minivllm] b4_p128_o64: 46.36 out tok/s, ttft_p50=0.39536597672849894, load=27.6s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 38.830635257065296
+        },
+        {
+          "order_index": 10,
+          "repeat_index": 1,
+          "case_id": "b4_p128_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/minivllm_r1.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/minivllm_r1.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.33 GB\n[minivllm] b4_p128_o64: 46.24 out tok/s, ttft_p50=0.40242043882608414, load=28.2s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 39.50133436918259
+        },
+        {
+          "order_index": 11,
+          "repeat_index": 1,
+          "case_id": "b4_p128_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/vllm_r1.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/vllm_r1.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "with config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=256, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 22:54:54 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7fe976ac4170>\nINFO 08-30 22:54:54 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 22:54:54 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 22:54:54 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 22:54:54 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 22:54:54 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 22:54:55 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 22:55:05 [loader.py:458] Loading weights took 10.52 seconds\nINFO 08-30 22:55:05 [gpu_model_runner.py:1291] Model loading took 15.5541 GiB and 10.744151 seconds\nINFO 08-30 22:55:20 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 22:55:20 [backends.py:426] Dynamo bytecode transform time: 14.51 s\nINFO 08-30 22:55:21 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 22:55:32 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 22:55:33 [monitor.py:33] torch.compile takes 14.51 s in total\nINFO 08-30 22:55:33 [kv_cache_utils.py:634] GPU KV cache size: 251,424 tokens\nINFO 08-30 22:55:33 [kv_cache_utils.py:637] Maximum concurrency for 256 tokens per request: 982.12x\nINFO 08-30 22:55:59 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.88 GiB\nINFO 08-30 22:55:59 [core.py:163] init engine (profile, create kv cache, warmup model) took 53.89 seconds\nINFO 08-30 22:55:59 [core_client.py:435] Core engine process 0 ready.\n[vllm] b4_p128_o64: 224.61 out tok/s, ttft_p50=0.15737723000347614, load=71.1s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.22s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.22s/it]\n\n[rank0]:[W830 22:56:01.612568416 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 86.94549968838692
+        },
+        {
+          "order_index": 18,
+          "repeat_index": 2,
+          "case_id": "b4_p128_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/vllm_r2.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/vllm_r2.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "with config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=256, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 23:02:48 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7fc3db159850>\nINFO 08-30 23:02:49 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 23:02:49 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 23:02:49 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 23:02:49 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 23:02:49 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 23:02:49 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 23:02:59 [loader.py:458] Loading weights took 10.27 seconds\nINFO 08-30 23:02:59 [gpu_model_runner.py:1291] Model loading took 15.5541 GiB and 10.488623 seconds\nINFO 08-30 23:03:14 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 23:03:14 [backends.py:426] Dynamo bytecode transform time: 14.66 s\nINFO 08-30 23:03:15 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 23:03:26 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 23:03:26 [monitor.py:33] torch.compile takes 14.66 s in total\nINFO 08-30 23:03:27 [kv_cache_utils.py:634] GPU KV cache size: 251,424 tokens\nINFO 08-30 23:03:27 [kv_cache_utils.py:637] Maximum concurrency for 256 tokens per request: 982.12x\nINFO 08-30 23:03:52 [gpu_model_runner.py:1626] Graph capturing finished in 25 secs, took 0.88 GiB\nINFO 08-30 23:03:52 [core.py:163] init engine (profile, create kv cache, warmup model) took 52.96 seconds\nINFO 08-30 23:03:52 [core_client.py:435] Core engine process 0 ready.\n[vllm] b4_p128_o64: 228.80 out tok/s, ttft_p50=0.15679851733148098, load=70.1s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.95s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.95s/it]\n\n[rank0]:[W830 23:03:54.489895635 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 85.72980440966785
+        },
+        {
+          "order_index": 19,
+          "repeat_index": 2,
+          "case_id": "b4_p128_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/minivllm_r2.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p128_o64/minivllm_r2.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.33 GB\n[minivllm] b4_p128_o64: 46.43 out tok/s, ttft_p50=0.3957782508805394, load=27.9s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 39.254276894032955
+        }
+      ],
+      "summaries": {
+        "minivllm": {
+          "ok_runs": 3,
+          "failed_runs": 0,
+          "metrics": {
+            "load_s": {
+              "values_by_repeat": [
+                27.57534223794937,
+                28.163365187123418,
+                27.94986893609166
+              ],
+              "median": 27.94986893609166,
+              "min": 27.57534223794937,
+              "max": 28.163365187123418
+            },
+            "ttft_p50_s": {
+              "values_by_repeat": [
+                0.39536597672849894,
+                0.40242043882608414,
+                0.3957782508805394
+              ],
+              "median": 0.3957782508805394,
+              "min": 0.39536597672849894,
+              "max": 0.40242043882608414
+            },
+            "ttft_p90_s": {
+              "values_by_repeat": [
+                0.395373972132802,
+                0.40243382938206196,
+                0.39578654058277607
+              ],
+              "median": 0.39578654058277607,
+              "min": 0.395373972132802,
+              "max": 0.40243382938206196
+            },
+            "tpot_p50_s": {
+              "values_by_repeat": [
+                0.08136967353759304,
+                0.08148429152511415,
+                0.08122656039065784
+              ],
+              "median": 0.08136967353759304,
+              "min": 0.08122656039065784,
+              "max": 0.08148429152511415
+            },
+            "output_tokens_per_s": {
+              "values_by_repeat": [
+                46.362572029374086,
+                46.24279325006518,
+                46.43489491674041
+              ],
+              "median": 46.362572029374086,
+              "min": 46.24279325006518,
+              "max": 46.43489491674041
+            },
+            "torch_max_allocated_bytes": {
+              "values_by_repeat": [
+                41970882048,
+                41970882048,
+                41970882048
+              ],
+              "median": 41970882048,
+              "min": 41970882048,
+              "max": 41970882048
+            }
+          }
+        },
+        "vllm": {
+          "ok_runs": 3,
+          "failed_runs": 0,
+          "metrics": {
+            "load_s": {
+              "values_by_repeat": [
+                71.28569749742746,
+                71.07368536666036,
+                70.07165372744203
+              ],
+              "median": 71.07368536666036,
+              "min": 70.07165372744203,
+              "max": 71.28569749742746
+            },
+            "ttft_p50_s": {
+              "values_by_repeat": [
+                0.1241589579731226,
+                0.15737723000347614,
+                0.15679851733148098
+              ],
+              "median": 0.15679851733148098,
+              "min": 0.1241589579731226,
+              "max": 0.15737723000347614
+            },
+            "ttft_p90_s": {
+              "values_by_repeat": [
+                0.16481566429138184,
+                0.1575554497539997,
+                0.15697453916072845
+              ],
+              "median": 0.1575554497539997,
+              "min": 0.15697453916072845,
+              "max": 0.16481566429138184
+            },
+            "tpot_p50_s": {
+              "values_by_repeat": [
+                0.015753306818032074,
+                0.015585734228056574,
+                0.015263675445956843
+              ],
+              "median": 0.015585734228056574,
+              "min": 0.015263675445956843,
+              "max": 0.015753306818032074
+            },
+            "output_tokens_per_s": {
+              "values_by_repeat": [
+                227.82890772116838,
+                224.61170784237225,
+                228.80486741712437
+              ],
+              "median": 227.82890772116838,
+              "min": 224.61170784237225,
+              "max": 228.80486741712437
+            },
+            "torch_max_allocated_bytes": {
+              "values_by_repeat": [
+                0,
+                0,
+                0
+              ],
+              "median": 0,
+              "min": 0,
+              "max": 0
+            }
+          }
+        }
+      },
+      "comparison": {
+        "ratio_definition": "mini_over_vllm",
+        "lower_is_better": [
+          "load_s",
+          "ttft_p50_s",
+          "ttft_p90_s",
+          "tpot_p50_s",
+          "torch_max_allocated_bytes"
+        ],
+        "ratios": {
+          "load_s": 0.3932520002572224,
+          "ttft_p50_s": 2.5241198553162443,
+          "ttft_p90_s": 2.512046020627913,
+          "tpot_p50_s": 5.220778973063449,
+          "output_tokens_per_s": 0.2034973195153776,
+          "torch_max_allocated_bytes": null
+        }
+      },
+      "token_agreement": {
+        "repeat_count": 3,
+        "request_count": 12,
+        "matching_request_count": 9,
+        "per_repeat": [
+          {
+            "repeat_index": 0,
+            "request_count": 4,
+            "matching_request_count": 3
+          },
+          {
+            "repeat_index": 1,
+            "request_count": 4,
+            "matching_request_count": 3
+          },
+          {
+            "repeat_index": 2,
+            "request_count": 4,
+            "matching_request_count": 3
+          }
+        ]
+      },
+      "attribution": {
+        "minivllm": {
+          "model_forward_time_s": [
+            null,
+            null,
+            null
+          ],
+          "scheduler_time_s": [
+            null,
+            null,
+            null
+          ]
+        },
+        "vllm": {
+          "model_forward_time_s": [
+            null,
+            null,
+            null
+          ],
+          "scheduler_time_s": [
+            null,
+            null,
+            null
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "b16_p512_o64",
+      "batch": 16,
+      "prompt_len": 512,
+      "output_len": 64,
+      "derived_limits": {
+        "max_model_len": 640,
+        "max_num_batched_tokens": 8192
+      },
+      "runs": [
+        {
+          "order_index": 4,
+          "repeat_index": 0,
+          "case_id": "b16_p512_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/minivllm_r0.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/minivllm_r0.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.35 GB\n[minivllm] b16_p512_o64: 129.67 out tok/s, ttft_p50=2.7904140055179596, load=32.8s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 46.52961358241737
+        },
+        {
+          "order_index": 5,
+          "repeat_index": 0,
+          "case_id": "b16_p512_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/vllm_r0.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/vllm_r0.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "with config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=640, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 22:48:30 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7f5dba54d100>\nINFO 08-30 22:48:31 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 22:48:31 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 22:48:31 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 22:48:31 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 22:48:31 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 22:48:31 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 22:48:41 [loader.py:458] Loading weights took 10.41 seconds\nINFO 08-30 22:48:41 [gpu_model_runner.py:1291] Model loading took 15.6430 GiB and 10.637945 seconds\nINFO 08-30 22:48:56 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 22:48:56 [backends.py:426] Dynamo bytecode transform time: 14.58 s\nINFO 08-30 22:48:57 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 22:49:09 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 22:49:09 [monitor.py:33] torch.compile takes 14.58 s in total\nINFO 08-30 22:49:10 [kv_cache_utils.py:634] GPU KV cache size: 245,728 tokens\nINFO 08-30 22:49:10 [kv_cache_utils.py:637] Maximum concurrency for 640 tokens per request: 383.95x\nINFO 08-30 22:49:36 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.88 GiB\nINFO 08-30 22:49:36 [core.py:163] init engine (profile, create kv cache, warmup model) took 54.79 seconds\nINFO 08-30 22:49:36 [core_client.py:435] Core engine process 0 ready.\n[vllm] b16_p512_o64: 408.20 out tok/s, ttft_p50=0.9772037267684937, load=71.9s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.11s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.11s/it]\n\n[rank0]:[W830 22:49:40.008559480 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 89.21643513254821
+        },
+        {
+          "order_index": 12,
+          "repeat_index": 1,
+          "case_id": "b16_p512_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/vllm_r1.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/vllm_r1.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "with config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=640, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 22:56:21 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7f2dd97201a0>\nINFO 08-30 22:56:21 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 22:56:21 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 22:56:21 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 22:56:21 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 22:56:21 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 22:56:21 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 22:56:32 [loader.py:458] Loading weights took 10.27 seconds\nINFO 08-30 22:56:32 [gpu_model_runner.py:1291] Model loading took 15.6430 GiB and 10.495026 seconds\nINFO 08-30 22:56:47 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 22:56:47 [backends.py:426] Dynamo bytecode transform time: 14.69 s\nINFO 08-30 22:56:48 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 22:56:59 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 22:56:59 [monitor.py:33] torch.compile takes 14.69 s in total\nINFO 08-30 22:57:00 [kv_cache_utils.py:634] GPU KV cache size: 245,728 tokens\nINFO 08-30 22:57:00 [kv_cache_utils.py:637] Maximum concurrency for 640 tokens per request: 383.95x\nINFO 08-30 22:57:26 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.88 GiB\nINFO 08-30 22:57:26 [core.py:163] init engine (profile, create kv cache, warmup model) took 54.01 seconds\nINFO 08-30 22:57:26 [core_client.py:435] Core engine process 0 ready.\n[vllm] b16_p512_o64: 554.75 out tok/s, ttft_p50=0.3030633805319667, load=71.0s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.96s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.96s/it]\n\n[rank0]:[W830 22:57:29.010448113 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 87.35940518416464
+        },
+        {
+          "order_index": 13,
+          "repeat_index": 1,
+          "case_id": "b16_p512_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/minivllm_r1.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/minivllm_r1.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.35 GB\n[minivllm] b16_p512_o64: 129.90 out tok/s, ttft_p50=2.7820335971191525, load=30.4s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 43.99273264594376
+        },
+        {
+          "order_index": 20,
+          "repeat_index": 2,
+          "case_id": "b16_p512_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/minivllm_r2.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/minivllm_r2.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.35 GB\n[minivllm] b16_p512_o64: 130.02 out tok/s, ttft_p50=2.772334116511047, load=30.9s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 44.56177698634565
+        },
+        {
+          "order_index": 21,
+          "repeat_index": 2,
+          "case_id": "b16_p512_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/vllm_r2.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b16_p512_o64/vllm_r2.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "with config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=640, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 23:05:37 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7fe6b09915b0>\nINFO 08-30 23:05:38 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 23:05:38 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 23:05:38 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 23:05:38 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 23:05:38 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 23:05:38 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 23:05:48 [loader.py:458] Loading weights took 10.41 seconds\nINFO 08-30 23:05:49 [gpu_model_runner.py:1291] Model loading took 15.6430 GiB and 10.642601 seconds\nINFO 08-30 23:06:03 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 23:06:03 [backends.py:426] Dynamo bytecode transform time: 14.55 s\nINFO 08-30 23:06:04 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 23:06:16 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 23:06:16 [monitor.py:33] torch.compile takes 14.55 s in total\nINFO 08-30 23:06:17 [kv_cache_utils.py:634] GPU KV cache size: 245,728 tokens\nINFO 08-30 23:06:17 [kv_cache_utils.py:637] Maximum concurrency for 640 tokens per request: 383.95x\nINFO 08-30 23:06:43 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.88 GiB\nINFO 08-30 23:06:43 [core.py:163] init engine (profile, create kv cache, warmup model) took 54.73 seconds\nINFO 08-30 23:06:43 [core_client.py:435] Core engine process 0 ready.\n[vllm] b16_p512_o64: 558.52 out tok/s, ttft_p50=0.3031258573755622, load=71.9s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.11s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.11s/it]\n\n[rank0]:[W830 23:06:46.416108296 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 88.14746975339949
+        }
+      ],
+      "summaries": {
+        "minivllm": {
+          "ok_runs": 3,
+          "failed_runs": 0,
+          "metrics": {
+            "load_s": {
+              "values_by_repeat": [
+                32.77093628048897,
+                30.360339790582657,
+                30.910275887697935
+              ],
+              "median": 30.910275887697935,
+              "min": 30.360339790582657,
+              "max": 32.77093628048897
+            },
+            "ttft_p50_s": {
+              "values_by_repeat": [
+                2.7904140055179596,
+                2.7820335971191525,
+                2.772334116511047
+              ],
+              "median": 2.7820335971191525,
+              "min": 2.772334116511047,
+              "max": 2.7904140055179596
+            },
+            "ttft_p90_s": {
+              "values_by_repeat": [
+                2.7904664780944586,
+                2.7820615377277136,
+                2.7723637633025646
+              ],
+              "median": 2.7820615377277136,
+              "min": 2.7723637633025646,
+              "max": 2.7904664780944586
+            },
+            "tpot_p50_s": {
+              "values_by_repeat": [
+                0.08104978285966412,
+                0.08096895044639943,
+                0.081006090733267
+              ],
+              "median": 0.081006090733267,
+              "min": 0.08096895044639943,
+              "max": 0.08104978285966412
+            },
+            "output_tokens_per_s": {
+              "values_by_repeat": [
+                129.67482057639734,
+                129.89707254511296,
+                130.01826033717037
+              ],
+              "median": 129.89707254511296,
+              "min": 129.67482057639734,
+              "max": 130.01826033717037
+            },
+            "torch_max_allocated_bytes": {
+              "values_by_repeat": [
+                42040585728,
+                42040585728,
+                42040585728
+              ],
+              "median": 42040585728,
+              "min": 42040585728,
+              "max": 42040585728
+            }
+          }
+        },
+        "vllm": {
+          "ok_runs": 3,
+          "failed_runs": 0,
+          "metrics": {
+            "load_s": {
+              "values_by_repeat": [
+                71.85859500616789,
+                71.0120042283088,
+                71.86751539818943
+              ],
+              "median": 71.85859500616789,
+              "min": 71.0120042283088,
+              "max": 71.86751539818943
+            },
+            "ttft_p50_s": {
+              "values_by_repeat": [
+                0.9772037267684937,
+                0.3030633805319667,
+                0.3031258573755622
+              ],
+              "median": 0.3031258573755622,
+              "min": 0.3030633805319667,
+              "max": 0.9772037267684937
+            },
+            "ttft_p90_s": {
+              "values_by_repeat": [
+                0.9779617860913277,
+                0.3042291421443224,
+                0.30386749655008316
+              ],
+              "median": 0.3042291421443224,
+              "min": 0.30386749655008316,
+              "max": 0.9779617860913277
+            },
+            "tpot_p50_s": {
+              "values_by_repeat": [
+                0.02428694906097556,
+                0.024461219294203654,
+                0.024270206675051698
+              ],
+              "median": 0.02428694906097556,
+              "min": 0.024270206675051698,
+              "max": 0.024461219294203654
+            },
+            "output_tokens_per_s": {
+              "values_by_repeat": [
+                408.19872967299955,
+                554.7516615973598,
+                558.5203639811542
+              ],
+              "median": 554.7516615973598,
+              "min": 408.19872967299955,
+              "max": 558.5203639811542
+            },
+            "torch_max_allocated_bytes": {
+              "values_by_repeat": [
+                0,
+                0,
+                0
+              ],
+              "median": 0,
+              "min": 0,
+              "max": 0
+            }
+          }
+        }
+      },
+      "comparison": {
+        "ratio_definition": "mini_over_vllm",
+        "lower_is_better": [
+          "load_s",
+          "ttft_p50_s",
+          "ttft_p90_s",
+          "tpot_p50_s",
+          "torch_max_allocated_bytes"
+        ],
+        "ratios": {
+          "load_s": 0.4301541922026835,
+          "ttft_p50_s": 9.177816835573719,
+          "ttft_p90_s": 9.14462539031826,
+          "tpot_p50_s": 3.3353753297662307,
+          "output_tokens_per_s": 0.23415355290885564,
+          "torch_max_allocated_bytes": null
+        }
+      },
+      "token_agreement": {
+        "repeat_count": 3,
+        "request_count": 48,
+        "matching_request_count": 48,
+        "per_repeat": [
+          {
+            "repeat_index": 0,
+            "request_count": 16,
+            "matching_request_count": 16
+          },
+          {
+            "repeat_index": 1,
+            "request_count": 16,
+            "matching_request_count": 16
+          },
+          {
+            "repeat_index": 2,
+            "request_count": 16,
+            "matching_request_count": 16
+          }
+        ]
+      },
+      "attribution": {
+        "minivllm": {
+          "model_forward_time_s": [
+            null,
+            null,
+            null
+          ],
+          "scheduler_time_s": [
+            null,
+            null,
+            null
+          ]
+        },
+        "vllm": {
+          "model_forward_time_s": [
+            null,
+            null,
+            null
+          ],
+          "scheduler_time_s": [
+            null,
+            null,
+            null
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "b4_p2048_o64",
+      "batch": 4,
+      "prompt_len": 2048,
+      "output_len": 64,
+      "derived_limits": {
+        "max_model_len": 2176,
+        "max_num_batched_tokens": 8192
+      },
+      "runs": [
+        {
+          "order_index": 6,
+          "repeat_index": 0,
+          "case_id": "b4_p2048_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/vllm_r0.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/vllm_r0.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "h config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=2176, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 22:49:59 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7f0f17613560>\nINFO 08-30 22:50:00 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 22:50:00 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 22:50:00 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 22:50:00 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 22:50:00 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 22:50:00 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 22:50:11 [loader.py:458] Loading weights took 10.73 seconds\nINFO 08-30 22:50:11 [gpu_model_runner.py:1291] Model loading took 15.6430 GiB and 10.953557 seconds\nINFO 08-30 22:50:26 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 22:50:26 [backends.py:426] Dynamo bytecode transform time: 14.79 s\nINFO 08-30 22:50:27 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 22:50:38 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 22:50:38 [monitor.py:33] torch.compile takes 14.79 s in total\nINFO 08-30 22:50:39 [kv_cache_utils.py:634] GPU KV cache size: 245,728 tokens\nINFO 08-30 22:50:39 [kv_cache_utils.py:637] Maximum concurrency for 2,176 tokens per request: 112.93x\nINFO 08-30 22:51:05 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.88 GiB\nINFO 08-30 22:51:05 [core.py:163] init engine (profile, create kv cache, warmup model) took 54.52 seconds\nINFO 08-30 22:51:05 [core_client.py:435] Core engine process 0 ready.\n[vllm] b4_p2048_o64: 140.82 out tok/s, ttft_p50=0.8315110104158521, load=72.0s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.41s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.41s/it]\n\n[rank0]:[W830 22:51:08.329559626 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 88.28127352707088
+        },
+        {
+          "order_index": 7,
+          "repeat_index": 0,
+          "case_id": "b4_p2048_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/minivllm_r0.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/minivllm_r0.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.34 GB\n[minivllm] b4_p2048_o64: 32.62 out tok/s, ttft_p50=2.8168375715613365, load=29.9s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 43.51563178002834
+        },
+        {
+          "order_index": 14,
+          "repeat_index": 1,
+          "case_id": "b4_p2048_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/minivllm_r1.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/minivllm_r1.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.34 GB\n[minivllm] b4_p2048_o64: 32.56 out tok/s, ttft_p50=2.8275579968467355, load=29.7s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 43.212710013613105
+        },
+        {
+          "order_index": 15,
+          "repeat_index": 1,
+          "case_id": "b4_p2048_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/vllm_r1.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/vllm_r1.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "h config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=2176, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 22:59:15 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7f44778930e0>\nINFO 08-30 22:59:16 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 22:59:16 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 22:59:16 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 22:59:16 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 22:59:16 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 22:59:16 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 22:59:26 [loader.py:458] Loading weights took 10.26 seconds\nINFO 08-30 22:59:26 [gpu_model_runner.py:1291] Model loading took 15.6430 GiB and 10.484964 seconds\nINFO 08-30 22:59:41 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 22:59:41 [backends.py:426] Dynamo bytecode transform time: 14.51 s\nINFO 08-30 22:59:42 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 22:59:54 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 22:59:54 [monitor.py:33] torch.compile takes 14.51 s in total\nINFO 08-30 22:59:55 [kv_cache_utils.py:634] GPU KV cache size: 245,728 tokens\nINFO 08-30 22:59:55 [kv_cache_utils.py:637] Maximum concurrency for 2,176 tokens per request: 112.93x\nINFO 08-30 23:00:21 [gpu_model_runner.py:1626] Graph capturing finished in 26 secs, took 0.88 GiB\nINFO 08-30 23:00:21 [core.py:163] init engine (profile, create kv cache, warmup model) took 54.54 seconds\nINFO 08-30 23:00:21 [core_client.py:435] Core engine process 0 ready.\n[vllm] b4_p2048_o64: 141.45 out tok/s, ttft_p50=0.8272973354905844, load=71.5s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.96s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:09<00:00,  9.96s/it]\n\n[rank0]:[W830 23:00:24.969780996 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 87.73380315303802
+        },
+        {
+          "order_index": 22,
+          "repeat_index": 2,
+          "case_id": "b4_p2048_o64",
+          "side": "vllm",
+          "command": [
+            "/root/autodl-tmp/venvs/qwen-vllm/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "vllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/vllm_r2.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5",
+            "--quantization",
+            "gptq_marlin"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/vllm_r2.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "h config: model='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', speculative_config=None, tokenizer='/opt/models/Qwen3-30B-A3B-GPTQ-Int4', skip_tokenizer_init=False, tokenizer_mode=auto, revision=None, override_neuron_config=None, tokenizer_revision=None, trust_remote_code=False, dtype=torch.float16, max_seq_len=2176, download_dir=None, load_format=LoadFormat.AUTO, tensor_parallel_size=1, pipeline_parallel_size=1, disable_custom_all_reduce=False, quantization=gptq_marlin, enforce_eager=False, kv_cache_dtype=auto,  device_config=cuda, decoding_config=DecodingConfig(guided_decoding_backend='auto', reasoning_backend=None), observability_config=ObservabilityConfig(show_hidden_metrics=False, otlp_traces_endpoint=None, collect_model_forward_time=False, collect_model_execute_time=False), seed=20260920, served_model_name=/opt/models/Qwen3-30B-A3B-GPTQ-Int4, num_scheduler_steps=1, multi_step_stream_outputs=True, enable_prefix_caching=True, chunked_prefill_enabled=True, use_async_output_proc=True, disable_mm_preprocessor_cache=False, mm_processor_kwargs=None, pooler_config=None, compilation_config={\"level\":3,\"custom_ops\":[\"none\"],\"splitting_ops\":[\"vllm.unified_attention\",\"vllm.unified_attention_with_output\"],\"use_inductor\":true,\"compile_sizes\":[],\"use_cudagraph\":true,\"cudagraph_num_of_warmups\":1,\"cudagraph_capture_sizes\":[512,504,496,488,480,472,464,456,448,440,432,424,416,408,400,392,384,376,368,360,352,344,336,328,320,312,304,296,288,280,272,264,256,248,240,232,224,216,208,200,192,184,176,168,160,152,144,136,128,120,112,104,96,88,80,72,64,56,48,40,32,24,16,8,4,2,1],\"max_capture_size\":512}\nWARNING 08-30 23:07:06 [utils.py:2444] Methods determine_num_available_blocks,device_config,get_cache_block_size_bytes,initialize_cache not implemented in <vllm.v1.worker.gpu_worker.Worker object at 0x7f733e939820>\nINFO 08-30 23:07:06 [parallel_state.py:959] rank 0 in world size 1 is assigned as DP rank 0, PP rank 0, TP rank 0\nINFO 08-30 23:07:06 [cuda.py:221] Using Flash Attention backend on V1 engine.\nINFO 08-30 23:07:06 [gpu_model_runner.py:1276] Starting to load model /opt/models/Qwen3-30B-A3B-GPTQ-Int4...\nWARNING 08-30 23:07:06 [utils.py:165] The model class Qwen3MoeForCausalLM has not defined `packed_modules_mapping`, this may lead to incorrect mapping of quantized or ignored modules\nINFO 08-30 23:07:06 [gptq_marlin.py:235] Using MarlinLinearKernel for GPTQMarlinLinearMethod\nWARNING 08-30 23:07:07 [topk_topp_sampler.py:69] FlashInfer is not available. Falling back to the PyTorch-native implementation of top-p & top-k sampling. For the best performance, please install FlashInfer.\nINFO 08-30 23:07:17 [loader.py:458] Loading weights took 10.61 seconds\nINFO 08-30 23:07:17 [gpu_model_runner.py:1291] Model loading took 15.6430 GiB and 10.839120 seconds\nINFO 08-30 23:07:32 [backends.py:416] Using cache directory: /root/.cache/vllm/torch_compile_cache/9d48ee9855/rank_0_0 for vLLM's torch.compile\nINFO 08-30 23:07:32 [backends.py:426] Dynamo bytecode transform time: 14.43 s\nINFO 08-30 23:07:33 [backends.py:115] Directly load the compiled graph for shape None from the cache\nWARNING 08-30 23:07:44 [fused_moe.py:670] Using default MoE config. Performance might be sub-optimal! Config file not found at /root/autodl-tmp/venvs/qwen-vllm/lib/python3.12/site-packages/vllm/model_executor/layers/fused_moe/configs/E=128,N=768,device_name=NVIDIA_A800_80GB_PCIe,dtype=int4_w4a16.json\nINFO 08-30 23:07:45 [monitor.py:33] torch.compile takes 14.43 s in total\nINFO 08-30 23:07:46 [kv_cache_utils.py:634] GPU KV cache size: 245,728 tokens\nINFO 08-30 23:07:46 [kv_cache_utils.py:637] Maximum concurrency for 2,176 tokens per request: 112.93x\nINFO 08-30 23:08:11 [gpu_model_runner.py:1626] Graph capturing finished in 25 secs, took 0.88 GiB\nINFO 08-30 23:08:11 [core.py:163] init engine (profile, create kv cache, warmup model) took 53.23 seconds\nINFO 08-30 23:08:11 [core_client.py:435] Core engine process 0 ready.\n[vllm] b4_p2048_o64: 141.61 out tok/s, ttft_p50=0.8279419457539916, load=70.7s\n",
+          "stderr_tail": "\nLoading safetensors checkpoint shards:   0% Completed | 0/1 [00:00<?, ?it/s]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.30s/it]\n\nLoading safetensors checkpoint shards: 100% Completed | 1/1 [00:10<00:00, 10.30s/it]\n\n[rank0]:[W830 23:08:13.738257408 ProcessGroupNCCL.cpp:1496] Warning: WARNING: destroy_process_group() was not called before program exit, which can leak resources. For more info, please see https://pytorch.org/docs/stable/distributed.html#shutdown (function operator())\n",
+          "wall_time_s": 87.3154965993017
+        },
+        {
+          "order_index": 23,
+          "repeat_index": 2,
+          "case_id": "b4_p2048_o64",
+          "side": "minivllm",
+          "command": [
+            "/root/miniconda3/bin/python",
+            "-B",
+            "/root/mini-vllm/scripts/run_ab_side.py",
+            "--side",
+            "minivllm",
+            "--model",
+            "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+            "--workload",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/workload.json",
+            "--out",
+            "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/minivllm_r2.json",
+            "--seed",
+            "20260920",
+            "--temperature",
+            "0.01",
+            "--gpu-memory-utilization",
+            "0.5"
+          ],
+          "out_path": "/root/mini-vllm/docs/kernel_notes/results/vs_vllm_ab_raw/b4_p2048_o64/minivllm_r2.json",
+          "returncode": 0,
+          "ok": true,
+          "validation_error": null,
+          "stdout_tail": "weight cost: 16.34 GB\n[minivllm] b4_p2048_o64: 32.70 out tok/s, ttft_p50=2.7970071649178863, load=29.7s\n",
+          "stderr_tail": "[transformers] `torch_dtype` is deprecated! Use `dtype` instead!\n",
+          "wall_time_s": 43.4038205537945
+        }
+      ],
+      "summaries": {
+        "minivllm": {
+          "ok_runs": 3,
+          "failed_runs": 0,
+          "metrics": {
+            "load_s": {
+              "values_by_repeat": [
+                29.856071839109063,
+                29.70064608938992,
+                29.725008711218834
+              ],
+              "median": 29.725008711218834,
+              "min": 29.70064608938992,
+              "max": 29.856071839109063
+            },
+            "ttft_p50_s": {
+              "values_by_repeat": [
+                2.8168375715613365,
+                2.8275579968467355,
+                2.7970071649178863
+              ],
+              "median": 2.8168375715613365,
+              "min": 2.7970071649178863,
+              "max": 2.8275579968467355
+            },
+            "ttft_p90_s": {
+              "values_by_repeat": [
+                2.816856399178505,
+                2.827583398669958,
+                2.797025304287672
+              ],
+              "median": 2.816856399178505,
+              "min": 2.797025304287672,
+              "max": 2.827583398669958
+            },
+            "tpot_p50_s": {
+              "values_by_repeat": [
+                0.07986616216126889,
+                0.07990663880038829,
+                0.07988542197124353
+              ],
+              "median": 0.07988542197124353,
+              "min": 0.07986616216126889,
+              "max": 0.07990663880038829
+            },
+            "output_tokens_per_s": {
+              "values_by_repeat": [
+                32.61784674791084,
+                32.56273664586061,
+                32.69539644256515
+              ],
+              "median": 32.61784674791084,
+              "min": 32.56273664586061,
+              "max": 32.69539644256515
+            },
+            "torch_max_allocated_bytes": {
+              "values_by_repeat": [
+                42267028992,
+                42267028992,
+                42267028992
+              ],
+              "median": 42267028992,
+              "min": 42267028992,
+              "max": 42267028992
+            }
+          }
+        },
+        "vllm": {
+          "ok_runs": 3,
+          "failed_runs": 0,
+          "metrics": {
+            "load_s": {
+              "values_by_repeat": [
+                71.97111444361508,
+                71.50571176968515,
+                70.69256281293929
+              ],
+              "median": 71.50571176968515,
+              "min": 70.69256281293929,
+              "max": 71.97111444361508
+            },
+            "ttft_p50_s": {
+              "values_by_repeat": [
+                0.8315110104158521,
+                0.8272973354905844,
+                0.8279419457539916
+              ],
+              "median": 0.8279419457539916,
+              "min": 0.8272973354905844,
+              "max": 0.8315110104158521
+            },
+            "ttft_p90_s": {
+              "values_by_repeat": [
+                0.8317563775926828,
+                0.8275696039199829,
+                0.8281924873590469
+              ],
+              "median": 0.8281924873590469,
+              "min": 0.8275696039199829,
+              "max": 0.8317563775926828
+            },
+            "tpot_p50_s": {
+              "values_by_repeat": [
+                0.015647592836074413,
+                0.015585775989743453,
+                0.01554311400959416
+              ],
+              "median": 0.015585775989743453,
+              "min": 0.01554311400959416,
+              "max": 0.015647592836074413
+            },
+            "output_tokens_per_s": {
+              "values_by_repeat": [
+                140.82351989057864,
+                141.45209306765597,
+                141.61361040721155
+              ],
+              "median": 141.45209306765597,
+              "min": 140.82351989057864,
+              "max": 141.61361040721155
+            },
+            "torch_max_allocated_bytes": {
+              "values_by_repeat": [
+                0,
+                0,
+                0
+              ],
+              "median": 0,
+              "min": 0,
+              "max": 0
+            }
+          }
+        }
+      },
+      "comparison": {
+        "ratio_definition": "mini_over_vllm",
+        "lower_is_better": [
+          "load_s",
+          "ttft_p50_s",
+          "ttft_p90_s",
+          "tpot_p50_s",
+          "torch_max_allocated_bytes"
+        ],
+        "ratios": {
+          "load_s": 0.41570117932621925,
+          "ttft_p50_s": 3.4022162858243568,
+          "ttft_p90_s": 3.4012097938257573,
+          "tpot_p50_s": 5.125533821595653,
+          "output_tokens_per_s": 0.2305928886630886,
+          "torch_max_allocated_bytes": null
+        }
+      },
+      "token_agreement": {
+        "repeat_count": 3,
+        "request_count": 12,
+        "matching_request_count": 12,
+        "per_repeat": [
+          {
+            "repeat_index": 0,
+            "request_count": 4,
+            "matching_request_count": 4
+          },
+          {
+            "repeat_index": 1,
+            "request_count": 4,
+            "matching_request_count": 4
+          },
+          {
+            "repeat_index": 2,
+            "request_count": 4,
+            "matching_request_count": 4
+          }
+        ]
+      },
+      "attribution": {
+        "minivllm": {
+          "model_forward_time_s": [
+            null,
+            null,
+            null
+          ],
+          "scheduler_time_s": [
+            null,
+            null,
+            null
+          ]
+        },
+        "vllm": {
+          "model_forward_time_s": [
+            null,
+            null,
+            null
+          ],
+          "scheduler_time_s": [
+            null,
+            null,
+            null
+          ]
+        }
+      }
+    }
+  ],
+  "all_runs_ok": true
+}
