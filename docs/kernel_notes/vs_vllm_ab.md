@@ -61,32 +61,58 @@ mini/vllm 比值：TTFT 4.30 / 2.52 / 9.18 / 3.40；TPOT 7.69 / 5.22 /
 
 ## 5. 归因
 
-1. **decode 差距（3.3–7.7x）主导因素是每步宿主开销，不是算子。**
-   mini 的 TPOT 在 batch 1→16 几乎恒定（76→81ms），vLLM 则随 batch
-   从 9.9 涨到 24.3ms。与 batch 无关的 ~70ms 是 Python 步进循环的串行
-   成本（unified layout 构建、graph 静态输入拷贝、采样、KV commit）。
-   CUDA Graph 已消除 kernel launch 串（smoke 确认 replay 全覆盖 decode
-   token），但消除不了宿主簿记。roofline 访存下限 ~1–3ms/step，
-   vLLM 实测 ~10ms，mini ~76ms。
-2. **prefill 差距（2.5–9.2x）来自 eager extend 路径 + kernel 效率。**
-   extend 无法走 decode graph，回到 launch/dispatch-bound；mini 的
-   prefill 吞吐 ~2.9K tok/s（8192 token 恒定 ~2.8s），vLLM 9.9–27K
-   tok/s（其中 p2048 因长上下文二次方 attention 更重而偏低，属正常）。
+> **勘误（2026-08-30，相位剖分后）**：本节第一版曾把 decode 差距归因于
+> 每步宿主（Python）开销。`scripts/profile_step_phases.py` 的相位剖分
+> 证明该结论错误：宿主相位合计 <1.5ms，GPU forward 本身就是
+> ~76ms。以下为修正后的归因；上一条 commit message 中的旧表述以本节
+> 为准。
+
+相位剖分（`results/step_phase_profile_b{1,4,16}_a800.json`，方法为
+方法级 perf_counter 包装 + CUDA events，不改动 engine 代码）：
+
+```text
+bs=1/4/16 的 single step p50：
+  schedule        0.038 / 0.058 / 0.143 ms
+  prepare_inputs  0.165 / 0.173 / 0.207 ms
+  run_model_cpu   0.333 / 0.327 / 0.384 ms
+  sampler         0.306 / 0.324 / 0.422 ms
+  commit          0.012 / 0.019 / 0.043 ms
+  forward_gpu    75.512 / 75.721 / 76.863 ms   ← step 的全部
+  step_wall       76.372 / 76.646 / 78.100 ms
+  residual（.tolist() 同步等待 GPU 尾部）≈ forward_gpu
+extend step（bs=4, M=512, eager）：run_model_cpu ≈ forward_gpu ≈ 370ms
+```
+
+1. **decode 差距（3.3–7.7x）是 GPU kernel 执行时间，不是宿主开销。**
+   宿主各相位合计 <1.5ms；CUDA Graph 内 48 层 forward 实测 ~76ms 且
+   随 batch 几乎不变（权重流送特征：小 batch 下每 step 必读字节数对
+   batch 不敏感）。对照 roofline：每 step 激活字节 ~1.4–4.1GB，本卡
+   实测纯读流送带宽 ~1.52TB/s（16GB sum-reduce，3 次预热 + 10 次取
+   最优；copy 读写混合 ~1.60TB/s），下限 ~0.9–2.7ms；即当前 kernel 的
+   有用字节吞吐 18–54GB/s，仅达可达带宽的 **1.2–3.5%**，高出下限
+   28–83 倍；vLLM 引擎侧（扣除客户端 IPC 后 ~10–20ms）约高出下限
+   4–11 倍。两侧差距的本质是 kernel 效率差距（约 5–8 倍）。
+2. **prefill 差距（2.5–9.2x）来自 eager extend + 同样的 kernel 效率。**
+   M=512 的 eager forward ~370ms（0.72ms/token），CPU 提交与 GPU 执行
+   等长（eager launch-bound）；vLLM 同 workload TTFT 157ms。mini 的
+   prefill 吞吐 ~2.9K tok/s vs vLLM 9.9–27K tok/s。
 3. **冷启动 mini 快 2.3–2.6x**（无 marlin repack、初始化简单）。
 4. **数值行为**：72/75 请求的输出 token 与 vLLM 完全一致，分叉与
    已知 near-tie 现象同源，不构成正确性问题。
 
 ## 6. 对下一步的指导
 
-按本归因，"继续增加自研 kernel"不能收敛 decode 差距（即使 kernel 达到
-marlin 水平，TPOT 下限仍被 ~70ms 宿主成本钉住）。优先级排序：
+decode 是 kernel-bound：优先级回到**算子效率**本身，与 CUTLASS 主线
+一致（无需转向 engine/宿主工程）：
 
-1. **每步宿主路径瘦身**：step 循环内的布局/拷贝/簿记异步化或下沉，
-   目标把 mini TPOT 拉向 kernel 时间（先以 batch 无关成本 <20ms 为
-   里程碑）。
-2. **prefill 路径**：extend 的 launch 开销与 W4A16 kernel 效率
-   （对照 marlin 的 27K tok/s）。
-3. 之后才是算子级优化（MoE/attention），且需在本 baseline 上量化。
+1. **定位 76ms 的 per-kernel 分布**（PyTorch Profiler 表级即可，宿主
+   已排除），重点嫌疑：grouped W4A16 在 M_e≈1 的效率（handoff 第 7 节
+   已列为候选）、dense W4A16 小 M 的 Triton 路径、逐层 norm/RoPE 小
+   kernel 的固定开销。
+2. **小 M_e grouped GEMM 专项**：按 (M_e, K, N) 建 microbenchmark
+   对照 marlin 量级的带宽利用率，先测后改。
+3. prefill 侧同理（eager 的 launch 开销是次要因素，kernel 效率是主因）。
+4. 宿主路径当前不是瓶颈（<1.5ms/step），无需投入。
 
 ## 7. 证据边界
 
