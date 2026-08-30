@@ -1,0 +1,104 @@
+# Grouped W4A16 decode 带宽利用率 microbenchmark（最终报告 §5 第一项）
+
+日期：2026-08-30
+任务来源：`docs/kernel_notes/qwen3_moe_final_report.md` §5 第 1 项
+对象：`cutlass_grouped_w4a16`（v3）/ `cutlass_grouped_w4a16_down`（v1），
+SM80 CuTe，kBlockM=64、kBlockN=128、kBlockK=128、128 线程/CTA
+结论状态：**确认最终报告的预测——grouped expert GEMM 是 decode step
+最大的单一耗时块；kernel 带宽利用率存在 ~8–10% 的结构性天花板。**
+
+## 1. 方法
+
+- 扩展 `benchmarks/kernel_bench/bench_moe_grouped_w4a16.py`：
+  - 新增 `grouped_w4a16_useful_bytes()`（活跃 expert 的 qweight/qzeros/
+    scales/g_idx + 激活读写，predequantized 消融单独核算）；
+  - 新增进程内实测读带宽标尺（16GB fp16 sum-reduce，3 预热 + 10 次取
+    最优）：本次 gate_up/down 运行实测 **1520 / 1522 GB/s**；
+  - 结果新增 `bandwidth_gb_per_s`、`bandwidth_pct_of_achieved_read`、
+    `useful_bytes`、`active_weight_bytes`。
+- 矩阵：T ∈ {1,2,4,8,16,32,64,128,256,512} × uniform 路由 × 两个投影
+  （gate_up: K=2048→N=768；down: K=768→N=2048），assignments=8T，
+  warmup 20 / bench 100，CUDA events。每 case 先过 grouped 参照
+  （`assert_close`，atol=rtol=2e-2）再计时。
+- 注意：模型路径 `cutlass_grouped_w4a16_expert` 对 gate/up 是**两次**
+  独立 grouped 调用 + swiglu + down；本 bench 的 "gate_up" case 是单次
+  调用，换算模型耗时需乘 2。
+
+## 2. 环境
+
+```text
+GPU          NVIDIA A800 80GB PCIe（108 SM）
+Python/Torch 3.12.3 / 2.5.1+cu124
+解释器        /root/miniconda3/bin/python
+标尺          1520/1522 GB/s（进程内实测，见上）
+原始数据      results/moe_grouped_w4a16_decode_{gate_up,down}_a800_20260830.json
+```
+
+## 3. 结果（grouped 相，p50）
+
+| T | 活跃expert | M_e(max) | gate_up | down |
+| --- | --- | --- | --- | --- |
+| 1 | 8 | 1 | 229µs，29.0GB/s，**1.9%** | 100µs，65.8GB/s，4.3% |
+| 2 | 16 | 1 | 230µs，57.8GB/s，3.8% | 136µs，97.0GB/s，6.4% |
+| 4 | 29 | 2 | 236µs，102.3GB/s，6.7% | 218µs，109.8GB/s，7.2% |
+| 8 | 48 | 3 | 340µs，117.5GB/s，7.7% | 350µs，112.7GB/s，7.4% |
+| 16 | 84 | 4 | 651µs，107.6GB/s，7.1% | 564µs，123.3GB/s，8.1% |
+| 64 | 126 | 8 | 818µs，126.6GB/s，8.3% | 820µs，129.1GB/s，8.5% |
+| 512 | 128 | 43 | 965µs，133.7GB/s，8.8% | 841µs，152.7GB/s，10.0% |
+
+per_expert 消融（逐 expert 调 dense kernel）：0.2–0.5%，比 grouped 差
+10–50 倍——grouped 架构选择正确，问题在 kernel 内部。
+
+## 4. 两个结构性发现
+
+1. **T=1→2 延迟完全平坦（gate_up 229→230µs）而搬运字节翻倍**：8 个
+   expert × 6 CTA = 48 CTA 只占 108 SM 的 44%，kernel 处于延迟受限
+   区（每 CTA 串行流送自己的权重 tile，DRAM 带宽远未打满）。
+2. **从 T=4 起带宽钉在 ~110–150GB/s（7–10%）不再增长**：此时 CTA 数
+   已饱和（T≥16 时 >500 CTA），说明瓶颈不是并行度而是**每 CTA 的
+   访存流水**（K-loop 依赖加载、无 cp.async 双缓冲、反量化串行等
+   待验证的候选）。这是 ~8% 结构性天花板的直接证据。
+
+## 5. decode step 归因（b4，T=4）
+
+- 模型每层 expert GEMM ≈ 2×gate_up(236µs) + down(218µs) ≈ **690µs**，
+  加 swiglu/dispatch/combine；×48 层 ≈ **33ms**，占实测 76ms decode
+  forward 的 ~43%——最大单一耗时块，最终报告的预测被证实。
+- roofline 对照：同样字节在 80% 可达带宽下 ≈ 60µs/层 ≈ 2.9ms/步；
+  即仅此一项的理论改进空间 ≈ 30ms/step（TPOT 76→~46ms）。
+- marlin 引擎级标尺（推导，非 kernel 级）：vLLM b4 引擎侧
+  ~10–13ms/步 ÷ 48 层 ≈ 0.23ms/整层；mini 仅 expert GEMM
+  （0.69ms/层）就是其 3 倍。证据等级：引擎级推导。
+
+## 6. 证据边界
+
+- 带宽百分比的分子是"最小必要字节"模型；若 kernel 存在权重重复读
+  取，真实 DRAM 利用率会高于 7–10%（没有 Nsight 计数器无法分辨，
+  `ERR_NVGPUCTRPERM`）。两种解释都指向同一优化方向。
+- 标尺为 fp16 sum-reduce（PyTorch 可表达的流送上限），非 CUDA
+  流送 microbenchmark 的理论极限；量级足以支撑结论。
+- uniform 路由的 M_e 有随机波动（M_e max 见表），不影响趋势。
+- 仅覆盖 Qwen3-MoE 两个 expert 形状与本卡。
+
+## 7. 下一步（按本数据排序）
+
+1. K-loop cp.async 双缓冲/宽加载改造，目标把 8% 天花板抬向 40%+；
+   以本 bench 为回归标尺（`bandwidth_pct_of_achieved_read` 字段）。
+2. gate/up 两次 grouped 调用合并（`cutlass_grouped_w4a16_gate_up_swiglu.cu`
+   原型已存在）：省一次激活重读与调度开销。
+3. 小 T 区（≤4）的占用问题：更细 N 切分或 K-split 提高并行度。
+4. 之后用同一方法测 dense W4A16 小 M（decode 路由到 Triton 路径）。
+
+## 8. 复现命令
+
+```bash
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -B benchmarks/kernel_bench/bench_moe_grouped_w4a16.py \
+  --tokens 1 2 4 8 16 32 64 128 256 512 --routing uniform \
+  --projection gate_up \
+  --json-out docs/kernel_notes/results/moe_grouped_w4a16_decode_gate_up_a800_20260830.json
+# --projection down 同理
+
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -m unittest tests.kernels.test_bench_moe_grouped_w4a16
+```

@@ -109,6 +109,35 @@ class GroupedW4A16Case:
         return f"{prefix}t{self.num_tokens}_{self.routing_distribution}"
 
 
+def grouped_w4a16_useful_bytes(
+    active_experts: int,
+    assignments: int,
+    input_size: int,
+    output_size: int,
+    group_size: int = GROUP_SIZE,
+    activation_bytes: int = 2,
+) -> int:
+    """Minimum DRAM traffic for one grouped W4A16 projection launch.
+
+    Counts the packed int4 weights, per-group scales/zeros, and the g_idx
+    slice of every ACTIVE expert plus the input activation read and output
+    write. The grouped kernel touches no tiles for inactive experts, so
+    inactive weight bytes are excluded; real kernels may still re-read
+    bytes, which is exactly what the bandwidth percentage exposes.
+    """
+    weight_bytes_per_expert = (
+        (input_size // 8) * output_size * 4
+        + (input_size // group_size) * (output_size // 8) * 4
+        + (input_size // group_size) * output_size * activation_bytes
+        + input_size * 4
+    )
+    activation_traffic = (
+        assignments * input_size * activation_bytes
+        + assignments * output_size * activation_bytes
+    )
+    return active_experts * weight_bytes_per_expert + activation_traffic
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
@@ -232,6 +261,7 @@ def build_result(
     cuda_version,
     git_commit,
     git_dirty,
+    achieved_read_bandwidth_gb_per_s=None,
 ):
     latency_avg_ms = statistics.fmean(latencies_ms)
     flops = (
@@ -243,6 +273,31 @@ def build_result(
     kernel_names = PHASE_KERNEL_NAMES
     if case.projection == "down":
         kernel_names = DOWN_PHASE_KERNEL_NAMES
+
+    if phase == "predequantized":
+        # The ablation reads offline-dequantized FP16 [E, N, K] weights for
+        # the active experts instead of packed int4 tensors.
+        useful_bytes = (
+            active_experts * case.input_size * case.output_size * 2
+            + case.assignments
+            * (case.input_size + case.output_size)
+            * 2
+        )
+    else:
+        useful_bytes = grouped_w4a16_useful_bytes(
+            active_experts,
+            case.assignments,
+            case.input_size,
+            case.output_size,
+        )
+    bandwidth_gb_per_s = (
+        useful_bytes / (latency_avg_ms * 1e-3) / 1e9
+    )
+    bandwidth_pct_of_achieved = None
+    if achieved_read_bandwidth_gb_per_s:
+        bandwidth_pct_of_achieved = (
+            bandwidth_gb_per_s / achieved_read_bandwidth_gb_per_s * 100.0
+        )
 
     result = {
         "kernel_name": kernel_names[phase],
@@ -267,7 +322,14 @@ def build_result(
         "throughput_tokens_per_s": (
             case.num_tokens * 1000.0 / latency_avg_ms
         ),
-        "bandwidth_gb_per_s": None,
+        "bandwidth_gb_per_s": bandwidth_gb_per_s,
+        "bandwidth_pct_of_achieved_read": bandwidth_pct_of_achieved,
+        "useful_bytes": useful_bytes,
+        "active_weight_bytes": useful_bytes - (
+            case.assignments
+            * (case.input_size + case.output_size)
+            * 2
+        ),
         "tflops": flops / (latency_avg_ms * 1e-3) / 1e12,
         "device_name": device_name,
         "torch_version": torch_version,
@@ -293,6 +355,44 @@ def build_result(
             f"benchmark result is missing fields: {sorted(missing)}"
         )
     return result
+
+
+def measure_read_bandwidth_gb_per_s(
+    device,
+    size_gb: int = 16,
+    warmup_iters: int = 3,
+    bench_iters: int = 10,
+) -> float | None:
+    """Measure the card's achievable read bandwidth with a large reduction.
+
+    This is the yardstick for bandwidth_pct_of_achieved_read: a decode
+    MoE kernel should approach a large fraction of it when memory-bound.
+    """
+    if size_gb <= 0:
+        return None
+    try:
+        elements = int(size_gb * 2**30 // 2)
+        source = torch.empty(
+            elements, dtype=torch.float16, device=device
+        )
+        source.normal_()
+        for _ in range(warmup_iters):
+            source.sum()
+        torch.cuda.synchronize()
+        latencies_s = []
+        for _ in range(bench_iters):
+            start = torch.cuda.Event(enable_timing=True)
+            end = torch.cuda.Event(enable_timing=True)
+            start.record()
+            source.sum()
+            end.record()
+            end.synchronize()
+            latencies_s.append(start.elapsed_time(end) / 1e3)
+        del source
+        torch.cuda.empty_cache()
+        return size_gb / min(latencies_s)
+    except RuntimeError:
+        return None
 
 
 def measure_cuda(
@@ -417,6 +517,7 @@ def run_benchmarks(args):
     torch.cuda.set_device(device)
     device_name = torch.cuda.get_device_name(device)
     commit, dirty = git_metadata()
+    achieved_read_bandwidth = measure_read_bandwidth_gb_per_s(device)
     if args.projection == "gate_up":
         input_size = QWEN3_MOE_HIDDEN_SIZE
         output_size = QWEN3_MOE_INTERMEDIATE_SIZE
@@ -574,6 +675,9 @@ def run_benchmarks(args):
                         cuda_version=torch.version.cuda,
                         git_commit=commit,
                         git_dirty=dirty,
+                        achieved_read_bandwidth_gb_per_s=(
+                            achieved_read_bandwidth
+                        ),
                     )
                 )
 
@@ -582,7 +686,7 @@ def run_benchmarks(args):
             del predequantized_actual, actual_by_phase
             del counts, active_counts, int_offsets
             torch.cuda.empty_cache()
-    return results
+    return results, achieved_read_bandwidth
 
 
 def main(argv=None):
@@ -603,12 +707,22 @@ def main(argv=None):
         )
         return 2
     try:
-        results = run_benchmarks(args)
+        results, achieved_read_bandwidth = run_benchmarks(args)
     except (RuntimeError, AssertionError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
-    payload = {"schema_version": 1, "results": results}
+    payload = {
+        "schema_version": 2,
+        "achieved_read_bandwidth": {
+            "gb_per_s": achieved_read_bandwidth,
+            "method": (
+                "fp16 sum-reduce over 16GB, 3 warmup + 10 timed "
+                "iterations, minimum latency"
+            ),
+        },
+        "results": results,
+    }
     serialized = json.dumps(payload, indent=2, sort_keys=True)
     print(serialized)
     if args.json_out is not None:
