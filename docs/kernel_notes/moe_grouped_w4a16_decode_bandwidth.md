@@ -144,6 +144,60 @@ b4 step 级：decode forward 75.7 → 62.6ms（1.21x），TPOT 76.6 → 63.7ms
 4. 小 T 区占用（更细 N 切分或 K-split）。
 5. 之后用同一方法测 dense W4A16 小 M 路径。
 
+## 10. V6：手写 warp-tiled 主循环替换 cooperative_gemm（2026-08-31）
+
+架构（照 `CUTLASS/examples/cute/tutorial/sgemm_sm80.cu` 模板）：
+
+- `Swizzle<3,3,3>` 的 K-major 操作数 tile 进**动态 smem**（+opt-in），
+  消除 128 半宽行的 LDSM bank 冲突；
+- `make_tiled_copy_A/B` + `SM75_U32x4/U32x2_LDSM_N` 做 s2r，按 k-atom
+  （16 深）预取下一片段后再 MMA（`cute::gemm`）；
+- B 权重保留 V4 寄存器暂存，但改为**双缓冲跨迭代**：下一 tile 的
+  LDG 在本 tile 的 MMA 期间在飞；
+- A 激活在 produce 步 cp.async 发射（对任意 kStages 无竞态）；
+- `kStages` 模板参数 1/2/3（env `CUTLASS_MOE_GROUPED_W4A16_STAGES`
+  可覆盖，**默认 1**——见消融）；
+- M16 warp tile 16×32（Layout 1×4）、M64 32×64（Layout 2×2）。
+
+**Stage 消融**（`results/moe_grouped_w4a16_v6_S{1,2,3}_*.json`，p50）：
+
+```text
+gate_up  T=1:  81us@5.4%  | 74us@5.9%  | 59us@7.4%      (S1|S2|S3)
+gate_up  T=64: 227us@31.3%| 278us@25.8%| 385us@18.6%
+gate_up  T=512:337us@25.1%| 495us@17.1%| 521us@16.2%
+down     T=64: 210us@33.8%| 263us@26.9%| 378us@18.8%
+```
+
+**S=1 全曲线最优**：MMA 修复后单 stage 已足，S≥2 的 smem 翻倍使占用
+减半（M16 36→72KB，4→2 CTA/SM），净损失。这是 v2"双 stage 被否"在
+新条件下的复现与解释——占用 > 流水深度（小 tile 场景）。
+
+**结果（S=1 默认，v5→v6）**：gate_up 1.4–2.4x、down 1.7–2.6x；
+带宽 **19–34%**（v3 起点 7–10%）。b4 decode forward
+**62.6 → 56.1ms**（v3→v6 累计 75.7→56.1 = 1.35x，
+`results/step_phase_profile_b4_grouped_v6_a800_20260831.json`）。
+
+**正确性**：kernel 单测 10/10；与 reference 的误差值**逐位等于 v5**
+（K 内仍按 k_atom 顺序 fp32 累加，数值等价）；cudagraph smoke 12/12、
+split logits 误差 0；minivllm 推荐组合 smoke prefix match 保持；语义
+gate 5/5（NLL +0.00341、overlap 0.999743，与历史一致，
+`results/qwen3_moe_dense_accuracy_auto_v6_a800_20260831.json`）。
+
+**对照验收**：≥40% 带宽未全达（T=4 约 18–20%，T=64 约 31–34%）；
+无任何回退（全曲线优于 v5）✓；step 级 56.1ms vs 目标 ≤45ms 未达
+（decode step 其余 ~60% 非 MoE-GEMM 成分未动）。
+
+## 11. 下一步（按 V6 后的证据重排）
+
+1. **40% 缺口的下一刀**：B 生产者（反量化）与 MMA 的同迭代重叠
+   （当前 produce 串在 MMA 后）；候选=producer/consumer warp 专门化
+   或 k-atom 粒度交叉调度。先以 S1 数据为基线做 A/B。
+2. **dense W4A16 小 M**（decode 路由 Triton 路径）：decode step 剩余
+   大头之一，用同一 bandwidth 标尺方法测。
+3. gate/up 两次 grouped 调用合并（原型在库，需同步 V6 主循环）。
+4. `cutlass_grouped_w4a16_gate_up_swiglu.cu` 仍为 V3 内核（bench-only），
+   已标注滞后。
+
 ## 8. 复现命令
 
 ```bash
