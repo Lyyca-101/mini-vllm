@@ -68,6 +68,57 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
         g_idx = group_ids.expand(experts, -1).contiguous()
         return qweight, qzeros, scales, g_idx
 
+    def test_large_assignment_batch_uses_64_row_tile(self):
+        qweight, qzeros, scales, g_idx = self._make_weights(20260917)
+        counts = torch.zeros(QWEN3_MOE_EXPERTS, dtype=torch.int32)
+        counts[3] = 65
+        counts[7] = 2035
+        expert_offsets = torch.zeros(
+            QWEN3_MOE_EXPERTS + 1,
+            dtype=torch.int32,
+            device="cuda",
+        )
+        expert_offsets[1:] = counts.cumsum(0).cuda()
+        # 2100 rows total crosses the decode cutoff (2048 assignments) and
+        # therefore exercises the 64-row tile variant of the kernel.
+        hidden_states = torch.randn(
+            (2100, QWEN3_MOE_HIDDEN_SIZE),
+            dtype=torch.float16,
+            device="cuda",
+            generator=torch.Generator(device="cuda").manual_seed(20260918),
+        )
+        hidden_states.mul_(0.25)
+
+        expected = grouped_w4a16_reference(
+            hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+        )
+        actual = cutlass_grouped_w4a16(
+            hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+        )
+        torch.cuda.synchronize()
+        error = (actual - expected).abs()
+        print(
+            "grouped_w4a16 above-cutoff batch (64-row tile): "
+            f"max_error={error.max().item():.6f}, "
+            f"mean_error={error.mean().item():.6f}"
+        )
+        torch.testing.assert_close(
+            actual,
+            expected,
+            rtol=2e-2,
+            atol=2e-2,
+        )
+
     def test_sparse_experts_and_partial_row_tile_match_reference(self):
         qweight, qzeros, scales, g_idx = self._make_weights(20260818)
         counts = torch.zeros(QWEN3_MOE_EXPERTS, dtype=torch.int32)

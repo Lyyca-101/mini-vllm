@@ -107,18 +107,42 @@ down:     T=1..512 延迟 1.01–1.11x，带宽 8% → 9–11.1%
 修正后的模型：kernel 是**反量化 ALU、参考级 MMA、访存延迟三段串联、
 互不重叠**的混合低效；V4 只改善了访存段。
 
-## 8. 下一步（按 V4 后的证据重排）
+## 8. V5 实验：decode 专用 16 行 M tile（2026-08-30 追加）
+
+把 M tile 模板化：`assignments ≤ 2048`（128 experts 下平均 M_e ≤ 16）
+时用 **kBlockM=16**（MMA atom 排布 `Layout<1,4,1>`、`Tile<16,32,16>`，
+线程数仍 128），否则保持 64；metadata kernel 与主 kernel 用同一 tile
+计数。M16 期间踩过一个坑并修复：atom 排布的 stride 必须构成紧凑双射
+（`(1,4):(1,2)` 的 co-index 是 {0,2,4,6}，线程→槽位映射错乱导致大面
+积错误；`(1,4):(1,1)` 正确）。
+
+正确性：kernel 单测 10/10（新增 2100 行跨阈值用例锁住 M64 路径），
+误差与 v4 逐位相同；cudagraph smoke 12/12、split logits 误差 0；
+minivllm 推荐组合 smoke 通过。
+
+结果（`results/moe_grouped_w4a16_v5_decode_*.json`，v4→v5）：
+
+```text
+gate_up:  T=1..256  1.17–1.79x，带宽 8–9% → 11–15%；T=512（M64）1.00x 不变
+down:     T=1..256  1.03–1.53x，带宽 8–10% → 8–14%；T=512（M64）1.00x 不变
+b4 step 级：decode forward 75.7 → 62.6ms（1.21x），TPOT 76.6 → 63.7ms
+            （results/step_phase_profile_b4_grouped_v5_a800_20260830.json）
+```
+
+从 v3 累计：b4 每层 expert GEMM 690µs → 495µs；decode step 76.6 →
+63.7ms。带宽仍只有 ~11–15%——MMA 引擎（`cooperative_gemm`）仍是下一
+个主要杠杆，与 §7 结论一致。
+
+## 9. 下一步（按 V5 后的证据重排）
 
 1. **替换 MMA 引擎**：`cooperative_gemm` 是参考实现；换成 warp-tiled
    主循环（cp.async 多级流水 + 高效 MMA）是把带宽抬向 40%+ 的真正
-   杠杆，V4 数据证明单独优化加载无此效果。
-2. **decode 专用 kBlockM 缩减**（64→16/32）：直接砍掉 M 向 8 倍浪费，
-   需重排 MMA atom tiling，配合本 bench 验证。
-3. **反量化与 MMA 重叠**：双缓冲 smem（需动态 smem opt-in，当前静态
+   杠杆，V4/V5 数据证明加载与 tile 优化均无此量级效果。
+2. **反量化与 MMA 重叠**：双缓冲 smem（需动态 smem opt-in，当前静态
    48KB 已到上限）。
-4. gate/up 两次 grouped 调用合并（`gate_up_swiglu` 原型已在库）。
-5. 小 T 区占用（更细 N 切分或 K-split）。
-6. 之后用同一方法测 dense W4A16 小 M 路径。
+3. gate/up 两次 grouped 调用合并（`gate_up_swiglu` 原型已在库）。
+4. 小 T 区占用（更细 N 切分或 K-split）。
+5. 之后用同一方法测 dense W4A16 小 M 路径。
 
 ## 8. 复现命令
 

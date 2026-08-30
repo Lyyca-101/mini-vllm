@@ -23,6 +23,12 @@
 // V4 register-stages the packed weight words of a K tile before dequantizing
 // so each thread keeps sixteen independent loads in flight instead of one
 // dependent load per iteration; per-weight arithmetic is unchanged.
+//
+// V5 templateizes the M tile: kBlockM=16 serves decode shapes where M_e is
+// tiny, cutting the eightfold M-padding waste of the 64-row tile while
+// keeping weight traffic identical (one row tile per sparse expert either
+// way); kBlockM=64 stays for larger assignments. The launcher picks by
+// total assignments with the threshold below.
 
 #include <cute/tensor.hpp>
 #include <cute/algorithm/cooperative_gemm.hpp>
@@ -32,37 +38,57 @@
 #include <cuda_runtime.h>
 
 #include <cstdint>
+#include <type_traits>
 
 namespace {
 
 constexpr int kNumExperts = 128;
 constexpr int kGroupSize = 128;
-constexpr int kBlockM = 64;
 constexpr int kBlockN = 128;
 constexpr int kBlockK = 128;
 constexpr int kThreads = 128;
 constexpr int kSwiGLUThreads = 256;
+// Decode regime: with 128 experts this bounds the average rows per expert
+// at 16, where the 16-row tile still reads each sparse expert's weights
+// exactly once while doing 4x less MMA work than the 64-row tile.
+constexpr int64_t kDecodeM16MaxAssignments = 2048;
 
-using TiledMma = cute::TiledMMA<
-    cute::MMA_Atom<cute::SM80_16x8x16_F32F16F16F32_TN>,
-    cute::Layout<
-        cute::Shape<cute::_2, cute::_2, cute::_1>,
-        cute::Stride<cute::_1, cute::_2, cute::_0>>,
-    cute::Tile<cute::_32, cute::_16, cute::_16>>;
+template <int kBlockM>
+using GroupedTiledMma = std::conditional_t<
+    kBlockM == 64,
+    cute::TiledMMA<
+        cute::MMA_Atom<cute::SM80_16x8x16_F32F16F16F32_TN>,
+        cute::Layout<
+            cute::Shape<cute::_2, cute::_2, cute::_1>,
+            cute::Stride<cute::_1, cute::_2, cute::_0>>,
+        cute::Tile<cute::_32, cute::_16, cute::_16>>,
+    cute::TiledMMA<
+        cute::MMA_Atom<cute::SM80_16x8x16_F32F16F16F32_TN>,
+        cute::Layout<
+            cute::Shape<cute::_1, cute::_4, cute::_1>,
+            cute::Stride<cute::_1, cute::_1, cute::_0>>,
+        cute::Tile<cute::_16, cute::_32, cute::_16>>>;
+
+template <int kBlockM>
 using HiddenSmemLayout = cute::Layout<
-    cute::Shape<cute::_64, cute::_128>,
+    cute::Shape<cute::Int<kBlockM>, cute::_128>,
     cute::Stride<cute::_128, cute::_1>>;
 using WeightSmemLayout = cute::Layout<
     cute::Shape<cute::_128, cute::_128>,
     cute::Stride<cute::_128, cute::_1>>;
 
-static_assert(cute::size(TiledMma{}) == kThreads, "MMA thread count mismatch");
+static_assert(
+    cute::size(GroupedTiledMma<64>{}) == kThreads,
+    "M64 MMA thread count mismatch");
+static_assert(
+    cute::size(GroupedTiledMma<16>{}) == kThreads,
+    "M16 MMA thread count mismatch");
 static_assert(
     kGroupSize == kBlockK, "one K tile must equal one GPTQ group");
 static_assert(
     kBlockN == kThreads, "BlockN=128 dequant requires one thread per column");
 
-template <int kNTiles>
+template <int kNTiles, int kBlockM>
 __global__ void grouped_w4a16_metadata_kernel(
     const int32_t* __restrict__ expert_offsets,
     int32_t* __restrict__ expert_tile_offsets) {
@@ -82,7 +108,11 @@ __global__ void grouped_w4a16_metadata_kernel(
 }
 
 template <
-    bool kPredequantized, bool kIndexed, int kInputSize, int kOutputSize>
+    bool kPredequantized,
+    bool kIndexed,
+    int kInputSize,
+    int kOutputSize,
+    int kBlockM>
 __global__ void grouped_w4a16_kernel(
     const cute::half_t* __restrict__ hidden_states_ptr,
     const int32_t* __restrict__ token_indices_ptr,
@@ -99,6 +129,8 @@ __global__ void grouped_w4a16_kernel(
   constexpr int kNTiles = kOutputSize / kBlockN;
   static_assert(kInputSize % kGroupSize == 0, "K must use group size 128");
   static_assert(kOutputSize % kBlockN == 0, "N tile must divide output size");
+  static_assert(kBlockM == 64 || kBlockM == 16, "unsupported M tile");
+  using TiledMma = GroupedTiledMma<kBlockM>;
 
   const int32_t tile = static_cast<int32_t>(blockIdx.x);
   if (tile >= expert_tile_offsets_ptr[kNumExperts]) {
@@ -167,17 +199,18 @@ __global__ void grouped_w4a16_kernel(
           make_stride(int64_t(kOutputSize), int64_t(1))));
 
   __shared__ __align__(16)
-      cute::half_t hidden_storage[cute::cosize_v<HiddenSmemLayout>];
+      cute::half_t hidden_storage[cute::cosize_v<HiddenSmemLayout<kBlockM>>];
   __shared__ __align__(16)
       cute::half_t weight_storage[cute::cosize_v<WeightSmemLayout>];
   auto hidden_smem =
-      make_tensor(make_smem_ptr(hidden_storage), HiddenSmemLayout{});
+      make_tensor(make_smem_ptr(hidden_storage), HiddenSmemLayout<kBlockM>{});
   auto weight_smem =
       make_tensor(make_smem_ptr(weight_storage), WeightSmemLayout{});
 
   TiledMma tiled_mma;
   auto thr_mma = tiled_mma.get_thread_slice(tid);
-  auto c_identity = make_identity_tensor(Shape<_64, _128>{});
+  auto c_identity = make_identity_tensor(
+      Shape<cute::Int<kBlockM>, _128>{});
   auto c_coordinates = thr_mma.partition_C(c_identity);
   auto accumulator = thr_mma.make_fragment_C(c_coordinates);
   clear(accumulator);
@@ -320,6 +353,46 @@ __global__ void moe_swiglu_kernel(
 
 
 template <
+    bool kPredequantized,
+    bool kIndexed,
+    int kInputSize,
+    int kOutputSize,
+    int kBlockM>
+void launch_grouped_w4a16_typed(
+    const void* hidden_states_ptr,
+    const int32_t* token_indices_ptr,
+    const int32_t* qweight_ptr,
+    const int32_t* qzeros_ptr,
+    const void* scales_ptr,
+    const void* predequantized_weight_ptr,
+    const int32_t* expert_offsets_ptr,
+    int32_t* expert_tile_offsets_ptr,
+    float* output_ptr,
+    int64_t assignments,
+    cudaStream_t stream) {
+  constexpr int kNTiles = kOutputSize / kBlockN;
+  grouped_w4a16_metadata_kernel<kNTiles, kBlockM><<<1, 1, 0, stream>>>(
+      expert_offsets_ptr, expert_tile_offsets_ptr);
+
+  const int64_t row_tile_upper_bound =
+      (assignments + kBlockM - 1) / kBlockM + kNumExperts;
+  const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
+  grouped_w4a16_kernel<
+      kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM><<<
+      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
+      static_cast<const cute::half_t*>(hidden_states_ptr),
+      token_indices_ptr,
+      qweight_ptr,
+      qzeros_ptr,
+      static_cast<const cute::half_t*>(scales_ptr),
+      static_cast<const cute::half_t*>(predequantized_weight_ptr),
+      expert_offsets_ptr,
+      expert_tile_offsets_ptr,
+      output_ptr,
+      assignments);
+}
+
+template <
     bool kPredequantized, bool kIndexed, int kInputSize, int kOutputSize>
 void launch_grouped_w4a16(
     const void* hidden_states_ptr,
@@ -333,26 +406,19 @@ void launch_grouped_w4a16(
     float* output_ptr,
     int64_t assignments,
     cudaStream_t stream) {
-  constexpr int kNTiles = kOutputSize / kBlockN;
-  grouped_w4a16_metadata_kernel<kNTiles><<<1, 1, 0, stream>>>(
-      expert_offsets_ptr, expert_tile_offsets_ptr);
-
-  const int64_t row_tile_upper_bound =
-      (assignments + kBlockM - 1) / kBlockM + kNumExperts;
-  const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
-  grouped_w4a16_kernel<
-      kPredequantized, kIndexed, kInputSize, kOutputSize><<<
-      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
-      static_cast<const cute::half_t*>(hidden_states_ptr),
-      token_indices_ptr,
-      qweight_ptr,
-      qzeros_ptr,
-      static_cast<const cute::half_t*>(scales_ptr),
-      static_cast<const cute::half_t*>(predequantized_weight_ptr),
-      expert_offsets_ptr,
-      expert_tile_offsets_ptr,
-      output_ptr,
-      assignments);
+  if (assignments <= kDecodeM16MaxAssignments) {
+    launch_grouped_w4a16_typed<
+        kPredequantized, kIndexed, kInputSize, kOutputSize, 16>(
+        hidden_states_ptr, token_indices_ptr, qweight_ptr, qzeros_ptr,
+        scales_ptr, predequantized_weight_ptr, expert_offsets_ptr,
+        expert_tile_offsets_ptr, output_ptr, assignments, stream);
+  } else {
+    launch_grouped_w4a16_typed<
+        kPredequantized, kIndexed, kInputSize, kOutputSize, 64>(
+        hidden_states_ptr, token_indices_ptr, qweight_ptr, qzeros_ptr,
+        scales_ptr, predequantized_weight_ptr, expert_offsets_ptr,
+        expert_tile_offsets_ptr, output_ptr, assignments, stream);
+  }
 }
 
 }  // namespace
@@ -479,39 +545,58 @@ extern "C" void cutlass_grouped_w4a16_gate_up_swiglu_staged_launch(
     void* stream_ptr) {
   constexpr int kInputSize = 2048;
   constexpr int kOutputSize = 768;
-  constexpr int kNTiles = kOutputSize / kBlockN;
   auto stream = static_cast<cudaStream_t>(stream_ptr);
 
-  grouped_w4a16_metadata_kernel<kNTiles><<<1, 1, 0, stream>>>(
-      expert_offsets_ptr, expert_tile_offsets_ptr);
+  const bool use_m16 = assignments <= kDecodeM16MaxAssignments;
+  const int block_m = use_m16 ? 16 : 64;
+  constexpr int kNTiles = kOutputSize / kBlockN;
+  if (use_m16) {
+    grouped_w4a16_metadata_kernel<kNTiles, 16><<<1, 1, 0, stream>>>(
+        expert_offsets_ptr, expert_tile_offsets_ptr);
+  } else {
+    grouped_w4a16_metadata_kernel<kNTiles, 64><<<1, 1, 0, stream>>>(
+        expert_offsets_ptr, expert_tile_offsets_ptr);
+  }
   const int64_t row_tile_upper_bound =
-      (assignments + kBlockM - 1) / kBlockM + kNumExperts;
+      (assignments + block_m - 1) / block_m + kNumExperts;
   const int64_t tile_upper_bound = row_tile_upper_bound * kNTiles;
 
-  grouped_w4a16_kernel<false, false, kInputSize, kOutputSize><<<
-      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
-      static_cast<const cute::half_t*>(hidden_states_ptr),
-      nullptr,
-      gate_qweight_ptr,
-      gate_qzeros_ptr,
-      static_cast<const cute::half_t*>(gate_scales_ptr),
-      nullptr,
-      expert_offsets_ptr,
-      expert_tile_offsets_ptr,
-      gate_output_ptr,
-      assignments);
-  grouped_w4a16_kernel<false, false, kInputSize, kOutputSize><<<
-      static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
-      static_cast<const cute::half_t*>(hidden_states_ptr),
-      nullptr,
-      up_qweight_ptr,
-      up_qzeros_ptr,
-      static_cast<const cute::half_t*>(up_scales_ptr),
-      nullptr,
-      expert_offsets_ptr,
-      expert_tile_offsets_ptr,
-      up_output_ptr,
-      assignments);
+  auto launch_projection = [&](const int32_t* qweight,
+                               const int32_t* qzeros,
+                               const void* scales,
+                               float* output) {
+    if (use_m16) {
+      grouped_w4a16_kernel<false, false, kInputSize, kOutputSize, 16><<<
+          static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
+          static_cast<const cute::half_t*>(hidden_states_ptr),
+          nullptr,
+          qweight,
+          qzeros,
+          static_cast<const cute::half_t*>(scales),
+          nullptr,
+          expert_offsets_ptr,
+          expert_tile_offsets_ptr,
+          output,
+          assignments);
+    } else {
+      grouped_w4a16_kernel<false, false, kInputSize, kOutputSize, 64><<<
+          static_cast<unsigned>(tile_upper_bound), kThreads, 0, stream>>>(
+          static_cast<const cute::half_t*>(hidden_states_ptr),
+          nullptr,
+          qweight,
+          qzeros,
+          static_cast<const cute::half_t*>(scales),
+          nullptr,
+          expert_offsets_ptr,
+          expert_tile_offsets_ptr,
+          output,
+          assignments);
+    }
+  };
+  launch_projection(
+      gate_qweight_ptr, gate_qzeros_ptr, gate_scales_ptr, gate_output_ptr);
+  launch_projection(
+      up_qweight_ptr, up_qzeros_ptr, up_scales_ptr, up_output_ptr);
 
   const int64_t vectors = assignments * kOutputSize / 4;
   const int64_t blocks =

@@ -173,7 +173,7 @@ class MoeGroupedW4A16BenchmarkTest(unittest.TestCase):
         self.assertGreater(result["tflops"], 0.0)
         self.assertEqual(
             result["kernel_name"],
-            "cutlass_moe_grouped_w4a16_v4",
+            "cutlass_moe_grouped_w4a16_v5",
         )
         self.assertEqual(result["max_abs_error"], 0.001)
 
@@ -196,7 +196,7 @@ class MoeGroupedW4A16BenchmarkTest(unittest.TestCase):
         )
         self.assertEqual(
             down["kernel_name"],
-            "cutlass_moe_grouped_w4a16_down_v2",
+            "cutlass_moe_grouped_w4a16_down_v3",
         )
         self.assertEqual(down["shape"]["K"], 768)
         self.assertEqual(down["shape"]["N"], 2048)
