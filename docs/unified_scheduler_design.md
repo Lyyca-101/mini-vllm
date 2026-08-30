@@ -4,7 +4,7 @@
 
 在本文固定的重构前快照中，Scheduler **不能严格称为 unified scheduler**。它支持 decode-first mixed batching，但核心仍以 `prefill_seqs` / `decode_seqs` 两类请求进行调度、KV 分配、执行准备和返回，因此属于“部分统一/具有 unified 特征，但核心仍是 prefill/decode 类型化 scheduler”。最直接的证据是 [`Scheduler.schedule()`](../nanovllm/engine/scheduler.py#L39-L97) 返回 `tuple[list[Sequence], list[Sequence]]`，而 [`ModelRunner._prepare_run()`](../nanovllm/engine/model_runner.py#L368-L386) 再按三种类型组合选择 `prepare_prefill`、`prepare_decode` 或 `prepare_mixed`。
 
-截至 2026-08-29，默认 engine、server、benchmark 和 Qwen3-MoE 诊断调用链使用唯一的 `SchedulerOutput -> ModelRunner.run() -> commit/rollback` 事务；benchmark 的执行形态只从 `num_scheduled_tokens` 派生为 `extend/single/heterogeneous`。Phase 6 legacy 清理已经完成：`Scheduler.schedule()` 只返回 `SchedulerOutput`，typed `postprocess/prepare_prefill/prepare_decode/prepare_mixed`、旧 KV allocate/append adapter 及 `Sequence.num_cached_tokens` 均已删除。Phase 5.1 已加入 `BatchDescriptor -> ExecutionPlan` dispatcher 与逐 step execution metrics；Qwen3-MoE 的 FlashAttention decode + Triton KV write 路径已完成 pure-decode CUDA Graph capture/replay 正确性验证，含 extend 的 step 仍单次 eager，`enforce_eager=True` 仍无条件 eager，策略 B split 尚未实现。benchmark-only 的 `PrefillFirstScheduler` 已按 `2f214426` 移植 prefill-first/disjoint policy，`bench_mixed.py` 现可在同一当前执行栈上做 `prefill_first` 与 `unified` 双进程 A/B；它不是默认 scheduler，也不是已废弃 mixed scheduler 的别名。
+截至 2026-08-29，默认 engine、server、benchmark 和 Qwen3-MoE 诊断调用链使用唯一的 `SchedulerOutput -> ModelRunner.run() -> commit/rollback` 事务；benchmark 的执行形态只从 `num_scheduled_tokens` 派生为 `extend/single/heterogeneous`。Phase 6 legacy 清理已经完成：`Scheduler.schedule()` 只返回 `SchedulerOutput`，typed `postprocess/prepare_prefill/prepare_decode/prepare_mixed`、旧 KV allocate/append adapter 及 `Sequence.num_cached_tokens` 均已删除。Phase 5 已加入 `BatchDescriptor -> ExecutionPlan` dispatcher、逐 step execution metrics 和 opt-in `split_graph_eager`：Qwen3-MoE 的 FlashAttention decode + Triton KV write 路径支持 pure-decode graph replay，也能把 heterogeneous step 派生为 extend eager 与 decode graph 两个 forward；`enforce_eager=True` 仍无条件 eager，默认 `single_forward` 仍保持 heterogeneous 单次 eager，因为首次 A800 pilot 中 split 增加完整 MoE forward 后性能回退。benchmark-only 的 `PrefillFirstScheduler` 已按 `2f214426` 移植 prefill-first/disjoint policy，`bench_mixed.py` 现可在同一当前执行栈上做 `prefill_first` 与 `unified` 双进程 A/B；它不是默认 scheduler，也不是已废弃 mixed scheduler 的别名。
 
 重构后的核心不变量是：
 
@@ -1070,9 +1070,89 @@ value validation；capture 只跳过需要 host sync 的 value check，shape、d
   `decode_graph`；capture 前后 graph 对象 ID 不变，没有重新 capture。
 
 这证明当前 Qwen3-MoE pure decode 能真实 replay，消除了策略 B correctness 的模型
-阻塞条件；它不证明 heterogeneous split 有收益。下一阶段仍需实现同一
-`SchedulerOutput` 派生的 extend-eager/decode-graph 双 forward、logits 合并及整步
-事务，再在 online late-arrival workload 上测量 break-even。
+阻塞条件；它不证明 heterogeneous split 有收益。后续 19.6 节继续验证同一
+`SchedulerOutput` 派生的双 forward、logits/KV 对齐和 online late-arrival pilot。
+
+### 19.6 2026-08-29 Qwen3-MoE heterogeneous split 实现与 pilot
+
+策略 B 现在作为显式 opt-in `execution_policy="split_graph_eager"` 实现；
+SchedulerOutput、KV reservation 和整步 commit/rollback 均不改变。Runner 对
+heterogeneous layout 的连续分组点切开输入：extend 组先执行 eager，single-token
+组再 replay 已捕获的 decode graph，最后按原 execution order 合并 logits。若
+`enforce_eager=True`，仍然整批 eager；若没有覆盖 decode 数量的 graph，整批
+回退 eager 并报告 `eager_graph_unavailable`。默认策略仍为
+`single_forward`，尚未根据成本模型自动选择 split。
+
+真实 Qwen3-MoE correctness 命令：
+
+```bash
+/root/miniconda3/bin/python scripts/run_qwen3_moe_cudagraph_smoke.py \
+  /opt/models/Qwen3-30B-A3B-GPTQ-Int4 \
+  --batch-sizes 1 2 4 \
+  --split-extend-tokens 3 \
+  --max-model-len 64 \
+  --gpu-memory-utilization 0.5 \
+  --summary-json docs/qwen3_moe_split_graph_eager_a800_20260829.json
+```
+
+原始结果保存在
+[qwen3_moe_split_graph_eager_a800_20260829.json](./qwen3_moe_split_graph_eager_a800_20260829.json)。
+`decode batch=1/2/4 × 2` 个输入变体共 6 个 heterogeneous case 全部通过：
+single-forward eager 与 split 的完整 logits、Top-1、所有层 decode KV 和 extend
+KV 均一致，max/mean absolute error 都为 0；split 指标分别报告 2 次 model
+forward、1/2/4 个 graph replay decode token、3 个 eager extend token和无 fallback。
+
+随后使用固定 unified Scheduler 做一次 online late-arrival pilot。两侧均为 8 个
+真实文本请求、prompt=128、output=8、初始 4 个请求、step 2 到达另外 4 个请求、
+token budget=256、max running=8、无 benchmark warmup；模型、kernel、随机种子
+和调度 step shape 完全相同，最终 completion token IDs 也完全相同。仅切换
+`execution_policy`。原始结果分别保存在
+[qwen3_moe_execution_single_forward_a800_20260829.json](./qwen3_moe_execution_single_forward_a800_20260829.json)
+和
+[qwen3_moe_execution_split_graph_eager_a800_20260829.json](./qwen3_moe_execution_split_graph_eager_a800_20260829.json)。
+
+可复现命令（两次 fresh process，运行顺序为 single 后 split）：
+
+```bash
+for policy in single_forward split_graph_eager; do
+  /root/miniconda3/bin/python bench.py \
+    --model /opt/models/Qwen3-30B-A3B-GPTQ-Int4 \
+    --scheduler-policy unified \
+    --execution-policy "$policy" \
+    --num-seqs 8 --input-len 128 --output-len 8 \
+    --initial-num-seqs 4 --late-arrival-step 2 \
+    --max-model-len 256 --max-num-batched-tokens 256 \
+    --engine-max-num-seqs 8 --gpu-memory-utilization 0.5 \
+    --prompt-source text --decode-attention-backend flash \
+    --kv-cache-write-backend triton --rms-norm-backend cutlass \
+    --qk-norm-rope-backend cutlass --quant-gemm-backend cutlass \
+    --no-warmup \
+    --json-out "docs/qwen3_moe_execution_${policy}_a800_20260829.json"
+done
+```
+
+| 指标 | single forward | split graph/eager |
+|---|---:|---:|
+| output tokens/s | 20.3421 | 18.3555 |
+| model forwards | 12 | 16 |
+| graph replay decode tokens | 39 | 56 |
+| eager decode tokens | 17 | 0 |
+| heterogeneous wall time | 1.2446 s | 1.7263 s |
+| initial ITL p99 | 0.3350 s | 0.4543 s |
+| late TTFT p99 | 0.9202 s | 1.2813 s |
+
+split 确实保护了 heterogeneous step 中的 17 个 decode token，使其全部 replay，
+但 4 个 heterogeneous step 各增加一次完整 Qwen3-MoE forward；本 case 中
+output throughput 下降约 9.8%，heterogeneous wall time 增加约 38.7%。这与
+当前 MoE 执行结构一致：第二个 forward 会再次遍历全部 48 层，并重新执行每层
+router、dispatch、grouped expert、combine，而不是只支付 decode attention graph
+开销。
+
+该结果是单机、单 seed、单次且无 workload warmup 的 pilot，不能推出 split 在所有
+batch/extend shape 下都更差，也不能据此设置自动阈值。它足以否定“只要 graph
+覆盖率提高就应默认 split”，因此当前保持 opt-in。下一步需要交替运行顺序、多重复，
+并扫描 decode request 数与 extend token 数，建立 A800 上的 break-even 曲线后再
+决定是否加入 `auto` 阈值。
 
 ## 20. 分阶段迁移计划、文件清单与完成标准
 
@@ -1151,7 +1231,7 @@ value validation；capture 只跳过需要 host sync 的 value check，shape、d
 
 风险：split 双 forward 开销、TP collective order、graph padding污染 slot mapping。完成标准：纯 decode 命中率不回退；mixed 中被 split 的 decode tokens 确实 replay；所有 fallback 有明确 reason metric。
 
-当前进度：dispatcher 骨架、策略 A 路由及指标已实现；`PrefillFirstScheduler` 与 unified 的 Qwen3-MoE eager policy A/B 已完成一次 A800 归档测量；Qwen3-MoE 的 FlashAttention decode + Triton KV write 已完成 `bs=1/2/4` pure-decode graph replay 正确性验证。策略 B split 及 CUTLASS decode attention graph 当前没有实现。
+当前进度：dispatcher、策略 A、opt-in 策略 B 与指标均已实现；`PrefillFirstScheduler` 与 unified 的 Qwen3-MoE eager policy A/B 已完成一次 A800 归档测量；Qwen3-MoE 的 FlashAttention decode + Triton KV write 已完成 `bs=1/2/4` pure-decode replay 和 heterogeneous split 正确性验证。首次 online pilot 显示 split 在该 workload 上回退，因此默认仍是 `single_forward`，尚未实现自动 break-even 阈值；CUTLASS decode attention graph 当前没有实现。
 
 ### Phase 6：切默认、删除 legacy（已完成）
 

@@ -19,6 +19,7 @@ class Qwen3MoeCudaGraphSmokeTest(unittest.TestCase):
         self.assertEqual(args.max_model_len, 64)
         self.assertEqual(args.logits_atol, 1e-3)
         self.assertEqual(args.logits_rtol, 1e-4)
+        self.assertEqual(args.split_extend_tokens, 3)
         _validate_args(args)
 
     def test_validation_rejects_ambiguous_or_invalid_inputs(self):
@@ -39,6 +40,12 @@ class Qwen3MoeCudaGraphSmokeTest(unittest.TestCase):
         ])
         with self.assertRaisesRegex(ValueError, "non-negative"):
             _validate_args(negative_tolerance)
+
+        invalid_extend = parse_args([
+            "/model", "--split-extend-tokens", "1",
+        ])
+        with self.assertRaisesRegex(ValueError, "at least 2"):
+            _validate_args(invalid_extend)
 
     def test_decode_request_changes_only_the_scheduled_token(self):
         base_tokens = list(range(PREFIX_TOKENS + 1))

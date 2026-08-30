@@ -41,6 +41,7 @@ class BenchmarkConfig:
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
     quant_gemm_backend: str = "cutlass"
+    execution_policy: str = "single_forward"
     scheduler_policy: str = "unified"
     prompt_source: str = "random"
     initial_num_seqs: int | None = None
@@ -111,6 +112,7 @@ def make_config_echo(config: BenchmarkConfig) -> dict[str, Any]:
         "quant_gemm_backend_requested": (
             config.quant_gemm_backend
         ),
+        "execution_policy": config.execution_policy,
         "ignore_eos": IGNORE_EOS,
         "warmup": config.warmup,
         "sync_step_timing": config.sync_step_timing,
@@ -384,7 +386,10 @@ def validate_result(result: dict[str, Any]):
             raise AssertionError(
                 f"step {step['step_index']} batch shape invariant failed"
             )
-        if step["model_forward_count"] != 1:
+        expected_forwards = (
+            2 if step["execution_reason"] == "split_graph_eager" else 1
+        )
+        if step["model_forward_count"] != expected_forwards:
             raise AssertionError(
                 f"step {step['step_index']} forward count invariant failed"
             )
@@ -416,6 +421,7 @@ def run_benchmark(config: BenchmarkConfig, llm: LLM | None = None) -> dict[str, 
             "rms_norm_backend": config.rms_norm_backend,
             "qk_norm_rope_backend": config.qk_norm_rope_backend,
             "quant_gemm_backend": config.quant_gemm_backend,
+            "execution_policy": config.execution_policy,
         }
         if config.max_num_batched_tokens is not None:
             llm_kwargs["max_num_batched_tokens"] = config.max_num_batched_tokens
@@ -905,6 +911,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--quant-gemm-backend",
         choices=("triton", "cutlass", "auto"),
         default="cutlass",
+    )
+    parser.add_argument(
+        "--execution-policy",
+        choices=("single_forward", "split_graph_eager"),
+        default="single_forward",
     )
     parser.add_argument(
         "--scheduler-policy",

@@ -65,6 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--qk-norm-rope-backend", choices=("torch", "cutlass"), default="torch")
     parser.add_argument("--quant-gemm-backend", choices=("triton", "cutlass", "auto"), default="cutlass")
     parser.add_argument(
+        "--execution-policy",
+        choices=("single_forward", "split_graph_eager"),
+        default="single_forward",
+    )
+    parser.add_argument(
         "--enforce-eager",
         dest="enforce_eager",
         action="store_true",
@@ -116,6 +121,7 @@ def add_common_args(cmd: list[str], args: argparse.Namespace):
         "--rms-norm-backend", args.rms_norm_backend,
         "--qk-norm-rope-backend", args.qk_norm_rope_backend,
         "--quant-gemm-backend", args.quant_gemm_backend,
+        "--execution-policy", args.execution_policy,
     ])
     if args.input_len is not None:
         cmd.extend(["--input-len", str(args.input_len)])

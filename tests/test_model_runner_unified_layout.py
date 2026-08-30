@@ -195,6 +195,56 @@ class TestExecutionDispatcher(unittest.TestCase):
                     metrics.eager_extend_tokens, batch.num_extend_tokens
                 )
 
+    def test_opt_in_heterogeneous_split_uses_decode_graph(self):
+        batch = BatchDescriptor(
+            "heterogeneous", 4, 11, 1, 3, 8, 3, 8
+        )
+
+        plan = build_execution_plan(
+            batch,
+            False,
+            (1, 2, 4),
+            execution_policy="split_graph_eager",
+        )
+        metrics = plan.to_metrics(batch)
+
+        self.assertEqual(plan.execution_mode, "split")
+        self.assertEqual(
+            plan.decision_reason, ExecutionPlan.SPLIT_GRAPH_EAGER
+        )
+        self.assertEqual(plan.graph_batch_size, 4)
+        self.assertEqual(metrics.model_forward_count, 2)
+        self.assertEqual(metrics.graph_replay_decode_tokens, 3)
+        self.assertEqual(metrics.eager_decode_tokens, 0)
+        self.assertEqual(metrics.eager_extend_tokens, 8)
+        self.assertIsNone(metrics.fallback_reason)
+
+    def test_split_falls_back_when_decode_graph_is_unavailable(self):
+        batch = BatchDescriptor(
+            "heterogeneous", 6, 13, 1, 5, 8, 5, 8
+        )
+
+        plan = build_execution_plan(
+            batch,
+            False,
+            (1, 2, 4),
+            execution_policy="split_graph_eager",
+        )
+        metrics = plan.to_metrics(batch)
+
+        self.assertEqual(plan.execution_mode, "eager")
+        self.assertEqual(
+            plan.decision_reason,
+            ExecutionPlan.EAGER_GRAPH_UNAVAILABLE,
+        )
+        self.assertEqual(metrics.model_forward_count, 1)
+        self.assertEqual(metrics.graph_replay_decode_tokens, 0)
+        self.assertEqual(metrics.eager_decode_tokens, 5)
+        self.assertEqual(metrics.eager_extend_tokens, 8)
+        self.assertEqual(
+            metrics.fallback_reason, "eager_graph_unavailable"
+        )
+
     def test_missing_decode_graph_falls_back_with_explicit_reason(self):
         batch = BatchDescriptor(
             "single", 5, 5, 0, 5, 0, 5, 1
@@ -222,6 +272,75 @@ class TestExecutionDispatcher(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "must be positive"):
             build_cudagraph_batch_sizes(0)
+
+
+class TestSplitModelExecution(unittest.TestCase):
+    def tearDown(self):
+        reset_context()
+
+    def test_split_uses_disjoint_contexts_and_restores_full_context(self):
+        runner = ModelRunner.__new__(ModelRunner)
+        calls = []
+
+        def execute(input_ids, positions, plan):
+            context = get_context()
+            calls.append((
+                input_ids.clone(),
+                positions.clone(),
+                plan,
+                context,
+            ))
+            if plan.execution_mode == "eager":
+                return torch.tensor([[1.0, 2.0]])
+            return torch.tensor([[3.0, 4.0]])
+
+        runner._execute_model = Mock(side_effect=execute)
+        full_context = AttentionMetadata(
+            slot_mapping=torch.tensor([10, 11, 12, 20]),
+            num_extend_tokens=3,
+            extend_cu_seqlens_q=torch.tensor([0, 3]),
+            extend_cu_seqlens_k=torch.tensor([0, 3]),
+            max_extend_seqlen_q=3,
+            max_extend_seqlen_k=3,
+            extend_block_tables=torch.tensor([[1]]),
+            single_context_lens=torch.tensor([5]),
+            single_block_tables=torch.tensor([[2]]),
+            logit_indices=torch.tensor([2, 3]),
+        )
+        set_context(full_context)
+        batch = BatchDescriptor(
+            "heterogeneous", 2, 4, 1, 1, 3, 1, 3
+        )
+        plan = ExecutionPlan(
+            "split",
+            ExecutionPlan.SPLIT_GRAPH_EAGER,
+            graph_batch_size=1,
+        )
+
+        actual = runner._run_split_model(
+            torch.tensor([1, 2, 3, 4]),
+            torch.tensor([0, 1, 2, 4]),
+            batch,
+            plan,
+        )
+
+        torch.testing.assert_close(
+            actual, torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+        )
+        self.assertEqual(len(calls), 2)
+        extend_ids, _, extend_plan, extend_context = calls[0]
+        single_ids, _, single_plan, single_context = calls[1]
+        self.assertEqual(extend_ids.tolist(), [1, 2, 3])
+        self.assertEqual(extend_plan.execution_mode, "eager")
+        self.assertTrue(extend_context.has_extend)
+        self.assertFalse(extend_context.has_single)
+        self.assertEqual(extend_context.logit_indices.tolist(), [2])
+        self.assertEqual(single_ids.tolist(), [4])
+        self.assertEqual(single_plan.execution_mode, "cuda_graph")
+        self.assertFalse(single_context.has_extend)
+        self.assertTrue(single_context.has_single)
+        self.assertIsNone(single_context.logit_indices)
+        self.assertIs(get_context(), full_context)
 
 
 class TestModelRunnerWarmup(unittest.TestCase):
@@ -277,6 +396,7 @@ class TestModelRunnerLogitSelection(unittest.TestCase):
     def test_run_model_selects_one_hidden_state_per_request(self):
         runner = ModelRunner.__new__(ModelRunner)
         runner.enforce_eager = True
+        runner.execution_policy = "single_forward"
         hidden_states = torch.arange(20, dtype=torch.float32).reshape(5, 4)
         runner.model = Mock()
         runner.model.return_value = hidden_states

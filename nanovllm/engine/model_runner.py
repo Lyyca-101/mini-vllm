@@ -99,7 +99,7 @@ class BatchDescriptor:
 
 @dataclass(frozen=True)
 class ExecutionPlan:
-    """A dispatcher decision; split execution is reserved for a later phase."""
+    """A dispatcher decision derived from one unified execution batch."""
 
     execution_mode: str
     decision_reason: str
@@ -114,22 +114,26 @@ class ExecutionPlan:
     def to_metrics(self, batch: BatchDescriptor) -> ExecutionMetrics:
         uses_graph = self.decision_reason == self.DECODE_GRAPH
         uses_eager = self.execution_mode == "eager"
+        uses_split = self.decision_reason == self.SPLIT_GRAPH_EAGER
         return ExecutionMetrics(
             batch_shape=batch.batch_shape,
             execution_mode=self.execution_mode,
             decision_reason=self.decision_reason,
-            model_forward_count=1,
+            model_forward_count=2 if uses_split else 1,
             graph_replay_decode_tokens=(
-                batch.num_single_tokens if uses_graph else 0
+                batch.num_single_tokens
+                if uses_graph or uses_split else 0
             ),
             eager_decode_tokens=(
                 batch.num_single_tokens if uses_eager else 0
             ),
             eager_extend_tokens=(
-                batch.num_extend_tokens if uses_eager else 0
+                batch.num_extend_tokens
+                if uses_eager or uses_split else 0
             ),
             fallback_reason=(
-                None if uses_graph else self.decision_reason
+                None
+                if uses_graph or uses_split else self.decision_reason
             ),
         )
 
@@ -138,11 +142,17 @@ def build_execution_plan(
     batch: BatchDescriptor,
     enforce_eager: bool,
     graph_batch_sizes: tuple[int, ...],
+    execution_policy: str = "single_forward",
 ) -> ExecutionPlan:
-    """Choose the existing eager/decode-graph path without changing policy."""
+    """Choose eager, decode graph, or an opt-in heterogeneous split."""
+    if execution_policy not in (
+        "single_forward",
+        "split_graph_eager",
+    ):
+        raise ValueError(f"unknown execution policy {execution_policy!r}")
     if enforce_eager:
         return ExecutionPlan("eager", ExecutionPlan.EAGER_ENFORCED)
-    if batch.num_extend_tokens:
+    if batch.num_extend_tokens and not batch.num_single_tokens:
         return ExecutionPlan("eager", ExecutionPlan.EAGER_EXTEND)
     graph_batch_size = next(
         (
@@ -151,6 +161,24 @@ def build_execution_plan(
         ),
         None,
     )
+    if batch.num_extend_tokens:
+        if (
+            execution_policy == "split_graph_eager"
+            and graph_batch_size is not None
+        ):
+            return ExecutionPlan(
+                "split",
+                ExecutionPlan.SPLIT_GRAPH_EAGER,
+                graph_batch_size=graph_batch_size,
+            )
+        if (
+            execution_policy == "split_graph_eager"
+            and graph_batch_size is None
+        ):
+            return ExecutionPlan(
+                "eager", ExecutionPlan.EAGER_GRAPH_UNAVAILABLE
+            )
+        return ExecutionPlan("eager", ExecutionPlan.EAGER_EXTEND)
     if graph_batch_size is None:
         return ExecutionPlan(
             "eager", ExecutionPlan.EAGER_GRAPH_UNAVAILABLE
@@ -271,6 +299,7 @@ class ModelRunner:
         hf_config = config.hf_config
         self.block_size = config.kvcache_block_size
         self.enforce_eager = config.enforce_eager
+        self.execution_policy = config.execution_policy
         self.world_size = config.tensor_parallel_size
         self.rank = rank
         self.event = event
@@ -596,16 +625,26 @@ class ModelRunner:
         positions: torch.Tensor,
         batch: BatchDescriptor,
     ):
-        context = get_context()
         graph_batch_sizes = tuple(getattr(self, "graphs", ()))
         plan = build_execution_plan(
-            batch, self.enforce_eager, graph_batch_sizes
+            batch,
+            self.enforce_eager,
+            graph_batch_sizes,
+            self.execution_policy,
         )
         self.last_execution_plan = plan
         self.last_execution_metrics = plan.to_metrics(batch)
+        if plan.execution_mode == "split":
+            return self._run_split_model(
+                input_ids, positions, batch, plan
+            )
+        return self._execute_model(input_ids, positions, plan)
+
+    def _execute_model(self, input_ids, positions, plan):
+        context = get_context()
         if plan.execution_mode == "eager":
             hidden_states = self.model(input_ids, positions)
-        else:
+        elif plan.execution_mode == "cuda_graph":
             bs = input_ids.size(0)
             graph = self.graphs[plan.graph_batch_size]
             graph_vars = self.graph_vars
@@ -621,9 +660,68 @@ class ModelRunner:
             ] = context.single_block_tables
             graph.replay()
             hidden_states = graph_vars["outputs"][:bs]
+        else:
+            raise RuntimeError(
+                f"cannot directly execute mode {plan.execution_mode!r}"
+            )
         if context.logit_indices is not None:
             hidden_states = hidden_states[context.logit_indices].contiguous()
         return self.model.compute_logits(hidden_states)
+
+    def _run_split_model(
+        self,
+        input_ids: torch.Tensor,
+        positions: torch.Tensor,
+        batch: BatchDescriptor,
+        plan: ExecutionPlan,
+    ):
+        """Run extend eagerly and single-token requests through a graph."""
+        context = get_context()
+        if not context.has_extend or not context.has_single:
+            raise RuntimeError(
+                "split execution requires heterogeneous attention metadata"
+            )
+        if context.logit_indices is None:
+            raise RuntimeError("split execution requires logit indices")
+
+        split_at = batch.num_extend_tokens
+        extend_context = AttentionMetadata(
+            slot_mapping=context.slot_mapping[:split_at],
+            num_extend_tokens=split_at,
+            extend_cu_seqlens_q=context.extend_cu_seqlens_q,
+            extend_cu_seqlens_k=context.extend_cu_seqlens_k,
+            max_extend_seqlen_q=context.max_extend_seqlen_q,
+            max_extend_seqlen_k=context.max_extend_seqlen_k,
+            extend_block_tables=context.extend_block_tables,
+            logit_indices=context.logit_indices[
+                :batch.num_extend_requests
+            ],
+        )
+        single_context = AttentionMetadata(
+            slot_mapping=context.slot_mapping[split_at:],
+            single_context_lens=context.single_context_lens,
+            single_block_tables=context.single_block_tables,
+        )
+        try:
+            set_context(extend_context)
+            extend_logits = self._execute_model(
+                input_ids[:split_at],
+                positions[:split_at],
+                ExecutionPlan("eager", ExecutionPlan.EAGER_EXTEND),
+            )
+            set_context(single_context)
+            single_logits = self._execute_model(
+                input_ids[split_at:],
+                positions[split_at:],
+                ExecutionPlan(
+                    "cuda_graph",
+                    ExecutionPlan.DECODE_GRAPH,
+                    graph_batch_size=plan.graph_batch_size,
+                ),
+            )
+            return torch.cat((extend_logits, single_logits))
+        finally:
+            set_context(context)
 
     def run(
         self,

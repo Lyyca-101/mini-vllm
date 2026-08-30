@@ -22,6 +22,7 @@ class Config:
     rms_norm_backend: str = "torch"
     qk_norm_rope_backend: str = "torch"
     quant_gemm_backend: str = "cutlass"
+    execution_policy: str = "single_forward"
     hf_config: AutoConfig | None = None
     eos: int = -1
     kvcache_block_size: int = 256
@@ -51,6 +52,14 @@ class Config:
             raise ValueError(
                 "quant_gemm_backend must be \"triton\", \"cutlass\", "
                 "or \"auto\""
+            )
+        if self.execution_policy not in (
+            "single_forward",
+            "split_graph_eager",
+        ):
+            raise ValueError(
+                "execution_policy must be \"single_forward\" or "
+                "\"split_graph_eager\""
             )
         if (
             self.decode_attention_backend == "cutlass"
