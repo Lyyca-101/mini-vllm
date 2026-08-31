@@ -30,6 +30,13 @@ LM head、kernel launch，还是框架调度/执行开销。
   W4A16 auto（P0.1 后的默认）+ CUDA Graph 开启（smoke 已验证
   graph replay 覆盖全部 decode token）。
 
+> **归档说明（2026-09-01）**：`results/vs_vllm_ab_raw/` 的逐 run 原始
+> 记录（含 workload token 转储）已停止 git 追踪——聚合汇总
+> `vs_vllm_ab.json` / `vs_vllm_ab_large.json` 覆盖 note 引用的全部
+> 信息量；原始目录归档在持久网盘 `/root/autodl-fs/results-archive/
+> vs_vllm_ab_raw/`。`.gitignore` 含对应规则，后续运行的新 raw 不再
+> 进库。
+
 ## 3. 环境
 
 ```text
