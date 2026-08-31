@@ -46,7 +46,7 @@ def parse_args(argv=None):
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument(
         "--candidate-backend",
-        choices=("cutlass", "auto"),
+        choices=("cutlass", "grouped", "auto"),
         default="cutlass",
     )
     parser.add_argument(

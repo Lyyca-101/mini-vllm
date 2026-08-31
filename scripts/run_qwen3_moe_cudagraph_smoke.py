@@ -53,7 +53,7 @@ def parse_args(argv=None):
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.5)
     parser.add_argument(
         "--quant-gemm-backend",
-        choices=("triton", "cutlass", "auto"),
+        choices=("triton", "cutlass", "grouped", "auto"),
         default="cutlass",
     )
     parser.add_argument("--logits-atol", type=float, default=1e-3)

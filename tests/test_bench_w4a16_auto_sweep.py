@@ -135,23 +135,23 @@ class TestCaseMatrix(unittest.TestCase):
         self.assertEqual(case.engine_max_num_seqs, 4)
         self.assertEqual(case.case_id, "b4_p512_o16")
 
-    def test_expected_auto_routing_uses_projection_thresholds(self):
-        # Prefill M = 4 * 128 = 512: above every threshold, so all dense
-        # projections go to CUTLASS. Decode M = 4 is below all thresholds,
-        # so decode stays on Triton.
-        prefill_all_cutlass = SweepCase(4, 128, 16)
+    def test_expected_auto_routing_uses_grouped_dense(self):
+        # The V7 grouped-kernel dense entry wins the whole M curve for the
+        # attention projections, so auto routes every phase to it regardless
+        # of the old AUTO_CUTLASS_MIN_M thresholds.
+        prefill_large = SweepCase(4, 128, 16)
         self.assertEqual(
-            prefill_all_cutlass.expected_auto_routing(),
+            prefill_large.expected_auto_routing(),
             {
-                "prefill": {"q_proj": "cutlass", "kv_proj": "cutlass", "o_proj": "cutlass"},
-                "decode": {"q_proj": "triton", "kv_proj": "triton", "o_proj": "triton"},
+                "prefill": {"q_proj": "grouped", "kv_proj": "grouped", "o_proj": "grouped"},
+                "decode": {"q_proj": "grouped", "kv_proj": "grouped", "o_proj": "grouped"},
             },
         )
-        # Prefill M = 128 is below the kv_proj threshold (256) only.
+        # Small prefill and single-request decode route the same way.
         mixed = SweepCase(1, 128, 16)
         self.assertEqual(
             mixed.expected_auto_routing()["prefill"],
-            {"q_proj": "cutlass", "kv_proj": "triton", "o_proj": "cutlass"},
+            {"q_proj": "grouped", "kv_proj": "grouped", "o_proj": "grouped"},
         )
 
 

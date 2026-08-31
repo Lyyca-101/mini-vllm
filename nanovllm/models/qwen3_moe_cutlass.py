@@ -8,6 +8,7 @@ from kernels.attention.cutlass_qk_norm_rope_loader import (
     cutlass_qk_norm_rope,
 )
 from kernels.moe.cutlass_grouped_w4a16_loader import (
+    cutlass_grouped_w4a16_dense,
     cutlass_grouped_w4a16_expert,
 )
 from kernels.moe.cutlass_moe_combine_loader import cutlass_moe_combine
@@ -41,8 +42,19 @@ AUTO_CUTLASS_MIN_M = {
     (4096, 2048): 64,
 }
 
+# Attention projections served by the V7 grouped-kernel dense entry. The
+# kernel-level sweep (docs/kernel_notes/dense_w4a16_decode_bandwidth.md)
+# shows it ahead of both the Triton and the V0 CUTLASS kernels across the
+# whole M curve, so the auto policy routes these shapes to it unconditionally
+# and the AUTO_CUTLASS_MIN_M thresholds only survive for other shapes.
+GROUPED_DENSE_SHAPES = frozenset(
+    ((2048, 4096), (2048, 512), (4096, 2048))
+)
+
 
 def select_auto_quant_gemm_backend(m: int, k: int, n: int) -> str:
+    if (k, n) in GROUPED_DENSE_SHAPES:
+        return "grouped"
     threshold = AUTO_CUTLASS_MIN_M.get((k, n))
     if threshold is None:
         return "triton"
@@ -80,10 +92,10 @@ class Qwen3MoeCutlassBackend:
     supports_context_attention = True
 
     def __init__(self, quant_gemm_backend: str = "cutlass"):
-        if quant_gemm_backend not in ("triton", "cutlass", "auto"):
+        if quant_gemm_backend not in ("triton", "cutlass", "grouped", "auto"):
             raise ValueError(
                 "quant_gemm_backend must be \"triton\", \"cutlass\", "
-                "or \"auto\""
+                "\"grouped\", or \"auto\""
             )
         self.quant_gemm_backend = quant_gemm_backend
 
@@ -99,6 +111,11 @@ class Qwen3MoeCutlassBackend:
                 x.shape[1],
                 weights.qweight.shape[1],
             )
+        if backend == "grouped":
+            return cutlass_grouped_w4a16_dense(
+                x,
+                *weights.as_tuple(),
+            ).to(x.dtype)
         kernel = (
             w4a16_gptq_triton
             if backend == "triton"
@@ -200,6 +217,7 @@ class Qwen3MoeCutlassBackend:
 
 __all__ = [
     "AUTO_CUTLASS_MIN_M",
+    "GROUPED_DENSE_SHAPES",
     "Qwen3MoeCutlassBackend",
     "select_auto_quant_gemm_backend",
 ]

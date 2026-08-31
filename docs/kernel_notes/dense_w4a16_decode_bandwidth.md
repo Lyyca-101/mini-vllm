@@ -7,7 +7,9 @@
 标量内核，prefill 路由目标）
 结论状态：**decode dense 路径实测仅 0.2–1.4% 可达带宽，为 b4 step 剩余
 最大块（~70%）；把 V7 grouped 内核以 kDense 模板复用为 dense 入口后，
-内核级 4.9–16.1x（对 Triton）/ 5.6–9.1x（对 CUTLASS V0），全曲线无回退。**
+内核级 4.9–16.1x（对 Triton）/ 5.6–9.1x（对 CUTLASS V0）；接入模型
+默认 auto 路由后 b4 decode forward 53.4 → 21.1ms（2.53x），全部
+gate 通过。**
 
 ## 1. 方法
 
@@ -86,18 +88,52 @@ tests       tests/kernels/test_cutlass_grouped_w4a16.py +6（16/16 通过，
   仅 4 个 CTA），每 CTA ~38µs 的 K 串行流送地板主导——与 MoE 侧
   T=1 的延迟受限区同构。
 
-## 5. 下一步（按证据排序）
+## 5. 模型接入与 step 级结果（2026-08-31 追加）
 
-1. **接入模型路径**（本线最大剩余价值）：qwen3 dense 投影路由到
-   `cutlass_grouped_w4a16_dense`（含融合 qkv 的 (2048,5120) 实例化），
-   跑 cudagraph smoke + 语义 gate + b4 相位剖分，兑现 ~39ms/step。
-2. **小 M 的 CTA 饥饿**：K-split（split-K + 归约）或更窄 N tile
-  （kBlockN=64/32）把每投影 CTA 数抬到 >108；与 MoE 侧 T=1 区同一
-  问题域。
-3. auto 后端阈值重估：grouped dense 全曲线优于两个旧后端，接入后
-   decode/prefill 均可直连（`AUTO_CUTLASS_MIN_M` 可能整体退役）。
+接入面比预想小：模型用的是**分离的 q/k/v 投影**（非融合 qkv），四个
+dense 形状全部已被 dense 入口覆盖，**(2048,5120) 实例化并不需要**。
 
-## 6. 复现命令
+- 路由：`qwen3_moe_cutlass.py` 新增 `GROUPED_DENSE_SHAPES`；`auto`
+  对三个 attention 形状**全 M** 返回 `"grouped"`（内核级全曲线占优，
+  `AUTO_CUTLASS_MIN_M` 阈值对这三个形状退役，其他形状仍走原阈值）；
+  显式 `triton`/`cutlass` 保留作 A/B；config 与各 CLI 接受 `grouped`。
+- 验证（全部通过）：
+  - 模型路由单测 76/76（含新增 grouped 路由/接受用例，阈值用例改写）；
+  - cudagraph smoke 12/12（`--quant-gemm-backend auto`，logits 误差 0，
+    `results/qwen3_moe_cudagraph_grouped_dense_a800_20260831.json`）；
+  - 语义 gate 5/5：NLL delta ≈0、route overlap 1.000000——比 Triton
+    路径（0.00341 / 0.9997）更贴近 fp16 reference，因 dense 全 M 均为
+    fp32 累加（`results/qwen3_moe_dense_accuracy_auto_grouped_dense_a800_20260831.json`）；
+  - minivllm 推荐组合 smoke prefix match 保持。
+- **step 级**（`results/step_phase_profile_b4_grouped_dense_a800_20260831.json`）：
+
+```text
+b4 decode forward p50:  53.4 → 21.1 ms  (2.53x)
+b4 decode step wall:    ~54  → 21.8 ms
+b4 extend forward p50: 298.9 → 185.7 ms (1.61x)
+宿主相位合计 <0.5ms —— step 仍完全 kernel-bound
+```
+
+- 实测省 32.3ms，略低于内核级预估 ~39ms（q/kv/o 换算未计入逐 launch
+  旁路与剩余成分的叠加）；自 v3 起点 decode forward 累计
+  **75.7 → 21.1ms（3.6x）**。
+- 与 upstream vLLM 的新鲜对照待 AutoDL 环境（本机无 qwen-vllm venv）；
+  旧档 `vs_vllm_ab.md` 的比例不外推。
+
+## 6. 下一步（按证据排序）
+
+1. **per-kernel 占比表**（升为第一优先）：21.1ms 的构成未知——expert
+   GEMM ~9.7ms + dense ~9.7ms 之外还有 attention/norm/router/dispatch/
+   combine/swiglu/lm_head ~2ms 的账对不上，需要 step 级逐算子分解
+   定位下一个最大块。
+2. **dense 小 M 的 CTA 饥饿**：K-split（split-K + 归约）或更窄 N tile
+  （kBlockN=64/32）把每投影 CTA 数抬到 >108；kv_proj 43µs 仍只有
+  0.9% 带宽（4 CTA），q_proj 44µs 6.7%（32 CTA）。
+3. gate/up 两次 grouped 调用合并（原型在库，需同步 V7 主循环）。
+4. M64 寄存器压力（255 regs）：若 prefill 成为目标再投入。
+5. `cutlass_grouped_w4a16_gate_up_swiglu.cu` 仍为 V3 内核（bench-only）。
+
+## 7. 复现命令
 
 ```bash
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
@@ -110,4 +146,16 @@ env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   /root/miniconda3/bin/python -m unittest tests.kernels.test_cutlass_grouped_w4a16
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   /root/miniconda3/bin/python -m unittest tests.kernels.test_bench_w4a16
+
+# 模型接入验证（auto 默认即路由 grouped dense）：
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -B scripts/run_qwen3_moe_cudagraph_smoke.py \
+  --quant-gemm-backend auto /opt/models/Qwen3-30B-A3B-GPTQ-Int4
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -B scripts/evaluate_qwen3_moe_dense_accuracy.py \
+  --candidate-backend auto /opt/models/Qwen3-30B-A3B-GPTQ-Int4
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -B scripts/profile_step_phases.py \
+  --json-out docs/kernel_notes/results/step_phase_profile_b4_grouped_dense.json \
+  /opt/models/Qwen3-30B-A3B-GPTQ-Int4
 ```

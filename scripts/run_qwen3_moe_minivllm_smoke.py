@@ -118,7 +118,7 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--quant-gemm-backend",
-        choices=("triton", "cutlass", "auto"),
+        choices=("triton", "cutlass", "grouped", "auto"),
         default="auto",
     )
     parser.add_argument(

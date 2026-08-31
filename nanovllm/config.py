@@ -50,10 +50,16 @@ class Config:
             raise ValueError(
                 "qk_norm_rope_backend must be \"torch\" or \"cutlass\""
             )
-        if self.quant_gemm_backend not in ("triton", "cutlass", "auto", None):
+        if self.quant_gemm_backend not in (
+            "triton",
+            "cutlass",
+            "grouped",
+            "auto",
+            None,
+        ):
             raise ValueError(
                 "quant_gemm_backend must be \"triton\", \"cutlass\", "
-                "\"auto\", or None (per-family default)"
+                "\"grouped\", \"auto\", or None (per-family default)"
             )
         if self.execution_policy not in (
             "single_forward",

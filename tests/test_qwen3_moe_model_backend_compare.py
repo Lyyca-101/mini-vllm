@@ -77,9 +77,22 @@ class QuantGemmBackendConfigTest(unittest.TestCase):
     def test_config_rejects_unknown_quant_backend(self, _isdir):
         with self.assertRaisesRegex(
             ValueError,
-            'must be "triton", "cutlass", "auto", or None',
+            'must be "triton", "cutlass", "grouped", "auto", or None',
         ):
             Config("/model", quant_gemm_backend="unknown")
+
+    @patch("nanovllm.config.AutoConfig.from_pretrained")
+    @patch("nanovllm.config.os.path.isdir", return_value=True)
+    def test_config_accepts_grouped_quant_backend(
+        self,
+        _isdir,
+        from_pretrained,
+    ):
+        from_pretrained.return_value = SimpleNamespace(
+            max_position_embeddings=4096
+        )
+        config = Config("/model", quant_gemm_backend="grouped")
+        self.assertEqual(config.quant_gemm_backend, "grouped")
 
     @patch("nanovllm.config.AutoConfig.from_pretrained")
     @patch("nanovllm.config.os.path.isdir", return_value=True)
@@ -183,7 +196,7 @@ class Qwen3MoeDenseQuantRoutingTest(unittest.TestCase):
     def test_unknown_route_is_rejected(self):
         with self.assertRaisesRegex(
             ValueError,
-            'must be "triton", "cutlass", or "auto"',
+            'must be "triton", "cutlass", "grouped", or "auto"',
         ):
             Qwen3MoeCutlassBackend("unknown")
 
@@ -218,14 +231,16 @@ class Qwen3MoeDenseQuantRoutingTest(unittest.TestCase):
         selector.assert_called_once_with(32, 2048, 4096)
         cutlass.assert_called_once_with(x, *weights.as_tuple())
 
-    def test_auto_route_uses_shape_specific_thresholds(self):
+    def test_auto_route_uses_grouped_dense_for_attention_shapes(self):
+        # The V7 grouped-kernel dense entry wins the whole M curve for the
+        # attention projections, so the auto policy routes them at any M.
         cases = (
-            (31, 2048, 4096, "triton"),
-            (32, 2048, 4096, "cutlass"),
-            (255, 2048, 512, "triton"),
-            (256, 2048, 512, "cutlass"),
-            (63, 4096, 2048, "triton"),
-            (64, 4096, 2048, "cutlass"),
+            (1, 2048, 4096, "grouped"),
+            (512, 2048, 4096, "grouped"),
+            (1, 2048, 512, "grouped"),
+            (512, 2048, 512, "grouped"),
+            (1, 4096, 2048, "grouped"),
+            (512, 4096, 2048, "grouped"),
         )
         for m, k, n, expected in cases:
             with self.subTest(m=m, k=k, n=n):
@@ -233,6 +248,20 @@ class Qwen3MoeDenseQuantRoutingTest(unittest.TestCase):
                     select_auto_quant_gemm_backend(m, k, n),
                     expected,
                 )
+
+    @patch(
+        "nanovllm.models.qwen3_moe_cutlass.cutlass_grouped_w4a16_dense"
+    )
+    def test_grouped_route_uses_dense_entry(self, grouped_dense):
+        grouped_dense.return_value = self.expected
+        backend = Qwen3MoeCutlassBackend("grouped")
+
+        actual = backend._linear(self.x, self.weights)
+
+        self.assertEqual(actual.dtype, self.x.dtype)
+        grouped_dense.assert_called_once_with(
+            self.x, *self.weights.as_tuple()
+        )
 
     def test_auto_route_falls_back_to_triton_for_unknown_shape(self):
         self.assertEqual(
