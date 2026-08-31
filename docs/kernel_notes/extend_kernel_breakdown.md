@@ -90,15 +90,6 @@ decode forward: 13.13 ms 不变（图路径本就跳过校验，零扰动）
 - gate：cudagraph 12/12、语义 5/5（NLL/overlap 与基线同值）、
   minivllm prefix match、校验单测 6/6 + 内核套件 41/41。
 
-## 5. 复现命令
-
-```bash
-env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  /root/miniconda3/bin/python -B scripts/profile_step_kernels.py \
-  --profile-phase extend \
-  --json-out docs/kernel_notes/results/step_kernel_profile_b4p128_extend.json \
-  /opt/models/Qwen3-30B-A3B-GPTQ-Int4
-```
 ### 4.2 dense M16/M64 形状感知阈值（2026-08-31 追加）
 
 A/B（env 强制 M16 vs M64，12 个测点）显示交叉点是**形状依赖**的：
@@ -121,4 +112,39 @@ decode forward: 13.13 ms 不变
 ```
 
 - gate：cudagraph 12/12、语义 5/5、minivllm prefix match、单测 31/31。
+
+### 4.3 extend 图捕获 PoC：上限 1.41x（2026-08-31 追加）
+
+`scripts/bench_extend_graph_poc.py`：常驻 48 层 CUTLASS 栈（引擎无关），
+同一 512-token forward 分别 eager 计时与 CUDA graph 捕获重放计时
+（`results/extend_graph_poc_b4p512_a800_20260831.json`）：
+
+```text
+eager p50:        131.8 ms（与引擎 extend forward 130.2ms 吻合——PoC 忠实）
+graph replay p50:  93.6 ms   → 1.41x
+replay == eager:  逐位一致（捕获合法，无隐藏 host 同步）
+```
+
+- **桶捕获 prefill 的可回收上限 ~38ms**（130→~94ms），是剩余 56ms
+  间隙的大头但非全部：重放 93.6ms vs kernel 总时间 ~72ms，图内仍余
+  ~21ms 的 kernel 间设备端间隙（每层几十个小 kernel 的调度）。
+- 工程含义：engine 侧需要 prefill 分桶静态形状 + 输入缓冲复用
+  （decode 图机制延伸）；按本 PoC，投入产出为 extend/TTFT 1.4x，
+  值得做但是独立的大工程项。捕获逐位一致也说明当前 kernel 栈
+  （含 split-K、tile 规则、校验缓存）完全 capture-safe。
+
+## 5. 复现命令
+
+```bash
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -B scripts/profile_step_kernels.py \
+  --profile-phase extend \
+  --json-out docs/kernel_notes/results/step_kernel_profile_b4p128_extend.json \
+  /opt/models/Qwen3-30B-A3B-GPTQ-Int4
+
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -B scripts/bench_extend_graph_poc.py \
+  --json-out docs/kernel_notes/results/extend_graph_poc_b4p512.json \
+  /opt/models/Qwen3-30B-A3B-GPTQ-Int4
+```
 

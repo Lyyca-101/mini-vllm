@@ -1,0 +1,28 @@
+{
+  "benchmark_kind": "extend_graph_poc",
+  "schema_version": 1,
+  "git_commit": "808d0564dba8dece3e4942fdca79c775a46bc208",
+  "device_name": "NVIDIA A800 80GB PCIe",
+  "torch_version": "2.5.1+cu124",
+  "cuda_version": "12.4",
+  "config": {
+    "model": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+    "tokens": 512,
+    "num_layers": 48,
+    "warmup_iters": 3,
+    "bench_iters": 10,
+    "load_ms": 19779.427455738187
+  },
+  "eager_ms": {
+    "p50": 131.7724151611328,
+    "min": 131.52972412109375,
+    "mean": 131.77323303222656
+  },
+  "graph_replay_ms": {
+    "p50": 93.58335876464844,
+    "min": 93.56390380859375,
+    "mean": 93.58766174316406
+  },
+  "speedup_p50": 1.4080752913830068,
+  "replay_matches_eager": true
+}
