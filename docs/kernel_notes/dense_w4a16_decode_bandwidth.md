@@ -162,18 +162,42 @@ dense 块（含归约 kernel）: 8.72 → 2.68 ms (3.3x)
 - **v3 起点累计：75.7 → 15.1ms（5.0x）**。moe grouped（6.37ms / 41.3%）
   重新成为第一大块。
 
-## 7. 下一步（按证据排序）
+## 7. dense fp16 直出：dtype cast 清理第一刀（2026-08-31 追加）
+
+占比表显示每层 6 次 `direct_copy` 共 ~1.5ms，其中 4 次是 dense 投影
+输出的 `.to(fp16)`。修复：`kOutputHalf` 模板参数让 dense epilogue 直接
+存 FP16（`__float2half_rn`，与 `.to(half)` 逐位一致——语义 gate 数字
+与改前完全相同证实了这一点）；split 路径用 FP32 实例写 partials、归约
+kernel 转 FP16，splits==1 用直出实例。模型侧 `_linear` 的 `.to()` 变
+no-op，零模型改动。
+
+- 单测 22/22（误差升至 ~0.002–0.004 = fp16 舍入水平，容差内）；
+  moe 实例化不受影响（67.6/167.9µs 逐位不变）。
+- step 级（`results/step_kernel_profile_b4_fp16out_a800_20260831.json`）：
+
+```text
+b4 decode forward: 15.08 → 14.38 ms
+direct_copy: 433 → 242 次/步（-191 = 每层 4 次 dense cast），1469 → 783 µs
+"other" 类: 4.07 → 3.34 ms
+```
+
+- gate：cudagraph 12/12、语义 5/5（与改前逐位同值）、minivllm prefix
+  match。剩余 242 次/步 direct_copy 属 expert 路径（down 输出 cast、
+  router_weights.float 等），留待后续。
+
+## 8. 下一步（按证据排序）
 
 1. ~~per-kernel 占比表~~ → `decode_step_kernel_breakdown.md`（split-K 后
    构成见其 §6）。
 2. ~~dense 小 M CTA 饥饿~~：已完成（§6）。
-3. router GEMM / dtype cast / metadata 去重（各 ~1.5ms 量级非 GEMM
-   开销，见占比表）。
-4. gate/up 两次 grouped 调用合并（moe 块 6.4ms 为现第一大块）。
+3. 非 GEMM 开销清理：~~dense fp16 直出~~已完成（§7）；剩余 router
+   GEMM（单 CTA 流送 0.5MB/层，~1.3ms 上限）、expert 路径 cast
+   （242 次/步 direct_copy，~0.8ms）、metadata 去重（~0.68ms）。
+4. gate/up 两次 grouped 调用合并（moe 块 6.38ms 为现第一大块，41%）。
 5. M64 寄存器压力（255 regs）：若 prefill 成为目标再投入。
 6. `cutlass_grouped_w4a16_gate_up_swiglu.cu` 仍为 V3 内核（bench-only）。
 
-## 8. 复现命令
+## 9. 复现命令
 
 ```bash
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \

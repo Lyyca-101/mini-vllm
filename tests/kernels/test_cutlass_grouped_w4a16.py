@@ -606,6 +606,11 @@ class CutlassGroupedW4A16DenseTest(unittest.TestCase):
             hidden_states, qweight, qzeros, scales, g_idx
         )
         torch.cuda.synchronize()
+        self.assertEqual(actual.dtype, torch.float16)
+        # Compare against the fp16-rounded expectation: the epilogue stores
+        # round-to-nearest halves, exactly like expected.to(float16).
+        actual = actual.float()
+        expected = expected.to(torch.float16).float()
         error = (actual - expected).abs()
         print(
             f"dense grouped W4A16 K={input_size} N={output_size} M={m}: "

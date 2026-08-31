@@ -55,7 +55,10 @@
 // skips the expert-offset metadata kernel and the binary search while the
 // mainloop, staging, and tiling stay shared. The decode dense W4A16 path
 // previously ran a latency-bound Triton kernel at ~0.2-1.4% of achievable
-// bandwidth (see docs/kernel_notes/dense_w4a16_decode_bandwidth.md).
+// bandwidth (see docs/kernel_notes/dense_w4a16_decode_bandwidth.md). Dense
+// also stores its epilogue directly as FP16 (round-to-nearest, bit-identical
+// to the .to(half) the model used to pay six direct_copy kernels per layer
+// for), while the grouped path keeps FP32 outputs for the SwiGLU stage.
 //
 // Dense launches may also split K across blockIdx.y: each split computes a
 // partial accumulator over its K span into a [splits, M, N] fp32 buffer and
@@ -143,6 +146,7 @@ __global__ void grouped_w4a16_metadata_kernel(
 
 template <
     bool kDense,
+    bool kOutputHalf,
     bool kPredequantized,
     bool kIndexed,
     int kInputSize,
@@ -248,8 +252,14 @@ __global__ void grouped_w4a16_kernel(
               int64_t(kGroups * kOutputSize),
               int64_t(kOutputSize),
               int64_t(1))));
+  // kOutputHalf stores the epilogue as FP16 (round-to-nearest, bit-identical
+  // to the .to(half) the model used to pay direct_copy kernels for); the
+  // FP32 flavor serves the grouped path (SwiGLU reads gate/up as float) and
+  // dense split-K partials before the reduction converts them.
+  using OutputElement =
+      cute::conditional_t<kOutputHalf, cute::half_t, float>;
   auto output = make_tensor(
-      make_gmem_ptr(output_ptr),
+      make_gmem_ptr(reinterpret_cast<OutputElement*>(output_ptr)),
       make_layout(
           make_shape(
               static_cast<int64_t>(gridDim.y) * assignments,
@@ -449,7 +459,8 @@ __global__ void grouped_w4a16_kernel(
     const int64_t global_m = bm0 + get<0>(coordinate);
     const int64_t global_n_out = bn0 + get<1>(coordinate);
     if (global_m < row_end) {
-      output(split_row + global_m, global_n_out) = accumulator(i);
+      output(split_row + global_m, global_n_out) =
+          OutputElement(accumulator(i));
     }
   }
 }
@@ -504,7 +515,8 @@ void launch_grouped_w4a16_typed(
 
   constexpr int smem_bytes = grouped_w4a16_smem_bytes<kBlockM>();
   auto kernel = grouped_w4a16_kernel<
-      false, kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM>;
+      false, false, kPredequantized, kIndexed, kInputSize, kOutputSize,
+      kBlockM>;
   // Idempotent driver call; done per launch because a static initializer
   // cannot capture the template-dependent kernel pointer.
   cudaFuncSetAttribute(
@@ -670,7 +682,7 @@ extern "C" void cutlass_grouped_w4a16_down_launch(
 
 __global__ void dense_w4a16_split_reduce_kernel(
     const float* __restrict__ partials_ptr,
-    float* __restrict__ output_ptr,
+    cute::half_t* __restrict__ output_ptr,
     int64_t vectors_per_split,
     int splits) {
   const int64_t vector =
@@ -691,7 +703,10 @@ __global__ void dense_w4a16_split_reduce_kernel(
     total.z += partial.z;
     total.w += partial.w;
   }
-  reinterpret_cast<float4*>(output_ptr)[vector] = total;
+  // Round-to-nearest halves: bit-identical to the .to(half) this replaces.
+  __half2* output_pairs = reinterpret_cast<__half2*>(output_ptr);
+  output_pairs[vector * 2] = __floats2half2_rn(total.x, total.y);
+  output_pairs[vector * 2 + 1] = __floats2half2_rn(total.z, total.w);
 }
 
 template <int kInputSize, int kOutputSize>
@@ -708,16 +723,30 @@ void launch_grouped_w4a16_dense(
   constexpr int kNTiles = kOutputSize / kBlockN;
   constexpr int smem_bytes_m16 = grouped_w4a16_smem_bytes<16>();
   constexpr int smem_bytes_m64 = grouped_w4a16_smem_bytes<64>();
-  auto kernel_m16 = grouped_w4a16_kernel<true, false, false, kInputSize,
-                                         kOutputSize, 16>;
-  auto kernel_m64 = grouped_w4a16_kernel<true, false, false, kInputSize,
-                                         kOutputSize, 64>;
+  // The direct kernels store FP16 in the epilogue; the partials kernels
+  // keep FP32 planes that the deterministic reduction converts afterwards.
+  auto kernel_m16_direct = grouped_w4a16_kernel<
+      true, true, false, false, kInputSize, kOutputSize, 16>;
+  auto kernel_m64_direct = grouped_w4a16_kernel<
+      true, true, false, false, kInputSize, kOutputSize, 64>;
+  auto kernel_m16_partials = grouped_w4a16_kernel<
+      true, false, false, false, kInputSize, kOutputSize, 16>;
+  auto kernel_m64_partials = grouped_w4a16_kernel<
+      true, false, false, false, kInputSize, kOutputSize, 64>;
   // Idempotent driver calls; done per launch because a static initializer
   // cannot capture the template-dependent kernel pointers.
   cudaFuncSetAttribute(
-      kernel_m16, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes_m16);
+      kernel_m16_direct,
+      cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes_m16);
   cudaFuncSetAttribute(
-      kernel_m64, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes_m64);
+      kernel_m64_direct,
+      cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes_m64);
+  cudaFuncSetAttribute(
+      kernel_m16_partials,
+      cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes_m16);
+  cudaFuncSetAttribute(
+      kernel_m64_partials,
+      cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes_m64);
 
   if (splits > 1) {
     // Each K split writes its own [M, N] plane of the partials buffer; the
@@ -726,40 +755,66 @@ void launch_grouped_w4a16_dense(
       splits = 1;
     }
   }
-  float* const split_target = splits > 1 ? partials_ptr : output_ptr;
-  dim3 grid;
   if (assignments <= kDecodeM16MaxAssignments) {
     const int64_t row_tiles = (assignments + 16 - 1) / 16;
-    grid = dim3(
+    const dim3 grid(
         static_cast<unsigned>(row_tiles * kNTiles),
         static_cast<unsigned>(splits));
-    kernel_m16<<<grid, kThreads, smem_bytes_m16, stream>>>(
-        static_cast<const cute::half_t*>(hidden_states_ptr),
-        nullptr,
-        qweight_ptr,
-        qzeros_ptr,
-        static_cast<const cute::half_t*>(scales_ptr),
-        nullptr,
-        nullptr,
-        nullptr,
-        split_target,
-        assignments);
+    if (splits > 1) {
+      kernel_m16_partials<<<grid, kThreads, smem_bytes_m16, stream>>>(
+          static_cast<const cute::half_t*>(hidden_states_ptr),
+          nullptr,
+          qweight_ptr,
+          qzeros_ptr,
+          static_cast<const cute::half_t*>(scales_ptr),
+          nullptr,
+          nullptr,
+          nullptr,
+          partials_ptr,
+          assignments);
+    } else {
+      kernel_m16_direct<<<grid, kThreads, smem_bytes_m16, stream>>>(
+          static_cast<const cute::half_t*>(hidden_states_ptr),
+          nullptr,
+          qweight_ptr,
+          qzeros_ptr,
+          static_cast<const cute::half_t*>(scales_ptr),
+          nullptr,
+          nullptr,
+          nullptr,
+          output_ptr,
+          assignments);
+    }
   } else {
     const int64_t row_tiles_m64 = (assignments + 64 - 1) / 64;
-    grid = dim3(
+    const dim3 grid(
         static_cast<unsigned>(row_tiles_m64 * kNTiles),
         static_cast<unsigned>(splits));
-    kernel_m64<<<grid, kThreads, smem_bytes_m64, stream>>>(
-        static_cast<const cute::half_t*>(hidden_states_ptr),
-        nullptr,
-        qweight_ptr,
-        qzeros_ptr,
-        static_cast<const cute::half_t*>(scales_ptr),
-        nullptr,
-        nullptr,
-        nullptr,
-        split_target,
-        assignments);
+    if (splits > 1) {
+      kernel_m64_partials<<<grid, kThreads, smem_bytes_m64, stream>>>(
+          static_cast<const cute::half_t*>(hidden_states_ptr),
+          nullptr,
+          qweight_ptr,
+          qzeros_ptr,
+          static_cast<const cute::half_t*>(scales_ptr),
+          nullptr,
+          nullptr,
+          nullptr,
+          partials_ptr,
+          assignments);
+    } else {
+      kernel_m64_direct<<<grid, kThreads, smem_bytes_m64, stream>>>(
+          static_cast<const cute::half_t*>(hidden_states_ptr),
+          nullptr,
+          qweight_ptr,
+          qzeros_ptr,
+          static_cast<const cute::half_t*>(scales_ptr),
+          nullptr,
+          nullptr,
+          nullptr,
+          output_ptr,
+          assignments);
+    }
   }
   if (splits > 1) {
     constexpr int kReduceThreads = 256;
@@ -768,7 +823,10 @@ void launch_grouped_w4a16_dense(
         (vectors + kReduceThreads - 1) / kReduceThreads;
     dense_w4a16_split_reduce_kernel<<<
         static_cast<unsigned>(blocks), kReduceThreads, 0, stream>>>(
-        partials_ptr, output_ptr, vectors, static_cast<int>(splits));
+        partials_ptr,
+        reinterpret_cast<cute::half_t*>(output_ptr),
+        vectors,
+        static_cast<int>(splits));
   }
 }
 

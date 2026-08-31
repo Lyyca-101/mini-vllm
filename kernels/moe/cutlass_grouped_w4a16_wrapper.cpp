@@ -750,9 +750,11 @@ torch::Tensor cutlass_grouped_w4a16_dense_op(
   TORCH_CHECK(g_idx.numel() == input_size, "g_idx must have K entries");
   TORCH_CHECK(splits >= 1, "splits must be >= 1");
 
+  // The dense epilogue stores FP16 directly (round-to-nearest of the FP32
+  // accumulator, bit-identical to the .to(half) the model used to issue).
   auto output = torch::empty(
       {assignments, output_size},
-      hidden_states.options().dtype(at::kFloat));
+      hidden_states.options().dtype(at::kHalf));
   // With splits > 1 each K split accumulates into its own plane and the
   // deterministic reduction kernel sums them; aliased to the output when
   // splits == 1 so no buffer is wasted on the unsplit path.
@@ -769,8 +771,10 @@ torch::Tensor cutlass_grouped_w4a16_dense_op(
       qweight.data_ptr<int32_t>(),
       qzeros.data_ptr<int32_t>(),
       scales.data_ptr(),
-      output.data_ptr<float>(),
-      partials.data_ptr<float>(),
+      static_cast<float*>(output.data_ptr()),
+      // Aliased to the (half) output when splits == 1; only the split path
+      // dereferences it, so the type-punned pointer is never read.
+      static_cast<float*>(partials.data_ptr()),
       assignments,
       input_size,
       output_size,
