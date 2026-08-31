@@ -64,7 +64,7 @@ attention 每层只需读 2(K+V)×4(kv heads)×160(ctx)×128(dim)×2B ≈
 expert ~4.3GB）的 **0.3%**；GQA 又把 KV 头数砍到查询头的 1/8。此时
 注意力是延迟受限的小 kernel，不是带宽或算力矛盾。它会随上下文线性
 变大：8K 上下文时 KV/步 ~1.6GB（~1ms+ 量级），32K 时开始值得投入
-——与 TODO"自研 Paged Decode Attention 由整网 profiling 决定"的
+——与 TODO"是否投入 Paged Decode Attention 由整网 profiling 决定"的
 判据一致，当前数据说不优先。
 
 1. **dense CTA 饥饿升为第一优先**：8.72ms 块中 kv 投影占 3.52ms
@@ -102,7 +102,7 @@ GEMM 开销清理 ~2.5ms、gate/up 合并、M64 寄存器）。
 ## 7. Router split-K（2026-08-31 追加）
 
 占比表 §3 定位的 router GEMM（CUTLASS 64×128 tile = **单 CTA** 流送
-0.5MB 权重/层，32µs/层）与 dense 同款饥饿。修复：T≤4 时改用自研
+0.5MB 权重/层，32µs/层）与 dense 同款饥饿。修复：T≤4 时改用本仓库的
 split-K kernel（8 K 段 × 16 expert 组 = 128 CTA，16 token × 8 expert
 线程/block），topk 阶段直接求和 fp32 partials 并回写 fp16 logits。
 

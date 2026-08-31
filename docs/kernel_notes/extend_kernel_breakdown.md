@@ -166,6 +166,35 @@ M_e 的 M128 tile（消重读）。当前 prefill 侧维持 M64 现状。
 
 ### 4.5 vLLM A/B 环境搭建中止（2026-08-31）
 
+> **2026-09-01 补记**：环境已在无卡窗口建成（深夜限速解除后
+> wheels 3.7GB 下载 + 离线安装到网盘 venv），A/B 全套重跑完成，
+> decode 侧达到持平至略优——见 `vs_vllm_ab.md` §9。
+
+按 TODO §1.4 在数据盘（`/root/autodl-tmp`，50GB 空闲）新建
+`venvs/qwen-vllm` 并安装 vllm==0.8.4 的尝试**已中止**：实例公网出口
+实测封顶 ~1MB/s（8 路并行 range 聚合仍 1.0MB/s，判定为平台级限速
+而非镜像/单连接问题），全量 ~10GB 需数小时，租卡时间不划算。临时
+目录/缓存/半成品 venv 已清理，数据盘恢复空白。对照数据待带宽窗口
+（或离线 wheel 拷贝）后一条命令补齐：`bench_vs_vllm.py` 默认路径即
+为该 venv 布局。
+
+## 5. 复现命令
+
+```bash
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -B scripts/profile_step_kernels.py \
+  --profile-phase extend \
+  --json-out docs/kernel_notes/results/step_kernel_profile_b4p128_extend.json \
+  /opt/models/Qwen3-30B-A3B-GPTQ-Int4
+
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -B scripts/bench_extend_graph_poc.py \
+  --json-out docs/kernel_notes/results/extend_graph_poc_b4p512.json \
+  /opt/models/Qwen3-30B-A3B-GPTQ-Int4
+```
+
+
+
 按 TODO §1.4 在数据盘（`/root/autodl-tmp`，50GB 空闲）新建
 `venvs/qwen-vllm` 并安装 vllm==0.8.4 的尝试**已中止**：实例公网出口
 实测封顶 ~1MB/s（8 路并行 range 聚合仍 1.0MB/s，判定为平台级限速

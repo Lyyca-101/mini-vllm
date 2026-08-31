@@ -37,7 +37,7 @@ GPU            NVIDIA A800 80GB PCIe, driver 590.48.01
 mini-vLLM      /root/miniconda3/bin/python, torch 2.5.1+cu124, Triton 3.1.0
 upstream vLLM  /root/autodl-tmp/venvs/qwen-vllm/bin/python, vLLM 0.8.4,
                torch 2.6.0+cu124
-量化            mini: 自研 CUTLASS/Triton W4A16 + auto
+量化            mini: 本仓库 CUTLASS/Triton W4A16 + auto
                vLLM: gptq_marlin（VllmConfig echo 确认生效）
 gpu_mem_util   0.5 双侧；seed 20260920；temperature 0.01
 ```
@@ -123,7 +123,48 @@ decode 是 kernel-bound：优先级回到**算子效率**本身，与 CUTLASS �
 - vLLM 计数为 V1 引擎（0.8.4 默认）；未对照 V0。
 - 温度 0.01 双侧相同但非严格 greedy；分叉请求已归档原始 token IDs。
 
-## 8. 复现命令
+## 9. 2026-09-01 重跑：decode 侧达到持平至略优（kernel 线收口后的对照）
+
+日期：2026-09-01；环境同 §3，但 vLLM 侧环境重建于网盘
+`/root/autodl-fs/venvs/qwen-vllm`（vllm 0.8.4 + torch 2.6.0+cu124，
+**transformers 必须 pin 4.51.3**——默认解析到 5.x 会在 tokenizer
+初始化崩掉 `all_special_tokens_extended`；兼容 wheel 已存入
+`/root/autodl-fs/wheels`，安装命令加 `transformers==4.51.3` 即可）。
+mini 侧为当日 `cutlass/qwen3-moe` HEAD（decode 13.13ms/extend
+130.2ms 的 V7+splitK+fp16+router 线）。
+
+### 9.1 结果（3-repeat 中位数，`results/vs_vllm_ab.json`）
+
+| case | 侧 | load_s | TTFT p50 | TPOT p50 | out tok/s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| b1_p128 | mini / vllm | 22.1 / 88.7 | 0.112 / 0.063 | 0.0135 / 0.0099 | 66.5 / 93.3 |
+| b4_p128 | mini / vllm | 22.5 / 88.0 | 0.136 / 0.157 | 0.0146 / 0.0153 | 242.0 / 228.2 |
+| b16_p512 | mini / vllm | 23.4 / 88.4 | 0.644 / 0.303 | 0.0164 / 0.0242 | 609.9 / 560.1 |
+| b4_p2048 | mini / vllm | 23.1 / 87.9 | 0.676 / 0.829 | 0.0151 / 0.0156 | 157.2 / 141.3 |
+
+mini/vllm 比值：TTFT 1.77 / 0.87 / 2.13 / 0.82；TPOT **1.37 / 0.96 /
+0.68 / 0.97**；吞吐 **0.71 / 1.06 / 1.09 / 1.11**；冷启动 mini 快
+**3.9x**。token 一致性 71/75（b1 8/12 平局分叉，b16 48/48、
+b4_p2048 12/12、b4_p128 3/3）。
+
+### 9.2 与 §4 归档（v6 时代）的对比
+
+| 指标 | v6 归档（76ms decode 线） | 本次（13.1ms decode 线） |
+| --- | --- | --- |
+| TPOT 比值 | 3.34–7.69x 慢 | 0.68–1.37x（b4/b16 占优，b1 仍慢） |
+| 吞吐比值 | 0.14–0.23x | **0.71–1.11x** |
+| TTFT 比值 | 2.52–9.18x 慢 | 0.82–2.13x |
+| 冷启动 | 2.3–2.6x 快 | 3.9x 快 |
+
+- b4/b4_p2048 的 TPOT 与 vLLM 持平（比值 0.96–0.97，噪声内），b16
+  TPOT 快 32%、吞吐 +9%；即 §5 归因的"kernel 效率差距 ~5–8x"已由
+  V7 线的 CUTLASS/Triton kernel 路径收回。
+- 仍输的两处与已知边界吻合：b1（固定 step 成本占比高，decode 优化
+  面向 b4+）与 b16 TTFT（8192-token chunked prefill，extend 线
+  130ms/0.36ms·tok⁻¹ 尚未图化——正是 extend note §4.3 的 1.41x
+  上限所在）。
+
+## 10. 复现命令
 
 ```bash
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \

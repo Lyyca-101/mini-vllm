@@ -2,8 +2,8 @@
   "case_id": "b1_p128_o64",
   "engine": {
     "side": "minivllm",
-    "load_s": 27.710210625082254,
-    "load_memory_delta_bytes": 42075226112,
+    "load_s": 23.016772283241153,
+    "load_memory_delta_bytes": 42100391936,
     "device_name": "NVIDIA A800 80GB PCIe",
     "torch_version": "2.5.1+cu124",
     "cuda_version": "12.4",
@@ -93,29 +93,29 @@
         100327,
         90395
       ],
-      "submit_s": 2.111494541168213e-05,
-      "first_token_s": 0.27219287119805813,
-      "finish_s": 5.071271330118179,
-      "ttft_s": 0.27217175625264645,
-      "tpot_s": 0.07617584855428763
+      "submit_s": 1.6398727893829346e-05,
+      "first_token_s": 0.11226334236562252,
+      "finish_s": 0.9626927860081196,
+      "ttft_s": 0.11224694363772869,
+      "tpot_s": 0.013498880057817414
     }
   ],
   "latency": {
-    "ttft_p50_s": 0.27217175625264645,
-    "ttft_p90_s": 0.27217175625264645,
-    "tpot_p50_s": 0.07617584855428763,
-    "first_token_wall_s": 0.27219287119805813
+    "ttft_p50_s": 0.11224694363772869,
+    "ttft_p90_s": 0.11224694363772869,
+    "tpot_p50_s": 0.013498880057817414,
+    "first_token_wall_s": 0.11226334236562252
   },
   "totals": {
     "request_count": 1,
     "prompt_tokens": 128,
     "output_tokens": 64,
-    "wall_s": 5.071278925985098,
-    "output_tokens_per_s": 12.620090697844622
+    "wall_s": 0.9626994449645281,
+    "output_tokens_per_s": 66.47973085967466
   },
   "steps": [
     {
-      "step_time_s": 0.27216874435544014,
+      "step_time_s": 0.11224385537207127,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -125,7 +125,7 @@
       "scheduled_tokens": 128
     },
     {
-      "step_time_s": 0.07641151361167431,
+      "step_time_s": 0.013590482994914055,
       "execution_shape": "extend",
       "execution_reason": "eager_extend",
       "model_forward_count": 1,
@@ -135,7 +135,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.0762503631412983,
+      "step_time_s": 0.013525495305657387,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -145,7 +145,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07614370249211788,
+      "step_time_s": 0.013502629473805428,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -155,7 +155,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07607022300362587,
+      "step_time_s": 0.013493211939930916,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -165,7 +165,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.0760668646544218,
+      "step_time_s": 0.013502487912774086,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -175,7 +175,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07606932520866394,
+      "step_time_s": 0.013510288670659065,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -185,7 +185,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07620094902813435,
+      "step_time_s": 0.013493245467543602,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -195,7 +195,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07616244442760944,
+      "step_time_s": 0.013491054996848106,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -205,7 +205,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07610811851918697,
+      "step_time_s": 0.013478023931384087,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -215,7 +215,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07608678564429283,
+      "step_time_s": 0.0134793221950531,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -225,7 +225,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07608185708522797,
+      "step_time_s": 0.013483740389347076,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -235,7 +235,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07611757330596447,
+      "step_time_s": 0.01347922533750534,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -245,7 +245,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07611844129860401,
+      "step_time_s": 0.013481497764587402,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -255,7 +255,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.0762881487607956,
+      "step_time_s": 0.013468589633703232,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -265,7 +265,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07616295106709003,
+      "step_time_s": 0.013476632535457611,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -275,7 +275,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07609741017222404,
+      "step_time_s": 0.013483656570315361,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -285,7 +285,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.0760752335190773,
+      "step_time_s": 0.013496683910489082,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -295,7 +295,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.076088085770607,
+      "step_time_s": 0.013469532132148743,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -305,7 +305,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07609002850949764,
+      "step_time_s": 0.013482138514518738,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -315,7 +315,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07633256912231445,
+      "step_time_s": 0.013466894626617432,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -325,7 +325,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07621460407972336,
+      "step_time_s": 0.013551311567425728,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -335,7 +335,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07612431608140469,
+      "step_time_s": 0.013492433354258537,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -345,7 +345,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07607934437692165,
+      "step_time_s": 0.013502905145287514,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -355,7 +355,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07605258375406265,
+      "step_time_s": 0.01348092406988144,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -365,7 +365,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.076051851734519,
+      "step_time_s": 0.013486547395586967,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -375,7 +375,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07606847397983074,
+      "step_time_s": 0.013475174084305763,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -385,7 +385,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07628611661493778,
+      "step_time_s": 0.013472266495227814,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -395,7 +395,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07621179148554802,
+      "step_time_s": 0.013472119346261024,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -405,7 +405,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07616137340664864,
+      "step_time_s": 0.013530885800719261,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -415,7 +415,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07613988034427166,
+      "step_time_s": 0.013501664623618126,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -425,7 +425,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07608670368790627,
+      "step_time_s": 0.013491043820977211,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -435,7 +435,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07632969133555889,
+      "step_time_s": 0.01346539705991745,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -445,7 +445,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07631702534854412,
+      "step_time_s": 0.013479378074407578,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -455,7 +455,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07613230682909489,
+      "step_time_s": 0.013463394716382027,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -465,7 +465,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07615086436271667,
+      "step_time_s": 0.013463910669088364,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -475,7 +475,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07612344436347485,
+      "step_time_s": 0.013487117365002632,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -485,7 +485,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07612746208906174,
+      "step_time_s": 0.013479623943567276,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -495,7 +495,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07637863792479038,
+      "step_time_s": 0.013476114720106125,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -505,7 +505,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07620939612388611,
+      "step_time_s": 0.01346195861697197,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -515,7 +515,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07611178047955036,
+      "step_time_s": 0.013491684570908546,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -525,7 +525,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07607735693454742,
+      "step_time_s": 0.01348835602402687,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -535,7 +535,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.0761158000677824,
+      "step_time_s": 0.013471448794007301,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -545,7 +545,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07614059932529926,
+      "step_time_s": 0.013818051666021347,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -555,7 +555,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07612339220941067,
+      "step_time_s": 0.013550128787755966,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -565,7 +565,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.0763970073312521,
+      "step_time_s": 0.013499004766345024,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -575,7 +575,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07628205418586731,
+      "step_time_s": 0.013491906225681305,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -585,7 +585,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07628019712865353,
+      "step_time_s": 0.013474972918629646,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -595,7 +595,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07621103152632713,
+      "step_time_s": 0.013478342443704605,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -605,7 +605,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07623668201267719,
+      "step_time_s": 0.013515038415789604,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -615,7 +615,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07620314881205559,
+      "step_time_s": 0.01348726637661457,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -625,7 +625,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07635435089468956,
+      "step_time_s": 0.013481426984071732,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -635,7 +635,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07649623230099678,
+      "step_time_s": 0.013468991965055466,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -645,7 +645,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07613161951303482,
+      "step_time_s": 0.013487936928868294,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -655,7 +655,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.0760893914848566,
+      "step_time_s": 0.01346442848443985,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -665,7 +665,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07607639767229557,
+      "step_time_s": 0.013513678684830666,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -675,7 +675,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07619341649115086,
+      "step_time_s": 0.013490492478013039,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -685,7 +685,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07630866207182407,
+      "step_time_s": 0.013487011194229126,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -695,7 +695,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07617050036787987,
+      "step_time_s": 0.013458803296089172,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -705,7 +705,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.0760826151818037,
+      "step_time_s": 0.013488879427313805,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -715,7 +715,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07606817223131657,
+      "step_time_s": 0.01349099911749363,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -725,7 +725,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07608525827527046,
+      "step_time_s": 0.013490574434399605,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -735,7 +735,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07609068043529987,
+      "step_time_s": 0.013466807082295418,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -745,7 +745,7 @@
       "scheduled_tokens": 1
     },
     {
-      "step_time_s": 0.07609720714390278,
+      "step_time_s": 0.013499123975634575,
       "execution_shape": "single",
       "execution_reason": "decode_graph",
       "model_forward_count": 1,
@@ -763,8 +763,8 @@
     "eager_extend_tokens": 128
   },
   "memory": {
-    "torch_max_allocated_bytes": 41919965184,
-    "torch_max_reserved_bytes": 41974497280
+    "torch_max_allocated_bytes": 41936742400,
+    "torch_max_reserved_bytes": 41978691584
   },
   "attribution": {
     "model_forward_time_s": null,

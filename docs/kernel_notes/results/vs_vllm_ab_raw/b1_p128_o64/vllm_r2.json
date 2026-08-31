@@ -2,7 +2,7 @@
   "case_id": "b1_p128_o64",
   "engine": {
     "side": "vllm",
-    "load_s": 71.20318388938904,
+    "load_s": 88.65443407744169,
     "load_memory_delta_bytes": 43068817408,
     "device_name": "NVIDIA A800 80GB PCIe",
     "torch_version": "2.6.0+cu124",
@@ -88,25 +88,25 @@
         100327,
         90395
       ],
-      "submit_s": 3.643706440925598e-05,
-      "first_token_s": 0.06353084929287434,
-      "finish_s": 0.6875555198639631,
-      "ttft_s": 0.06349441222846508,
-      "tpot_s": 0.009905153501128394
+      "submit_s": 3.851018846035004e-05,
+      "first_token_s": 0.06349696218967438,
+      "finish_s": 0.6872748266905546,
+      "ttft_s": 0.06345845200121403,
+      "tpot_s": 0.009901235944458417
     }
   ],
   "latency": {
-    "ttft_p50_s": 0.06349441222846508,
-    "ttft_p90_s": 0.06349441222846508,
-    "tpot_p50_s": 0.009905153501128394,
-    "first_token_wall_s": 0.06353084929287434
+    "ttft_p50_s": 0.06345845200121403,
+    "ttft_p90_s": 0.06345845200121403,
+    "tpot_p50_s": 0.009901235944458417,
+    "first_token_wall_s": 0.06349696218967438
   },
   "totals": {
     "request_count": 1,
     "prompt_tokens": 128,
     "output_tokens": 64,
-    "wall_s": 0.6875799484550953,
-    "output_tokens_per_s": 93.08008493237747
+    "wall_s": 0.6873039789497852,
+    "output_tokens_per_s": 93.11745888303066
   },
   "steps": null,
   "step_summary": null,
