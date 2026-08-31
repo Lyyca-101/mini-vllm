@@ -8,6 +8,7 @@ from kernels.moe import (
     QWEN3_MOE_HIDDEN_SIZE,
     QWEN3_MOE_INTERMEDIATE_SIZE,
     cutlass_grouped_w4a16,
+    cutlass_grouped_w4a16_dense,
     cutlass_grouped_w4a16_indexed,
     cutlass_grouped_w4a16_down,
     cutlass_grouped_w4a16_expert,
@@ -19,6 +20,7 @@ from kernels.moe import (
     grouped_w4a16_expert_reference,
     grouped_w4a16_reference,
 )
+from kernels.quant_gemm import dequantize_gptq_reference
 
 
 @unittest.skipUnless(
@@ -534,6 +536,122 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
                 scales,
                 g_idx,
                 expert_offsets,
+            )
+
+
+@unittest.skipUnless(
+    torch.cuda.is_available(),
+    "CUDA and the compiled grouped CuTe W4A16 kernel are required",
+)
+class CutlassGroupedW4A16DenseTest(unittest.TestCase):
+    """Dense (single-expert) attention projections on the grouped kernel."""
+
+    def tearDown(self):
+        torch.cuda.empty_cache()
+
+    def _make_dense_weights(self, seed, input_size, output_size):
+        generator = torch.Generator(device="cuda")
+        generator.manual_seed(seed)
+        groups = input_size // 128
+        qweight = torch.randint(
+            0,
+            2**31 - 1,
+            (input_size // 8, output_size),
+            dtype=torch.int32,
+            device="cuda",
+            generator=generator,
+        )
+        qzeros = torch.randint(
+            0,
+            2**31 - 1,
+            (groups, output_size // 8),
+            dtype=torch.int32,
+            device="cuda",
+            generator=generator,
+        )
+        scales = torch.rand(
+            (groups, output_size),
+            dtype=torch.float16,
+            device="cuda",
+            generator=generator,
+        )
+        scales.mul_(0.02)
+        g_idx = (
+            torch.arange(input_size, dtype=torch.int32, device="cuda")
+            // 128
+        )
+        return qweight, qzeros, scales, g_idx
+
+    def _assert_dense_matches_reference(
+        self, seed, input_size, output_size, m
+    ):
+        qweight, qzeros, scales, g_idx = self._make_dense_weights(
+            seed, input_size, output_size
+        )
+        generator = torch.Generator(device="cuda").manual_seed(seed + 1)
+        hidden_states = torch.randn(
+            (m, input_size), dtype=torch.float16, device="cuda",
+            generator=generator,
+        )
+        hidden_states.mul_(0.25)
+
+        weight = dequantize_gptq_reference(
+            qweight, qzeros, scales, g_idx
+        )
+        expected = hidden_states.float() @ weight.float()
+        actual = cutlass_grouped_w4a16_dense(
+            hidden_states, qweight, qzeros, scales, g_idx
+        )
+        torch.cuda.synchronize()
+        error = (actual - expected).abs()
+        print(
+            f"dense grouped W4A16 K={input_size} N={output_size} M={m}: "
+            f"max_error={error.max().item():.6f}, "
+            f"mean_error={error.mean().item():.6f}"
+        )
+        torch.testing.assert_close(actual, expected, rtol=2e-2, atol=2e-2)
+
+    def test_q_proj_decode_and_prefill(self):
+        self._assert_dense_matches_reference(20260920, 2048, 4096, 1)
+        self._assert_dense_matches_reference(20260921, 2048, 4096, 4)
+        self._assert_dense_matches_reference(20260922, 2048, 4096, 512)
+
+    def test_kv_proj_partial_n_tiles(self):
+        self._assert_dense_matches_reference(20260923, 2048, 512, 4)
+        self._assert_dense_matches_reference(20260924, 2048, 512, 128)
+
+    def test_o_proj_long_k(self):
+        self._assert_dense_matches_reference(20260925, 4096, 2048, 4)
+        self._assert_dense_matches_reference(20260926, 4096, 2048, 300)
+
+    def test_above_cutoff_batch_uses_64_row_tile(self):
+        # 2049 rows crosses the decode cutoff and exercises the 64-row tile.
+        self._assert_dense_matches_reference(20260927, 2048, 4096, 2049)
+
+    def test_unsupported_shape_is_rejected(self):
+        qweight, qzeros, scales, g_idx = self._make_dense_weights(
+            20260928, 2048, 768
+        )
+        hidden_states = torch.randn(
+            (4, 2048), dtype=torch.float16, device="cuda"
+        )
+        with self.assertRaisesRegex(ValueError, "attention projections"):
+            cutlass_grouped_w4a16_dense(
+                hidden_states, qweight, qzeros, scales, g_idx
+            )
+
+    def test_non_canonical_g_idx_is_rejected(self):
+        qweight, qzeros, scales, g_idx = self._make_dense_weights(
+            20260929, 2048, 4096
+        )
+        g_idx = g_idx.clone()
+        g_idx[0] = 1
+        hidden_states = torch.randn(
+            (4, 2048), dtype=torch.float16, device="cuda"
+        )
+        with self.assertRaisesRegex(ValueError, "canonical g_idx"):
+            cutlass_grouped_w4a16_dense(
+                hidden_states, qweight, qzeros, scales, g_idx
             )
 
 

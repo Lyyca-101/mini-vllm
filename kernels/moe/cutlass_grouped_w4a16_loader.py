@@ -210,6 +210,108 @@ def _launch_cutlass_grouped_w4a16_predequantized(
         )
 
 
+def _launch_cutlass_grouped_w4a16_dense(
+    hidden_states: torch.Tensor,
+    qweight: torch.Tensor,
+    qzeros: torch.Tensor,
+    scales: torch.Tensor,
+    g_idx: torch.Tensor,
+) -> torch.Tensor:
+    """Launch validated contiguous dense W4A16 tensors."""
+    with torch.cuda.device(hidden_states.device):
+        return _get_module().grouped_w4a16_dense(
+            hidden_states, qweight, qzeros, scales, g_idx
+        )
+
+
+_DENSE_SUPPORTED_SHAPES = frozenset(
+    ((2048, 4096), (2048, 512), (4096, 2048))
+)
+
+
+def cutlass_grouped_w4a16_dense(
+    hidden_states: torch.Tensor,
+    qweight: torch.Tensor,
+    qzeros: torch.Tensor,
+    scales: torch.Tensor,
+    g_idx: torch.Tensor,
+) -> torch.Tensor:
+    """Run a dense (single-expert) W4A16 projection on the grouped kernel.
+
+    Serves the Qwen3 attention projections q/kv/o with the V7 warp-tiled
+    mainloop instead of the latency-bound Triton decode path.
+    """
+    if not hidden_states.is_cuda:
+        raise ValueError("hidden_states must be a CUDA tensor")
+    if hidden_states.ndim != 2:
+        raise ValueError("hidden_states must be 2-D [M, K]")
+    if qweight.ndim != 2 or qzeros.ndim != 2 or scales.ndim != 2:
+        raise ValueError("qweight, qzeros, and scales must be 2-D")
+    if g_idx.ndim != 1:
+        raise ValueError("g_idx must be 1-D [K]")
+    if hidden_states.dtype != torch.float16:
+        raise TypeError("dense grouped W4A16 requires float16 hidden states")
+    if scales.dtype != torch.float16:
+        raise TypeError("dense grouped W4A16 requires float16 scales")
+    if hidden_states.shape[0] == 0:
+        raise ValueError("hidden_states must be non-empty")
+
+    groups, output_size = scales.shape
+    input_size = hidden_states.shape[1]
+    if (input_size, output_size) not in _DENSE_SUPPORTED_SHAPES:
+        raise ValueError(
+            "dense grouped W4A16 supports the attention projections "
+            f"{sorted(_DENSE_SUPPORTED_SHAPES)}, got "
+            f"K={input_size}, N={output_size}"
+        )
+    if input_size % _QWEN3_GROUP_SIZE != 0:
+        raise ValueError(
+            f"K={input_size} must be divisible by group_size=128"
+        )
+    expected_groups = input_size // _QWEN3_GROUP_SIZE
+    if groups != expected_groups:
+        raise ValueError(
+            "dense grouped W4A16 requires group_size=128, "
+            f"so G must be {expected_groups}"
+        )
+    if qweight.shape != (input_size // 8, output_size):
+        raise ValueError(
+            f"qweight must have shape {(input_size // 8, output_size)}"
+        )
+    if qzeros.shape != (groups, output_size // 8):
+        raise ValueError(
+            f"qzeros must have shape {(groups, output_size // 8)}"
+        )
+    if g_idx.numel() != input_size:
+        raise ValueError(
+            f"g_idx must have K={input_size} entries"
+        )
+
+    if not torch.cuda.is_current_stream_capturing():
+        canonical_g_idx = (
+            torch.arange(
+                input_size,
+                dtype=g_idx.dtype,
+                device=g_idx.device,
+            )
+            // _QWEN3_GROUP_SIZE
+        )
+        if not torch.equal(g_idx, canonical_g_idx):
+            raise ValueError(
+                "dense grouped W4A16 requires desc_act=false canonical g_idx"
+            )
+
+    if g_idx.dtype == torch.int64:
+        g_idx = g_idx.to(torch.int32)
+    return _launch_cutlass_grouped_w4a16_dense(
+        hidden_states.contiguous(),
+        qweight.contiguous(),
+        qzeros.contiguous(),
+        scales.contiguous(),
+        g_idx.contiguous(),
+    )
+
+
 def cutlass_grouped_w4a16(
     hidden_states: torch.Tensor,
     qweight: torch.Tensor,
@@ -609,6 +711,7 @@ def cutlass_grouped_w4a16_expert(
 
 __all__ = [
     "cutlass_grouped_w4a16",
+    "cutlass_grouped_w4a16_dense",
     "cutlass_grouped_w4a16_down",
     "cutlass_grouped_w4a16_expert",
     "cutlass_grouped_w4a16_gate_up_swiglu",

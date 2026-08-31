@@ -271,9 +271,10 @@ T=2/8/32/128 见 JSON，趋势相同；v3 起点为 7–10%，v5 为 11–15%。
 
 ## 12. 下一步（按 V7 后的证据重排）
 
-1. **dense W4A16 小 M 路径**（decode 走 auto→Triton）：b4 step 剩余
-   ~43.7ms 中最大的可测成分。用同一 bandwidth 标尺 + ptxas 寄存器/
-   local-memory 检查方法测——本次发现的方法论直接迁移。
+1. ~~**dense W4A16 小 M 路径**（decode 走 auto→Triton）~~：已完成，
+   见 `dense_w4a16_decode_bandwidth.md`——decode dense 实测 0.2–1.4%
+   带宽（b4 step 剩余最大块），V7 grouped 内核以 kDense 模板复用为
+   dense 入口后内核级 4.9–16.1x；待模型接入兑现 ~39ms/step。
 2. **per-kernel 占比表**：expert GEMM 只剩 18%，需要 step 级逐算子
    分解来定位下一个最大块（norm/RoPE/router/dispatch/combine/
    swiglu/dense 投影）。

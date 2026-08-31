@@ -14,6 +14,7 @@ constexpr int64_t kDownOutputSize = 2048;
 constexpr int64_t kDownGroups = 6;
 constexpr int64_t kOutputSize = 768;
 constexpr int64_t kGroups = 16;
+constexpr int64_t kGroupSize = 128;
 
 void validate_gate_up_weight_set(
     const torch::Tensor& qweight,
@@ -151,6 +152,27 @@ extern "C" void cutlass_grouped_w4a16_predequantized_launch(
     float* output_ptr,
     int64_t assignments,
     void* stream_ptr);
+
+extern "C" void cutlass_grouped_w4a16_dense_launch(
+    const void* hidden_states_ptr,
+    const int32_t* qweight_ptr,
+    const int32_t* qzeros_ptr,
+    const void* scales_ptr,
+    float* output_ptr,
+    int64_t assignments,
+    int64_t input_size,
+    int64_t output_size,
+    void* stream_ptr);
+
+namespace {
+
+bool dense_shape_supported(int64_t input_size, int64_t output_size) {
+  return (input_size == kInputSize && output_size == 4096) ||
+      (input_size == kInputSize && output_size == 512) ||
+      (input_size == 4096 && output_size == kDownOutputSize);
+}
+
+}  // namespace
 
 torch::Tensor cutlass_grouped_w4a16_op(
     torch::Tensor hidden_states,
@@ -669,6 +691,79 @@ torch::Tensor cutlass_grouped_w4a16_predequantized_op(
   return output;
 }
 
+torch::Tensor cutlass_grouped_w4a16_dense_op(
+    torch::Tensor hidden_states,
+    torch::Tensor qweight,
+    torch::Tensor qzeros,
+    torch::Tensor scales,
+    torch::Tensor g_idx) {
+  TORCH_CHECK(
+      hidden_states.is_cuda(), "hidden_states must be a CUDA tensor");
+  TORCH_CHECK(
+      hidden_states.dim() == 2,
+      "hidden_states must be 2-D [M, K]");
+  TORCH_CHECK(
+      qweight.dim() == 2 && qzeros.dim() == 2 && scales.dim() == 2,
+      "qweight, qzeros, and scales must be 2-D dense tensors");
+  TORCH_CHECK(g_idx.dim() == 1, "g_idx must be 1-D [K]");
+  TORCH_CHECK(
+      hidden_states.scalar_type() == at::kHalf,
+      "hidden_states must be float16");
+  TORCH_CHECK(qweight.scalar_type() == at::kInt, "qweight must be int32");
+  TORCH_CHECK(qzeros.scalar_type() == at::kInt, "qzeros must be int32");
+  TORCH_CHECK(scales.scalar_type() == at::kHalf, "scales must be float16");
+  TORCH_CHECK(g_idx.scalar_type() == at::kInt, "g_idx must be int32");
+  TORCH_CHECK(
+      hidden_states.device() == qweight.device() &&
+          hidden_states.device() == qzeros.device() &&
+          hidden_states.device() == scales.device() &&
+          hidden_states.device() == g_idx.device(),
+      "all inputs must be on the same CUDA device");
+  TORCH_CHECK(
+      hidden_states.is_contiguous() && qweight.is_contiguous() &&
+          qzeros.is_contiguous() && scales.is_contiguous() &&
+          g_idx.is_contiguous(),
+      "all inputs must be contiguous");
+
+  const int64_t assignments = hidden_states.size(0);
+  const int64_t input_size = hidden_states.size(1);
+  const int64_t output_size = qweight.size(1);
+  const int64_t groups = input_size / kGroupSize;
+  TORCH_CHECK(assignments > 0, "M must be positive");
+  TORCH_CHECK(
+      dense_shape_supported(input_size, output_size),
+      "dense grouped W4A16 supports (K=2048, N=4096), (K=2048, N=512), "
+      "and (K=4096, N=2048) attention projections, got K=",
+      input_size, ", N=", output_size);
+  TORCH_CHECK(
+      qweight.size(0) == input_size / 8,
+      "qweight must have shape [K/8, N]");
+  TORCH_CHECK(
+      qzeros.size(0) == groups && qzeros.size(1) == output_size / 8,
+      "qzeros must have shape [K/128, N/8]");
+  TORCH_CHECK(
+      scales.size(0) == groups && scales.size(1) == output_size,
+      "scales must have shape [K/128, N]");
+  TORCH_CHECK(g_idx.numel() == input_size, "g_idx must have K entries");
+
+  auto output = torch::empty(
+      {assignments, output_size},
+      hidden_states.options().dtype(at::kFloat));
+  void* stream = static_cast<void*>(
+      c10::cuda::getCurrentCUDAStream().stream());
+  cutlass_grouped_w4a16_dense_launch(
+      hidden_states.data_ptr(),
+      qweight.data_ptr<int32_t>(),
+      qzeros.data_ptr<int32_t>(),
+      scales.data_ptr(),
+      output.data_ptr<float>(),
+      assignments,
+      input_size,
+      output_size,
+      stream);
+  return output;
+}
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
   module.def(
       "grouped_w4a16",
@@ -682,6 +777,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
       "grouped_w4a16_down",
       &cutlass_grouped_w4a16_down_op,
       "Qwen3-MoE grouped CuTe W4A16 down projection (CUDA)");
+  module.def(
+      "grouped_w4a16_dense",
+      &cutlass_grouped_w4a16_dense_op,
+      "Dense CuTe W4A16 GEMM on the grouped kernel (CUDA)");
   module.def(
       "grouped_w4a16_predequantized",
       &cutlass_grouped_w4a16_predequantized_op,

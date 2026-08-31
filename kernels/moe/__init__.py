@@ -1,6 +1,7 @@
 from .cutlass_grouped_gemm_loader import cutlass_grouped_gemm
 from .cutlass_grouped_w4a16_loader import (
     cutlass_grouped_w4a16,
+    cutlass_grouped_w4a16_dense,
     cutlass_grouped_w4a16_down,
     cutlass_grouped_w4a16_expert,
     cutlass_grouped_w4a16_gate_up_swiglu,
@@ -55,6 +56,7 @@ __all__ = [
     "RouterTopKMatch",
     "cutlass_grouped_gemm",
     "cutlass_grouped_w4a16",
+    "cutlass_grouped_w4a16_dense",
     "cutlass_grouped_w4a16_down",
     "cutlass_grouped_w4a16_expert",
     "cutlass_grouped_w4a16_gate_up_swiglu",

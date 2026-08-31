@@ -3,6 +3,7 @@
 // Fixed shape contracts:
 //   gate/up: K=2048, N=768,  G=16
 //   down:    K=768,  N=2048, G=6
+//   dense:   K=2048, N=4096 | K=2048, N=512 | K=4096, N=2048 (attention)
 // Inputs are FP16 activations/scales plus legacy GPTQ INT4 weights with group
 // size 128 and canonical g_idx (desc_act=false). Outputs accumulate to FP32.
 // A vectorized SwiGLU stage consumes FP32 gate/up outputs and emits the FP16
@@ -48,6 +49,13 @@
 // literals and the arrays stay in registers. This also removes the V6
 // stage-count template and its env override: the stage ablation had already
 // fixed S=1, and pair unrolling is only exact for a single smem stage.
+//
+// The same kernel also serves dense (non-MoE) projections via the kDense
+// template flag: a dense GEMM is the single-expert case, so the flag only
+// skips the expert-offset metadata kernel and the binary search while the
+// mainloop, staging, and tiling stay shared. The decode dense W4A16 path
+// previously ran a latency-bound Triton kernel at ~0.2-1.4% of achievable
+// bandwidth (see docs/kernel_notes/dense_w4a16_decode_bandwidth.md).
 
 #include <cute/tensor.hpp>
 #include <cute/atom/mma_atom.hpp>
@@ -126,6 +134,7 @@ __global__ void grouped_w4a16_metadata_kernel(
 }
 
 template <
+    bool kDense,
     bool kPredequantized,
     bool kIndexed,
     int kInputSize,
@@ -158,28 +167,34 @@ __global__ void grouped_w4a16_kernel(
   using TiledMma = GroupedTiledMma<kBlockM>;
 
   const int32_t tile = static_cast<int32_t>(blockIdx.x);
-  if (tile >= expert_tile_offsets_ptr[kNumExperts]) {
-    return;
-  }
-
-  int low = 0;
-  int high = kNumExperts;
-  while (low < high) {
-    const int mid = (low + high) / 2;
-    if (expert_tile_offsets_ptr[mid + 1] <= tile) {
-      low = mid + 1;
-    } else {
-      high = mid;
+  // Dense mode runs the identical mainloop as a single-expert grouped GEMM:
+  // the launch grid already covers exactly cdiv(M, kBlockM) * kNTiles tiles,
+  // so the expert metadata and binary search are skipped entirely.
+  int expert = 0;
+  int32_t local_tile = tile;
+  int64_t row_begin = 0;
+  int64_t row_end = assignments;
+  if constexpr (!kDense) {
+    if (tile >= expert_tile_offsets_ptr[kNumExperts]) {
+      return;
     }
+    int low = 0;
+    int high = kNumExperts;
+    while (low < high) {
+      const int mid = (low + high) / 2;
+      if (expert_tile_offsets_ptr[mid + 1] <= tile) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    expert = low;
+    local_tile = tile - expert_tile_offsets_ptr[expert];
+    row_begin = static_cast<int64_t>(expert_offsets_ptr[expert]);
+    row_end = static_cast<int64_t>(expert_offsets_ptr[expert + 1]);
   }
-  const int expert = low;
-  const int32_t local_tile = tile - expert_tile_offsets_ptr[expert];
   const int32_t row_tile = local_tile / kNTiles;
   const int32_t col_tile = local_tile % kNTiles;
-  const int64_t row_begin =
-      static_cast<int64_t>(expert_offsets_ptr[expert]);
-  const int64_t row_end =
-      static_cast<int64_t>(expert_offsets_ptr[expert + 1]);
   const int64_t bm0 = row_begin + static_cast<int64_t>(row_tile) * kBlockM;
   const int64_t bn0 = static_cast<int64_t>(col_tile) * kBlockN;
   const int tid = threadIdx.x;
@@ -470,9 +485,8 @@ void launch_grouped_w4a16_typed(
       expert_offsets_ptr, expert_tile_offsets_ptr);
 
   constexpr int smem_bytes = grouped_w4a16_smem_bytes<kBlockM>();
-  auto kernel =
-      grouped_w4a16_kernel<kPredequantized, kIndexed, kInputSize, kOutputSize,
-                           kBlockM>;
+  auto kernel = grouped_w4a16_kernel<
+      false, kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM>;
   // Idempotent driver call; done per launch because a static initializer
   // cannot capture the template-dependent kernel pointer.
   cudaFuncSetAttribute(
@@ -634,6 +648,89 @@ extern "C" void cutlass_grouped_w4a16_down_launch(
       output_ptr,
       assignments,
       stream);
+}
+
+template <int kInputSize, int kOutputSize>
+void launch_grouped_w4a16_dense(
+    const void* hidden_states_ptr,
+    const int32_t* qweight_ptr,
+    const int32_t* qzeros_ptr,
+    const void* scales_ptr,
+    float* output_ptr,
+    int64_t assignments,
+    cudaStream_t stream) {
+  constexpr int kNTiles = kOutputSize / kBlockN;
+  constexpr int smem_bytes_m16 = grouped_w4a16_smem_bytes<16>();
+  constexpr int smem_bytes_m64 = grouped_w4a16_smem_bytes<64>();
+  auto kernel_m16 = grouped_w4a16_kernel<true, false, false, kInputSize,
+                                         kOutputSize, 16>;
+  auto kernel_m64 = grouped_w4a16_kernel<true, false, false, kInputSize,
+                                         kOutputSize, 64>;
+  // Idempotent driver calls; done per launch because a static initializer
+  // cannot capture the template-dependent kernel pointers.
+  cudaFuncSetAttribute(
+      kernel_m16, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes_m16);
+  cudaFuncSetAttribute(
+      kernel_m64, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes_m64);
+
+  const int64_t row_tiles = (assignments + 16 - 1) / 16;
+  if (assignments <= kDecodeM16MaxAssignments) {
+    kernel_m16<<<
+        static_cast<unsigned>(row_tiles * kNTiles), kThreads, smem_bytes_m16,
+        stream>>>(
+        static_cast<const cute::half_t*>(hidden_states_ptr),
+        nullptr,
+        qweight_ptr,
+        qzeros_ptr,
+        static_cast<const cute::half_t*>(scales_ptr),
+        nullptr,
+        nullptr,
+        nullptr,
+        output_ptr,
+        assignments);
+  } else {
+    const int64_t row_tiles_m64 = (assignments + 64 - 1) / 64;
+    kernel_m64<<<
+        static_cast<unsigned>(row_tiles_m64 * kNTiles), kThreads,
+        smem_bytes_m64, stream>>>(
+        static_cast<const cute::half_t*>(hidden_states_ptr),
+        nullptr,
+        qweight_ptr,
+        qzeros_ptr,
+        static_cast<const cute::half_t*>(scales_ptr),
+        nullptr,
+        nullptr,
+        nullptr,
+        output_ptr,
+        assignments);
+  }
+}
+
+extern "C" void cutlass_grouped_w4a16_dense_launch(
+    const void* hidden_states_ptr,
+    const int32_t* qweight_ptr,
+    const int32_t* qzeros_ptr,
+    const void* scales_ptr,
+    float* output_ptr,
+    int64_t assignments,
+    int64_t input_size,
+    int64_t output_size,
+    void* stream_ptr) {
+  auto stream = static_cast<cudaStream_t>(stream_ptr);
+  // The torch wrapper rejects every other shape before reaching this entry.
+  if (input_size == 2048 && output_size == 4096) {
+    launch_grouped_w4a16_dense<2048, 4096>(
+        hidden_states_ptr, qweight_ptr, qzeros_ptr, scales_ptr, output_ptr,
+        assignments, stream);
+  } else if (input_size == 2048 && output_size == 512) {
+    launch_grouped_w4a16_dense<2048, 512>(
+        hidden_states_ptr, qweight_ptr, qzeros_ptr, scales_ptr, output_ptr,
+        assignments, stream);
+  } else if (input_size == 4096 && output_size == 2048) {
+    launch_grouped_w4a16_dense<4096, 2048>(
+        hidden_states_ptr, qweight_ptr, qzeros_ptr, scales_ptr, output_ptr,
+        assignments, stream);
+  }
 }
 
 extern "C" void cutlass_grouped_w4a16_predequantized_launch(
