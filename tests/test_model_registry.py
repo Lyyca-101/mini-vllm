@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 from nanovllm.models.registry import (
     DENSE_MODEL_REGISTRY,
     load_runner_model,
+    resolve_quant_gemm_backend,
     validate_runner_model_config,
 )
 
@@ -65,6 +66,44 @@ class RunnerModelConfigTest(unittest.TestCase):
             decode_attention_backend="flash",
         )
         validate_runner_model_config(config)
+
+
+class QuantGemmDefaultResolutionTest(unittest.TestCase):
+    def test_unset_request_resolves_per_family(self):
+        self.assertEqual(
+            resolve_quant_gemm_backend(None, "qwen3_moe"), "auto"
+        )
+        self.assertEqual(
+            resolve_quant_gemm_backend(None, "qwen3"), "cutlass"
+        )
+        self.assertEqual(
+            resolve_quant_gemm_backend(None, "llama"), "cutlass"
+        )
+
+    def test_explicit_request_is_preserved(self):
+        for requested in ("triton", "cutlass", "auto"):
+            self.assertEqual(
+                resolve_quant_gemm_backend(requested, "qwen3_moe"),
+                requested,
+            )
+            self.assertEqual(
+                resolve_quant_gemm_backend(requested, "qwen3"),
+                requested,
+            )
+
+    @patch("nanovllm.models.registry.load_qwen3_moe_resident_model")
+    @patch("nanovllm.models.registry.Qwen3MoeCutlassBackend")
+    def test_qwen3_moe_unset_backend_loads_auto(
+        self,
+        backend_class,
+        resident_loader,
+    ):
+        resident_loader.return_value = object(), object()
+        config = make_config(quant_gemm_backend=None)
+
+        load_runner_model(config, config.hf_config)
+
+        backend_class.assert_called_once_with("auto")
 
 
 class RunnerModelLoadingTest(unittest.TestCase):

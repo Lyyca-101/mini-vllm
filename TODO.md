@@ -112,7 +112,7 @@ git_commit
 当前先使用统一环境完成 kernel 开发和两条接入路径：
 
 ```text
-/root/autodl-tmp/venvs/qwen-vllm
+/root/autodl-fs/venvs/qwen-vllm
 ├── vllm                  # 官方 vLLM
 ├── nanovllm              # 当前 mini-vLLM 仓库，editable 安装
 ├── torch / triton        # reference 与 Triton kernel

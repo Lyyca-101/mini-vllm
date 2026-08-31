@@ -8,6 +8,7 @@ from benchmarks.kernel_bench.bench_moe_grouped_w4a16 import (
     GroupedW4A16Case,
     build_result,
     case_manifest,
+    grouped_w4a16_useful_bytes,
     main,
     parse_args,
     percentile,
@@ -99,6 +100,35 @@ class MoeGroupedW4A16BenchmarkTest(unittest.TestCase):
         self.assertAlmostEqual(percentile(values, 0.90), 2.8)
         self.assertAlmostEqual(percentile(values, 0.99), 2.98)
 
+    def test_useful_bytes_matches_gptq_layout(self):
+        # One gate_up expert: qweight (2048/8)x768 int32 + qzeros 16x96
+        # int32 + scales 16x768 fp16 + g_idx 2048 int32.
+        per_expert = 256 * 768 * 4 + 16 * 96 * 4 + 16 * 768 * 2 + 2048 * 4
+        self.assertEqual(
+            grouped_w4a16_useful_bytes(1, 0, 2048, 768),
+            per_expert,
+        )
+        # Activations add assignments x (K + N) fp16 bytes.
+        self.assertEqual(
+            grouped_w4a16_useful_bytes(1, 8, 2048, 768),
+            per_expert + 8 * (2048 + 768) * 2,
+        )
+        # Bytes scale linearly with active experts; inactive experts cost
+        # nothing in the useful-traffic model.
+        self.assertEqual(
+            grouped_w4a16_useful_bytes(32, 256, 2048, 768),
+            32 * per_expert + 256 * (2048 + 768) * 2,
+        )
+        # The down projection has the same weight volume with K/N swapped
+        # except the g_idx row, which scales with K.
+        down_per_expert = (
+            96 * 2048 * 4 + 6 * 256 * 4 + 6 * 2048 * 2 + 768 * 4
+        )
+        self.assertEqual(
+            grouped_w4a16_useful_bytes(1, 0, 768, 2048),
+            down_per_expert,
+        )
+
     def test_structured_result_contains_required_fields(self):
         result = build_result(
             phase="grouped",
@@ -116,6 +146,7 @@ class MoeGroupedW4A16BenchmarkTest(unittest.TestCase):
             cuda_version="test-cuda",
             git_commit="test-commit",
             git_dirty=True,
+            achieved_read_bandwidth_gb_per_s=1500.0,
         )
         self.assertTrue(REQUIRED_RESULT_FIELDS <= result.keys())
         self.assertEqual(result["shape"]["assignments"], 4096)
@@ -128,11 +159,21 @@ class MoeGroupedW4A16BenchmarkTest(unittest.TestCase):
             result["throughput_assignments_per_s"],
             2048000.0,
         )
-        self.assertIsNone(result["bandwidth_gb_per_s"])
+        # 64 active experts x ~819,712 weight bytes + activations over 2ms.
+        expected_bytes = grouped_w4a16_useful_bytes(64, 4096, 2048, 768)
+        self.assertEqual(result["useful_bytes"], expected_bytes)
+        self.assertAlmostEqual(
+            result["bandwidth_gb_per_s"],
+            expected_bytes / 2e-3 / 1e9,
+        )
+        self.assertAlmostEqual(
+            result["bandwidth_pct_of_achieved_read"],
+            result["bandwidth_gb_per_s"] / 1500.0 * 100.0,
+        )
         self.assertGreater(result["tflops"], 0.0)
         self.assertEqual(
             result["kernel_name"],
-            "cutlass_moe_grouped_w4a16_v2",
+            "cutlass_moe_grouped_w4a16_v6",
         )
         self.assertEqual(result["max_abs_error"], 0.001)
 
@@ -155,11 +196,14 @@ class MoeGroupedW4A16BenchmarkTest(unittest.TestCase):
         )
         self.assertEqual(
             down["kernel_name"],
-            "cutlass_moe_grouped_w4a16_down_v0",
+            "cutlass_moe_grouped_w4a16_down_v4",
         )
         self.assertEqual(down["shape"]["K"], 768)
         self.assertEqual(down["shape"]["N"], 2048)
         self.assertEqual(down["projection"], "down")
+        # Without a measured yardstick the percentage stays null instead of
+        # being fabricated.
+        self.assertIsNone(down["bandwidth_pct_of_achieved_read"])
 
         predequantized = build_result(
             phase="predequantized",

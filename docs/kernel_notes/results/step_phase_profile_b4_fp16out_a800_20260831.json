@@ -1,0 +1,119 @@
+{
+  "benchmark_kind": "step_phase_profile",
+  "schema_version": 1,
+  "git_commit": "12d9b34c7eb6b102f4f231460936ff669adfc071",
+  "device_name": "NVIDIA A800 80GB PCIe",
+  "torch_version": "2.5.1+cu124",
+  "cuda_version": "12.4",
+  "config": {
+    "model": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+    "num_seqs": 4,
+    "prompt_len": 128,
+    "max_new_tokens": 32,
+    "enforce_eager": false,
+    "decode_attention_backend": "flash",
+    "kv_cache_write_backend": "cutlass",
+    "rms_norm_backend": "cutlass",
+    "qk_norm_rope_backend": "cutlass",
+    "quant_gemm_backend": "auto",
+    "captured_graph_batch_sizes": [
+      1,
+      2,
+      4
+    ]
+  },
+  "phase_definitions": {
+    "residual": "step_wall minus wrapped phases; contains engine glue and the .tolist() sync that waits on the GPU tail"
+  },
+  "phases": {
+    "extend": {
+      "step_count": 1,
+      "schedule": {
+        "mean_ms": 0.07228367030620575,
+        "p50_ms": 0.07228367030620575,
+        "p90_ms": 0.07228367030620575
+      },
+      "prepare_inputs": {
+        "mean_ms": 0.3717932850122452,
+        "p50_ms": 0.3717932850122452,
+        "p90_ms": 0.3717932850122452
+      },
+      "run_model_cpu": {
+        "mean_ms": 188.25355544686317,
+        "p50_ms": 188.25355544686317,
+        "p90_ms": 188.25355544686317
+      },
+      "forward_gpu": {
+        "mean_ms": 188.53785705566406,
+        "p50_ms": 188.53785705566406,
+        "p90_ms": 188.53785705566406
+      },
+      "sampler": {
+        "mean_ms": 0.3420524299144745,
+        "p50_ms": 0.3420524299144745,
+        "p90_ms": 0.3420524299144745
+      },
+      "commit": {
+        "mean_ms": 0.027099624276161194,
+        "p50_ms": 0.027099624276161194,
+        "p90_ms": 0.027099624276161194
+      },
+      "step_wall": {
+        "mean_ms": 189.6938979625702,
+        "p50_ms": 189.6938979625702,
+        "p90_ms": 189.6938979625702
+      },
+      "residual": {
+        "mean_ms": 0.6271135061979294,
+        "p50_ms": 0.6271135061979294,
+        "p90_ms": 0.6271135061979294
+      }
+    },
+    "single": {
+      "step_count": 31,
+      "schedule": {
+        "mean_ms": 0.04812822707237736,
+        "p50_ms": 0.0468716025352478,
+        "p90_ms": 0.05099549889564514
+      },
+      "prepare_inputs": {
+        "mean_ms": 0.1623415418209568,
+        "p50_ms": 0.1615658402442932,
+        "p90_ms": 0.1668483018875122
+      },
+      "run_model_cpu": {
+        "mean_ms": 0.2665045641122326,
+        "p50_ms": 0.26303716003894806,
+        "p90_ms": 0.27508288621902466
+      },
+      "forward_gpu": {
+        "mean_ms": 14.377983923881285,
+        "p50_ms": 14.375935554504395,
+        "p90_ms": 14.388223648071289
+      },
+      "sampler": {
+        "mean_ms": 0.23621975654555905,
+        "p50_ms": 0.23427791893482208,
+        "p90_ms": 0.2446155995130539
+      },
+      "commit": {
+        "mean_ms": 0.01258949839299725,
+        "p50_ms": 0.01206807792186737,
+        "p90_ms": 0.013051554560661316
+      },
+      "step_wall": {
+        "mean_ms": 15.127721933587905,
+        "p50_ms": 15.123764052987099,
+        "p90_ms": 15.155920758843422
+      },
+      "residual": {
+        "mean_ms": 14.401938345643782,
+        "p50_ms": 14.40165564417839,
+        "p90_ms": 14.415405690670013
+      }
+    },
+    "heterogeneous": {
+      "step_count": 0
+    }
+  }
+}

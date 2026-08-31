@@ -1,0 +1,877 @@
+{
+  "cases": [
+    {
+      "case_name": "baseline_moe",
+      "completion": "混合专家模型是一种通过动态选择多个专家模型来共同完成任务的架构，根据输入内容的不同，自动调",
+      "completion_token_ids": [
+        105063,
+        101057,
+        104949,
+        101158,
+        67338,
+        104299,
+        50404,
+        101213,
+        101057,
+        104949,
+        36407,
+        100656,
+        60548,
+        88802,
+        9370,
+        106379,
+        3837,
+        100345,
+        31196,
+        43815,
+        106797,
+        3837,
+        100756,
+        47872
+      ],
+      "messages": [
+        {
+          "content": "用一句话解释混合专家模型。",
+          "role": "user"
+        }
+      ],
+      "prompt_tokens": 19
+    },
+    {
+      "case_name": "riddle",
+      "completion": "桌子<|im_end|>",
+      "completion_token_ids": [
+        103452,
+        151645
+      ],
+      "messages": [
+        {
+          "content": "你是惜字如金的谜语裁判，只输出谜底，不解释。",
+          "role": "system"
+        },
+        {
+          "content": "有面没有口，有脚没有手，虽有四只脚，自己不会走。打一物。",
+          "role": "user"
+        }
+      ],
+      "prompt_tokens": 59
+    },
+    {
+      "case_name": "three_short_sentences",
+      "completion": "月球绕地球旋转。  \n地球引力牵引月球。  \n两者保持平衡状态。<|im_end|>",
+      "completion_token_ids": [
+        9754,
+        77959,
+        100766,
+        102493,
+        108215,
+        1773,
+        2303,
+        102493,
+        117794,
+        113236,
+        9754,
+        77959,
+        1773,
+        2303,
+        107051,
+        100662,
+        102243,
+        44091,
+        1773,
+        151645
+      ],
+      "messages": [
+        {
+          "content": "严格遵守用户给出的格式约束。",
+          "role": "system"
+        },
+        {
+          "content": "用恰好三个短句解释为什么月球不会掉到地球上；每句不超过十二个汉字。",
+          "role": "user"
+        }
+      ],
+      "prompt_tokens": 46
+    },
+    {
+      "case_name": "science_fiction",
+      "completion": "GPU在月球上煮咖啡，泡出银河系。<|im_end|>",
+      "completion_token_ids": [
+        49891,
+        18493,
+        9754,
+        77959,
+        17447,
+        104783,
+        104602,
+        3837,
+        100454,
+        20221,
+        108627,
+        38176,
+        1773,
+        151645
+      ],
+      "messages": [
+        {
+          "content": "你是一位冷幽默科幻作家。",
+          "role": "system"
+        },
+        {
+          "content": "把GPU、月亮和咖啡写进一句不超过二十个汉字的微型科幻。",
+          "role": "user"
+        }
+      ],
+      "prompt_tokens": 41
+    }
+  ],
+  "chunked_step_count": 0,
+  "decode_attention_backend": "flash",
+  "dispatcher_metrics_valid": true,
+  "enforce_eager": true,
+  "execution_path": "LLM.generate/unified",
+  "expected_output_prefix": [
+    105063,
+    101057
+  ],
+  "generation_ms": 5014.175210148096,
+  "heterogeneous_disjoint_logits": {
+    "atol": 0.25,
+    "candidate": "unified_heterogeneous_eager",
+    "disjoint_top_token_ids": [
+      17,
+      53481
+    ],
+    "heterogeneous_top_token_ids": [
+      17,
+      53481
+    ],
+    "logits_close": true,
+    "max_abs_error": 0.0,
+    "mean_abs_error": 0.0,
+    "passed": true,
+    "reference": "unified_disjoint_eager",
+    "request_ids": [
+      1002,
+      1001
+    ],
+    "rtol": 0.02,
+    "top1_match": true
+  },
+  "heterogeneous_shape_step_count": 0,
+  "implementation": "qwen3_moe_minivllm_unified_cutlass_v1",
+  "init_ms": 27592.665392905474,
+  "kv_cache_write_backend": "cutlass",
+  "max_model_len": 256,
+  "max_new_tokens": 24,
+  "max_num_batched_tokens": 256,
+  "model_dir": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+  "output_prefix_match": true,
+  "passed": true,
+  "qk_norm_rope_backend": "cutlass",
+  "quant_gemm_backend": "auto",
+  "quant_gemm_backend_requested": "auto",
+  "rms_norm_backend": "cutlass",
+  "schema_version": 2,
+  "steps": [
+    {
+      "dispatcher_batch_shape": "extend",
+      "eager_decode_tokens": 0,
+      "eager_extend_tokens": 165,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 0,
+          "num_scheduled_tokens": 19,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 0,
+          "num_scheduled_tokens": 59,
+          "request_id": 1
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 0,
+          "num_scheduled_tokens": 46,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 0,
+          "num_scheduled_tokens": 41,
+          "request_id": 3
+        }
+      ],
+      "step_id": 0,
+      "total_num_scheduled_tokens": 165
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 4,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 19,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 59,
+          "num_scheduled_tokens": 1,
+          "request_id": 1
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 46,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 41,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 1,
+      "total_num_scheduled_tokens": 4
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 20,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 47,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 42,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 2,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 21,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 48,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 43,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 3,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 22,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 49,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 44,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 4,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 23,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 50,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 45,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 5,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 24,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 51,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 46,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 6,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 25,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 52,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 47,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 7,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 26,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 53,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 48,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 8,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 27,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 54,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 49,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 9,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 28,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 55,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 50,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 10,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 29,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 56,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 51,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 11,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 30,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 57,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 52,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 12,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 3,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 31,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 58,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 53,
+          "num_scheduled_tokens": 1,
+          "request_id": 3
+        }
+      ],
+      "step_id": 13,
+      "total_num_scheduled_tokens": 3
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 2,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 32,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 59,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        }
+      ],
+      "step_id": 14,
+      "total_num_scheduled_tokens": 2
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 2,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 33,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 60,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        }
+      ],
+      "step_id": 15,
+      "total_num_scheduled_tokens": 2
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 2,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 34,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 61,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        }
+      ],
+      "step_id": 16,
+      "total_num_scheduled_tokens": 2
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 2,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 35,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 62,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        }
+      ],
+      "step_id": 17,
+      "total_num_scheduled_tokens": 2
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 2,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 36,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 63,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        }
+      ],
+      "step_id": 18,
+      "total_num_scheduled_tokens": 2
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 2,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 37,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        },
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 64,
+          "num_scheduled_tokens": 1,
+          "request_id": 2
+        }
+      ],
+      "step_id": 19,
+      "total_num_scheduled_tokens": 2
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 1,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 38,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        }
+      ],
+      "step_id": 20,
+      "total_num_scheduled_tokens": 1
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 1,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 39,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        }
+      ],
+      "step_id": 21,
+      "total_num_scheduled_tokens": 1
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 1,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 40,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        }
+      ],
+      "step_id": 22,
+      "total_num_scheduled_tokens": 1
+    },
+    {
+      "dispatcher_batch_shape": "single",
+      "eager_decode_tokens": 1,
+      "eager_extend_tokens": 0,
+      "execution_plan": "eager",
+      "execution_reason": "eager_enforced",
+      "fallback_reason": "eager_enforced",
+      "graph_replay_decode_tokens": 0,
+      "model_forward_count": 1,
+      "requests": [
+        {
+          "needs_sampling": true,
+          "num_computed_tokens": 41,
+          "num_scheduled_tokens": 1,
+          "request_id": 0
+        }
+      ],
+      "step_id": 23,
+      "total_num_scheduled_tokens": 1
+    }
+  ],
+  "temperature": 1e-05,
+  "tensor_parallel_size": 1,
+  "thinking": false
+}

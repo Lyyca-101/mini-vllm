@@ -12,12 +12,15 @@ constexpr int64_t kNumExperts = 128;
 constexpr int64_t kTopK = 8;
 }  // namespace
 
+extern "C" int cutlass_moe_router_split_max_tokens();
+
 extern "C" int cutlass_moe_router_launch(
     const void* hidden_states_ptr,
     const void* router_weight_ptr,
     void* router_logits_ptr,
     void* router_weights_ptr,
     int32_t* expert_ids_ptr,
+    float* router_partials_ptr,
     int64_t num_tokens,
     void* stream_ptr);
 
@@ -29,9 +32,11 @@ extern "C" int cutlass_moe_router_gemm_launch(
     void* stream_ptr);
 
 extern "C" int cutlass_moe_router_topk_launch(
-    const void* router_logits_ptr,
+    void* router_logits_ptr,
     void* router_weights_ptr,
     int32_t* expert_ids_ptr,
+    const void* router_partials_ptr,
+    int split_count,
     int64_t num_tokens,
     void* stream_ptr);
 
@@ -120,6 +125,8 @@ std::vector<torch::Tensor> cutlass_moe_router_topk_op(
       router_logits.data_ptr(),
       router_weights.data_ptr(),
       expert_ids.data_ptr<int32_t>(),
+      nullptr,
+      0,
       num_tokens,
       current_stream());
   TORCH_CHECK(status == 0, "CUTLASS Router top-k failed, status=", status);
@@ -137,6 +144,18 @@ std::vector<torch::Tensor> cutlass_moe_router_op(
       {num_tokens, kTopK}, hidden_states.options());
   auto expert_ids = torch::empty(
       {num_tokens, kTopK}, hidden_states.options().dtype(at::kInt));
+  // Decode (T <= split max) runs the split-K GEMM whose partials the top-k
+  // stage sums; aliased to the logits when unused so nothing extra is
+  // allocated. The threshold matches the kernel-side env-overridable gate.
+  constexpr int64_t kRouterSplitCount = 8;
+  const bool split_path =
+      num_tokens <= cutlass_moe_router_split_max_tokens();
+  auto router_partials =
+      split_path
+          ? torch::empty(
+                 {kRouterSplitCount, num_tokens, kNumExperts},
+                 hidden_states.options().dtype(at::kFloat))
+          : router_logits;
 
   const int status = cutlass_moe_router_launch(
       hidden_states.data_ptr(),
@@ -144,6 +163,7 @@ std::vector<torch::Tensor> cutlass_moe_router_op(
       router_logits.data_ptr(),
       router_weights.data_ptr(),
       expert_ids.data_ptr<int32_t>(),
+      static_cast<float*>(router_partials.data_ptr()),
       num_tokens,
       current_stream());
   TORCH_CHECK(status == 0, "CUTLASS Router V1 failed, status=", status);

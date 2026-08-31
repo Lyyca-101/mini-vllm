@@ -227,3 +227,9 @@ guidellm-report-*/
 
 # Zcode local plans
 /.zcode/
+
+# Per-run A/B raw records (token dumps and per-repeat payloads): the
+# aggregated vs_vllm_ab*.json summaries carry everything the notes cite.
+# Raw copies are archived on the persistent net disk, see
+# docs/kernel_notes/vs_vllm_ab.md section 2.
+docs/kernel_notes/results/vs_vllm_ab_raw/

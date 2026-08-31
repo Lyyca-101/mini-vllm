@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -51,6 +52,11 @@ def parse_args(argv=None):
     )
     parser.add_argument("--max-model-len", type=int, default=64)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.5)
+    parser.add_argument(
+        "--quant-gemm-backend",
+        choices=("triton", "cutlass", "grouped", "auto"),
+        default="cutlass",
+    )
     parser.add_argument("--logits-atol", type=float, default=1e-3)
     parser.add_argument("--logits-rtol", type=float, default=1e-4)
     parser.add_argument("--split-extend-tokens", type=int, default=3)
@@ -465,6 +471,17 @@ def main(argv=None):
         print(f"error: {error}", file=sys.stderr)
         return 2
 
+    # The heterogeneous split cases compare a fused eager forward (router
+    # sees batch+extend tokens) against the graph decomposition (router
+    # sees the extend and decode pieces separately). The router's decode
+    # split-K kernel is chosen by token count, and graphs bake that choice
+    # in at capture, so the two sides would run different GEMMs whose fp16
+    # rounding differences amplify at routing near-ties over 48 layers.
+    # Pin the router to the token-count-invariant CUTLASS kernel for this
+    # exactness gate; the split kernel's own correctness is covered by its
+    # unit tests and the semantic gate (production decode keeps it).
+    os.environ["CUTLASS_MOE_ROUTER_SPLIT_MAX_T"] = "0"
+
     llm = None
     try:
         llm = LLM(
@@ -479,7 +496,7 @@ def main(argv=None):
             kv_cache_write_backend="triton",
             rms_norm_backend="cutlass",
             qk_norm_rope_backend="cutlass",
-            quant_gemm_backend="cutlass",
+            quant_gemm_backend=args.quant_gemm_backend,
         )
         runner = llm.model_runner
         graph_ids_before = {

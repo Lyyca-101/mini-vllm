@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest.mock import patch
 
 import torch
 
@@ -197,6 +199,43 @@ class CutlassMoeRouterTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(TypeError, "float16"):
             cutlass_moe_router(hidden_states, router_weight)
+
+    def test_split_path_matches_cutlass_path(self):
+        # Same weights/inputs through the decode split kernel and the CUTLASS
+        # device GEMM: logits agree at fp16 rounding and routing is identical.
+        hidden_states, router_weight = self._make_inputs(4, 20260930)
+        with patch.dict(
+            os.environ, {"CUTLASS_MOE_ROUTER_SPLIT_MAX_T": "0"}
+        ):
+            cutlass_result = cutlass_moe_router(
+                hidden_states, router_weight
+            )
+        split_result = cutlass_moe_router(hidden_states, router_weight)
+        torch.cuda.synchronize()
+        torch.testing.assert_close(
+            split_result.router_logits,
+            cutlass_result.router_logits,
+            atol=1e-2,
+            rtol=2e-3,
+        )
+        self.assertTrue(
+            torch.equal(
+                split_result.expert_ids, cutlass_result.expert_ids
+            ),
+            "split-path routing must match the CUTLASS path",
+        )
+
+    def test_split_path_is_deterministic(self):
+        hidden_states, router_weight = self._make_inputs(4, 20260931)
+        first = cutlass_moe_router(hidden_states, router_weight)
+        second = cutlass_moe_router(hidden_states, router_weight)
+        torch.cuda.synchronize()
+        self.assertTrue(
+            torch.equal(first.router_logits, second.router_logits)
+        )
+        self.assertTrue(
+            torch.equal(first.expert_ids, second.expert_ids)
+        )
 
 
 if __name__ == "__main__":

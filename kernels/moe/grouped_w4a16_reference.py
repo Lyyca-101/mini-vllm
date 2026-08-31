@@ -5,6 +5,7 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 
+from kernels.validation_cache import run_validation_once
 from kernels.quant_gemm.gptq_reference import dequantize_gptq_reference
 
 
@@ -16,7 +17,16 @@ def _validate_grouped_w4a16_inputs(
     g_idx: torch.Tensor,
     expert_offsets: torch.Tensor,
     validate_values: bool = True,
+    require_offsets: bool = True,
 ) -> list[int]:
+    """Validate grouped W4A16 operand contracts.
+
+    ``require_offsets=False`` skips the expert-offsets host sync for launch
+    paths that never consume the offsets list: the offsets are the engine's
+    own dispatch output (unit-tested separately), and the per-consumer D2H
+    sync showed up as pipeline stalls in the eager extend profile. The
+    g_idx group-range scan stays but is memoized per live tensor.
+    """
     if hidden_states.ndim != 2:
         raise ValueError("hidden_states must be 2-D [assignments, K]")
     if qweight.ndim != 3 or qzeros.ndim != 3 or scales.ndim != 3:
@@ -62,15 +72,23 @@ def _validate_grouped_w4a16_inputs(
     if not validate_values:
         return []
 
-    offsets = expert_offsets.to(torch.int64).cpu().tolist()
-    if offsets[0] != 0:
-        raise ValueError("expert_offsets must start at zero")
-    if offsets[-1] != hidden_states.shape[0]:
-        raise ValueError("last expert offset must equal assignments")
-    if any(end < start for start, end in zip(offsets, offsets[1:])):
-        raise ValueError("expert_offsets must be nondecreasing")
-    if torch.any(g_idx < 0).item() or torch.any(g_idx >= groups).item():
-        raise ValueError("g_idx contains an out-of-range group")
+    offsets: list[int] = []
+    if require_offsets:
+        offsets = expert_offsets.to(torch.int64).cpu().tolist()
+        if offsets[0] != 0:
+            raise ValueError("expert_offsets must start at zero")
+        if offsets[-1] != hidden_states.shape[0]:
+            raise ValueError("last expert offset must equal assignments")
+        if any(end < start for start, end in zip(offsets, offsets[1:])):
+            raise ValueError("expert_offsets must be nondecreasing")
+
+    def check_g_idx_range(tensor: torch.Tensor) -> None:
+        if torch.any(tensor < 0).item() or torch.any(
+            tensor >= groups
+        ).item():
+            raise ValueError("g_idx contains an out-of-range group")
+
+    run_validation_once(g_idx, check_g_idx_range, namespace="g_idx_range")
     return offsets
 
 

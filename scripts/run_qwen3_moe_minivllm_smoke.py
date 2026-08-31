@@ -97,6 +97,36 @@ def parse_args(argv=None):
     parser.add_argument("--temperature", type=float, default=1e-5)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.5)
     parser.add_argument(
+        "--decode-attention-backend",
+        choices=("flash", "cutlass"),
+        default="flash",
+    )
+    parser.add_argument(
+        "--kv-cache-write-backend",
+        choices=("triton", "cutlass"),
+        default="cutlass",
+    )
+    parser.add_argument(
+        "--rms-norm-backend",
+        choices=("torch", "cutlass"),
+        default="cutlass",
+    )
+    parser.add_argument(
+        "--qk-norm-rope-backend",
+        choices=("torch", "cutlass"),
+        default="cutlass",
+    )
+    parser.add_argument(
+        "--quant-gemm-backend",
+        choices=("triton", "cutlass", "grouped", "auto"),
+        default="auto",
+    )
+    parser.add_argument(
+        "--enforce-eager",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    parser.add_argument(
         "--thinking",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -287,13 +317,24 @@ def main(argv=None):
             max_model_len=args.max_model_len,
             gpu_memory_utilization=args.gpu_memory_utilization,
             tensor_parallel_size=1,
-            enforce_eager=True,
-            decode_attention_backend="cutlass",
-            kv_cache_write_backend="cutlass",
-            rms_norm_backend="cutlass",
-            qk_norm_rope_backend="cutlass",
+            enforce_eager=args.enforce_eager,
+            decode_attention_backend=args.decode_attention_backend,
+            kv_cache_write_backend=args.kv_cache_write_backend,
+            rms_norm_backend=args.rms_norm_backend,
+            qk_norm_rope_backend=args.qk_norm_rope_backend,
+            quant_gemm_backend=args.quant_gemm_backend,
         )
         init_ms = (time.perf_counter() - started) * 1000
+        # Capture the effective backends while the runner is alive; llm.exit()
+        # deletes it before the summary payload is assembled.
+        backend_echo = {
+            "decode_attention_backend": llm.model_runner.decode_attention_backend,
+            "kv_cache_write_backend": llm.model_runner.kv_cache_write_backend,
+            "rms_norm_backend": llm.model_runner.rms_norm_backend,
+            "qk_norm_rope_backend": llm.model_runner.qk_norm_rope_backend,
+            "quant_gemm_backend": llm.model_runner.quant_gemm_backend,
+            "quant_gemm_backend_requested": llm.model_runner.quant_gemm_backend_requested,
+        }
         sampling_params = SamplingParams(
             temperature=args.temperature,
             max_tokens=args.max_new_tokens,
@@ -405,11 +446,8 @@ def main(argv=None):
         "model_dir": str(args.model_dir),
         "execution_path": "LLM.generate/unified",
         "tensor_parallel_size": 1,
-        "enforce_eager": True,
-        "decode_attention_backend": "cutlass",
-        "kv_cache_write_backend": "cutlass",
-        "rms_norm_backend": "cutlass",
-        "qk_norm_rope_backend": "cutlass",
+        "enforce_eager": args.enforce_eager,
+        **backend_echo,
         "thinking": args.thinking,
         "temperature": args.temperature,
         "max_new_tokens": args.max_new_tokens,

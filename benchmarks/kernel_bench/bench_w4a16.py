@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from kernels.moe.cutlass_grouped_w4a16_loader import (
+    _launch_cutlass_grouped_w4a16_dense,
+)
 from kernels.quant_gemm import dequantize_gptq_reference
 from kernels.quant_gemm.cutlass_loader import w4a16_gptq_cutlass
 from kernels.quant_gemm.triton_w4a16 import w4a16_gptq_triton
@@ -37,12 +40,17 @@ CASES = {
     )
 }
 
+# The grouped-kernel dense entry covers the attention projections only; the
+# expert cases belong to the grouped bench line.
+GROUPED_DENSE_SUPPORTED_CASES = ("q_proj", "kv_proj", "o_proj")
+
 PHASE_KERNEL_NAMES = {
     "dequant": "torch_dequant_to_a16",
     "matmul": "torch_matmul_a16",
     "end_to_end": "torch_dequant_cast_matmul",
     "triton": "triton_w4a16_gptq",
     "cutlass": "w4a16_cutlass_gptq",
+    "grouped_dense": "grouped_w4a16_dense",
 }
 
 REQUIRED_RESULT_FIELDS = {
@@ -122,10 +130,22 @@ def validate_args(args):
         raise ValueError("--bench-iters must be positive")
     if args.device_index < 0:
         raise ValueError("--device-index must be non-negative")
-    if ("triton" in args.phases or "cutlass" in args.phases) and any(
+    if ("triton" in args.phases or "cutlass" in args.phases or
+            "grouped_dense" in args.phases) and any(
         dtype_name != "float16" for dtype_name in args.dtype
     ):
         raise ValueError("the Triton and CuTe kernels support only float16")
+
+    if "grouped_dense" in args.phases:
+        names = list(CASES) if "all" in args.cases else list(args.cases)
+        unsupported = [
+            name for name in names if name not in GROUPED_DENSE_SUPPORTED_CASES
+        ]
+        if unsupported:
+            raise ValueError(
+                "grouped_dense supports only the attention cases "
+                f"{GROUPED_DENSE_SUPPORTED_CASES}, got {unsupported}"
+            )
 
     selected_cases = CASES.values() if "all" in args.cases else (
         CASES[name] for name in args.cases
@@ -144,6 +164,62 @@ def selected_cases(case_names):
     if "all" in case_names:
         return list(CASES.values())
     return [CASES[name] for name in case_names]
+
+
+def dense_w4a16_useful_bytes(M: int, K: int, N: int, group_size: int) -> int:
+    """Minimum DRAM traffic for one dense W4A16 projection launch.
+
+    Counts the full packed int4 weight (a dense projection reads every
+    column), per-group zeros/scales, the g_idx, the fp16 activation read,
+    and the fp32 output write. Real kernels may still re-read bytes, which
+    is exactly what the bandwidth percentage exposes.
+    """
+    return (
+        (K // 8) * N * 4
+        + (K // group_size) * (N // 8) * 4
+        + (K // group_size) * N * 2
+        + K * 4
+        + M * K * 2
+        + M * N * 4
+    )
+
+
+def measure_read_bandwidth_gb_per_s(
+    device,
+    size_gb: int = 16,
+    warmup_iters: int = 3,
+    bench_iters: int = 10,
+) -> float | None:
+    """Measure the card's achievable read bandwidth with a large reduction.
+
+    This is the yardstick for bandwidth_pct_of_achieved_read: a decode
+    dense W4A16 kernel should approach a large fraction of it when
+    memory-bound. Mirrors bench_moe_grouped_w4a16.py so the percentages
+    are comparable across the two notes.
+    """
+    if size_gb <= 0:
+        return None
+    try:
+        elements = int(size_gb * 2**30 // 2)
+        source = torch.empty(elements, dtype=torch.float16, device=device)
+        source.normal_()
+        for _ in range(warmup_iters):
+            source.sum()
+        torch.cuda.synchronize()
+        latencies_s = []
+        for _ in range(bench_iters):
+            start = torch.cuda.Event(enable_timing=True)
+            end = torch.cuda.Event(enable_timing=True)
+            start.record()
+            source.sum()
+            end.record()
+            end.synchronize()
+            latencies_s.append(start.elapsed_time(end) / 1e3)
+        del source
+        torch.cuda.empty_cache()
+        return size_gb / min(latencies_s)
+    except RuntimeError:
+        return None
 
 
 def percentile(values, quantile):
@@ -180,15 +256,32 @@ def build_result(
     cuda_version,
     git_commit,
     git_dirty,
+    useful_bytes=None,
+    achieved_read_bandwidth_gb_per_s=None,
 ):
     latency_avg_ms = statistics.fmean(latencies_ms)
-    is_gemm_phase = phase in ("matmul", "end_to_end", "triton", "cutlass")
+    is_gemm_phase = phase in (
+        "matmul", "end_to_end", "triton", "cutlass", "grouped_dense",
+    )
     throughput = M * 1000.0 / latency_avg_ms if is_gemm_phase else None
     tflops = (
         2.0 * M * case.N * case.K / (latency_avg_ms * 1e-3) / 1e12
         if is_gemm_phase
         else None
     )
+    bandwidth_gb_per_s = None
+    if useful_bytes is not None:
+        bandwidth_gb_per_s = useful_bytes / (latency_avg_ms * 1e-3) / 1e9
+    bandwidth_pct_of_achieved = None
+    if (
+        bandwidth_gb_per_s is not None
+        and achieved_read_bandwidth_gb_per_s
+    ):
+        # Stored as a percentage (e.g. 8.8 for 8.8%) to match
+        # bench_moe_grouped_w4a16.py.
+        bandwidth_pct_of_achieved = (
+            bandwidth_gb_per_s / achieved_read_bandwidth_gb_per_s * 100.0
+        )
 
     result = {
         "kernel_name": PHASE_KERNEL_NAMES[phase],
@@ -207,7 +300,9 @@ def build_result(
         "latency_p90_ms": percentile(latencies_ms, 0.90),
         "latency_p99_ms": percentile(latencies_ms, 0.99),
         "throughput_tokens_per_s": throughput,
-        "bandwidth_gb_per_s": None,
+        "bandwidth_gb_per_s": bandwidth_gb_per_s,
+        "bandwidth_pct_of_achieved_read": bandwidth_pct_of_achieved,
+        "useful_bytes": useful_bytes,
         "tflops": tflops,
         "device_name": device_name,
         "torch_version": torch_version,
@@ -309,6 +404,7 @@ def run_benchmarks(args):
     }
 
     results = []
+    achieved_read_bandwidth = measure_read_bandwidth_gb_per_s(device)
     with torch.inference_mode():
         for case_index, case in enumerate(selected_cases(args.cases)):
             for dtype_index, dtype_name in enumerate(args.dtype):
@@ -363,6 +459,15 @@ def run_benchmarks(args):
                             scales,
                             g_idx,
                         ),
+                        "grouped_dense": lambda: (
+                            _launch_cutlass_grouped_w4a16_dense(
+                                x,
+                                qweight,
+                                qzeros,
+                                scales,
+                                g_idx.to(torch.int32),
+                            )
+                        ),
                     }
                     for phase in args.phases:
                         latencies_ms = measure_cuda(
@@ -370,6 +475,20 @@ def run_benchmarks(args):
                             args.warmup_iters,
                             args.bench_iters,
                         )
+                        useful_bytes = None
+                        if phase in (
+                            "matmul",
+                            "end_to_end",
+                            "triton",
+                            "cutlass",
+                            "grouped_dense",
+                        ):
+                            useful_bytes = dense_w4a16_useful_bytes(
+                                M=M,
+                                K=case.K,
+                                N=case.N,
+                                group_size=args.group_size,
+                            )
                         results.append(
                             build_result(
                                 phase=phase,
@@ -385,12 +504,16 @@ def run_benchmarks(args):
                                 cuda_version=torch.version.cuda,
                                 git_commit=commit,
                                 git_dirty=dirty,
+                                useful_bytes=useful_bytes,
+                                achieved_read_bandwidth_gb_per_s=(
+                                    achieved_read_bandwidth
+                                ),
                             )
                         )
 
                     del inputs, x, qweight, qzeros, scales, g_idx, weight_a16
                     torch.cuda.empty_cache()
-    return results
+    return results, achieved_read_bandwidth
 
 
 def case_manifest():
@@ -420,9 +543,13 @@ def main(argv=None):
         )
         return 2
 
-    results = run_benchmarks(args)
+    results, achieved_read_bandwidth = run_benchmarks(args)
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "achieved_read_bandwidth": {
+            "method": "16GB fp16 sum-reduce, best of 10 after 3 warmup",
+            "gb_per_s": achieved_read_bandwidth,
+        },
         "results": results,
     }
     serialized = json.dumps(payload, indent=2, sort_keys=True)
