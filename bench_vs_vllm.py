@@ -26,7 +26,7 @@ from typing import Any
 from bench import TEXT_PROMPTS, fmt
 
 
-DEFAULT_MODEL = "/opt/models/Qwen3-30B-A3B-GPTQ-Int4"
+DEFAULT_MODEL = "/root/autodl-fs/models/Qwen3-30B-A3B-GPTQ-Int4"
 DEFAULT_CASES = "1:128:64,4:128:64,16:512:64,4:2048:64"
 DEFAULT_REPEATS = 3
 DEFAULT_SEED = 20260920
@@ -34,7 +34,7 @@ DEFAULT_SEED = 20260920
 # 0.01 to keep sampling symmetric (still effectively greedy).
 DEFAULT_TEMPERATURE = 0.01
 DEFAULT_GPU_MEMORY_UTILIZATION = 0.5
-DEFAULT_VLLM_PYTHON = "/root/autodl-tmp/venvs/qwen-vllm/bin/python"
+DEFAULT_VLLM_PYTHON = "/root/autodl-fs/venvs/qwen-vllm/bin/python"
 DEFAULT_RAW_DIR = "docs/kernel_notes/results/vs_vllm_ab_raw"
 DEFAULT_JSON_OUT = "docs/kernel_notes/results/vs_vllm_ab.json"
 DEFAULT_RUNNER = "scripts/run_ab_side.py"
