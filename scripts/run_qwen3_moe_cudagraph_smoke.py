@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -469,6 +470,17 @@ def main(argv=None):
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
+
+    # The heterogeneous split cases compare a fused eager forward (router
+    # sees batch+extend tokens) against the graph decomposition (router
+    # sees the extend and decode pieces separately). The router's decode
+    # split-K kernel is chosen by token count, and graphs bake that choice
+    # in at capture, so the two sides would run different GEMMs whose fp16
+    # rounding differences amplify at routing near-ties over 48 layers.
+    # Pin the router to the token-count-invariant CUTLASS kernel for this
+    # exactness gate; the split kernel's own correctness is covered by its
+    # unit tests and the semantic gate (production decode keeps it).
+    os.environ["CUTLASS_MOE_ROUTER_SPLIT_MAX_T"] = "0"
 
     llm = None
     try:

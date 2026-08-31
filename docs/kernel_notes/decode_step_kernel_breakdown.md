@@ -99,7 +99,36 @@ kernel 计入 dense 类）：
 **moe grouped 重新成为第一大块**；剩余杠杆排序见 dense note §7（非
 GEMM 开销清理 ~2.5ms、gate/up 合并、M64 寄存器）。
 
-## 7. 复现命令
+## 7. Router split-K（2026-08-31 追加）
+
+占比表 §3 定位的 router GEMM（CUTLASS 64×128 tile = **单 CTA** 流送
+0.5MB 权重/层，32µs/层）与 dense 同款饥饿。修复：T≤4 时改用自研
+split-K kernel（8 K 段 × 16 expert 组 = 128 CTA，16 token × 8 expert
+线程/block），topk 阶段直接求和 fp32 partials 并回写 fp16 logits。
+
+- **内核 A/B（同进程，CUTLASS → split，p50）**：T=1 37.9→28.7µs
+  （1.32x）、T=2 38.9→29.7µs（1.31x）、T=4 38.9→31.7µs（1.23x）；
+  T=8 1.00x、T=16 0.76x（激活重读开销反超）→ 阈值定为 4，
+  env `CUTLASS_MOE_ROUTER_SPLIT_MAX_T` 可覆盖。
+- **step 级**（`results/step_kernel_profile_b4_router_split_a800_20260831.json`）：
+  router 相 1535+276 → 663+298µs（1.81→0.96ms）；
+  **b4 decode forward 14.38 → 13.51ms**。
+- **正确性过程（两课）**：
+  1. 首版用未舍入 fp32 做 top-k 选择、写出的却是 fp16 logits——bench
+     的 stable-route oracle（ids 必须是 logits 的 top-k）抓到；改为
+     选择也用舍入值后 200 种子自洽 0 失败。对 torch reference 的
+     id 差异为既有近平局家族（对照：旧路径本身 set_diff 10/200、
+     order_only 23/200）。
+  2. heterogeneous split 的精确 gate 要求"融合 forward 与图分解的
+     router 数值逐位一致"，而任何 T 阈值都会让两侧选到不同 GEMM
+     （图在捕获期固化路径）——smoke 现于进程级把 router 钉在
+     T 无关的 CUTLASS 内核；split 激活态的 decode 图 6/6 exact
+     另档留证
+     （`qwen3_moe_cudagraph_router_split_active_decode_evidence_*.json`）。
+- 语义 gate 5/5（NLL/overlap 与改前同值）、minivllm prefix match、
+  单测 7/7 + bench harness 17/17。
+
+## 8. 复现命令
 
 ```bash
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
