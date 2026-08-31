@@ -8,6 +8,8 @@ from pathlib import Path
 import torch
 from torch.utils.cpp_extension import load
 
+from kernels.validation_cache import run_validation_once
+
 from .grouped_w4a16_reference import _validate_grouped_w4a16_inputs
 from .reference import (
     QWEN3_MOE_EXPERTS,
@@ -34,16 +36,25 @@ def _validate_canonical_g_idx(
         # torch.equal would synchronize the captured CUDA stream with the
         # host, which CUDA Graph capture forbids.
         return
-    canonical_g_idx = (
-        torch.arange(
-            input_size,
-            dtype=g_idx.dtype,
-            device=g_idx.device,
-        )
-        // _QWEN3_GROUP_SIZE
-    ).expand(experts, -1)
-    if not torch.equal(g_idx, canonical_g_idx):
-        raise ValueError(error_message)
+
+    def check_canonical(tensor: torch.Tensor) -> None:
+        canonical_g_idx = (
+            torch.arange(
+                input_size,
+                dtype=tensor.dtype,
+                device=tensor.device,
+            )
+            // _QWEN3_GROUP_SIZE
+        ).expand(experts, -1)
+        if not torch.equal(tensor, canonical_g_idx):
+            raise ValueError(error_message)
+
+    # Weights are static per model; the equality's D2H sync is exactly the
+    # per-call stall the eager extend profile exposed, so validate each
+    # live tensor once.
+    run_validation_once(
+        g_idx, check_canonical, namespace="canonical_grouped"
+    )
 
 
 def _resolve_cutlass_include() -> str:
@@ -325,18 +336,24 @@ def cutlass_grouped_w4a16_dense(
         )
 
     if not torch.cuda.is_current_stream_capturing():
-        canonical_g_idx = (
-            torch.arange(
-                input_size,
-                dtype=g_idx.dtype,
-                device=g_idx.device,
+        def check_dense_canonical(tensor: torch.Tensor) -> None:
+            canonical_g_idx = (
+                torch.arange(
+                    input_size,
+                    dtype=tensor.dtype,
+                    device=tensor.device,
+                )
+                // _QWEN3_GROUP_SIZE
             )
-            // _QWEN3_GROUP_SIZE
+            if not torch.equal(tensor, canonical_g_idx):
+                raise ValueError(
+                    "dense grouped W4A16 requires "
+                    "desc_act=false canonical g_idx"
+                )
+
+        run_validation_once(
+            g_idx, check_dense_canonical, namespace="canonical_dense"
         )
-        if not torch.equal(g_idx, canonical_g_idx):
-            raise ValueError(
-                "dense grouped W4A16 requires desc_act=false canonical g_idx"
-            )
 
     if g_idx.dtype == torch.int64:
         g_idx = g_idx.to(torch.int32)
@@ -368,6 +385,7 @@ def cutlass_grouped_w4a16(
         g_idx,
         expert_offsets,
         validate_values=not torch.cuda.is_current_stream_capturing(),
+        require_offsets=False,
     )
     if hidden_states.dtype != torch.float16:
         raise TypeError("grouped W4A16 V3 requires float16 hidden states")
@@ -454,6 +472,7 @@ def cutlass_grouped_w4a16_indexed(
         g_idx,
         expert_offsets,
         validate_values=not torch.cuda.is_current_stream_capturing(),
+        require_offsets=False,
     )
     if hidden_states.dtype != torch.float16:
         raise TypeError(
@@ -541,6 +560,7 @@ def cutlass_grouped_w4a16_gate_up_swiglu(
             g_idx,
             expert_offsets,
             validate_values=not torch.cuda.is_current_stream_capturing(),
+            require_offsets=False,
         )
         if scales.dtype != torch.float16:
             raise TypeError(
@@ -611,6 +631,7 @@ def cutlass_grouped_w4a16_gate_up_swiglu_staged(
             g_idx,
             expert_offsets,
             validate_values=not torch.cuda.is_current_stream_capturing(),
+            require_offsets=False,
         )
         if scales.dtype != torch.float16:
             raise TypeError(f"{name} requires float16 scales")
@@ -655,6 +676,7 @@ def cutlass_grouped_w4a16_down(
         g_idx,
         expert_offsets,
         validate_values=not torch.cuda.is_current_stream_capturing(),
+        require_offsets=False,
     )
     if hidden_states.dtype != torch.float16:
         raise TypeError(

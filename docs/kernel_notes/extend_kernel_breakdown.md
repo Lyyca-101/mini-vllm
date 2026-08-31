@@ -47,22 +47,48 @@ GPU / 环境     同 decode 占比表（A800 80GB, torch 2.5.1+cu124）
 
 ## 4. 发现与下一步（按性价比排序）
 
-1. **eager 逐调用校验缓存（~12ms，低风险）**：权重静态，canonical
-   g_idx 等校验应按 tensor 身份记忆化（每模型一次），而不是每个
-   eager forward 每层重做 22 次。decode 图内已跳过（capture 分支），
-   只有 eager extend 在付这笔钱。
+1. ~~**eager 逐调用校验缓存（~12ms，低风险）**~~：已完成（§4.1），
+   实际收益远超 kernel 侧估计。
 2. **dense 的 M16/M64 阈值重估（~10ms 量级，需 bench 先行）**：
    `kDecodeM16MaxAssignments=2048` 是 decode 语义（M_e 小、权重只读
    一次）；dense 的行 tile 随 M 线性增长，M=512 时 32 个行 tile 让每条
    权重列带过 32 次 L2（~5% 带宽）。dense 专属阈值（如 M>64 → M64）
    先用 bench 验证 M64 路径在 M=256/512 的表现（255 regs 压力在列）。
-3. **extend 图捕获 / launch 削减（105ms 空间的正主，大工程）**：
+3. **extend 图捕获 / launch 削减（剩余 ~56ms 间隙的正主，大工程）**：
    vLLM 的做法是 prefill 分桶 capture；mini 侧对应物是
    heterogeneous split 的延伸或 chunked-prefill 图。在 1/2 收完后这是
    prefill 线的主工程项。
 4. **moe grouped M64 带宽（36.1ms @ ~27%）**：与 decode 侧同内核，
    prefill 时 M_e 较大，V7 的 40%+ 数字正是在 T≥64 测得——需按
    prefill 形状复查（M64 寄存器压力 255）。
+
+### 4.1 校验记忆化结果（2026-08-31 追加）
+
+实现：`kernels/validation_cache.py`——按 (命名空间, data_ptr, numel,
+version) + weakref 身份判定"同一活张量只验一次"；`_validate_canonical_
+g_idx`（grouped/dense 两处）与 g_idx 范围扫描接入；loader 路径不再
+逐消费者取 `expert_offsets` 列表（`require_offsets=False`，offsets 是
+引擎自身 dispatch 的输出、其契约由 dispatch 单测覆盖；reference/bench
+路径保留全量校验）。
+
+- **过程中抓到一个真 bug**：单一命名空间下，范围扫描通过后会把同 key
+  的 canonical 检查也标记为已验证——非 canonical g_idx 逃过拒绝。现有
+  拒绝用例逼出，加命名空间隔离修复，并新增回归用例。
+- inference_mode 张量无 version 计数：捕获后退化键（身份检查仍防地址
+  复用；serving 权重中途不被改写）。
+- 结果（`results/step_phase_profile_b4_valcache_*.json` +
+   `step_kernel_profile_b4p128_extend_valcache_*.json`）：
+
+```text
+extend forward: 194.0 → 133.9 ms  (-60.1ms, 1.45x)
+  发射间隙:     105.3 → 55.8 ms  （同步消除解开了 eager 流水，远超
+                              kernel 侧 -10.6ms 的直接账目）
+  校验族 kernel: bool reduce 7.1→1.7ms, DtoH 2.3→1.0ms
+decode forward: 13.13 ms 不变（图路径本就跳过校验，零扰动）
+```
+
+- gate：cudagraph 12/12、语义 5/5（NLL/overlap 与基线同值）、
+  minivllm prefix match、校验单测 6/6 + 内核套件 41/41。
 
 ## 5. 复现命令
 
