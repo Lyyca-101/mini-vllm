@@ -128,7 +128,29 @@ split-K kernel（8 K 段 × 16 expert 组 = 128 CTA，16 token × 8 expert
 - 语义 gate 5/5（NLL/overlap 与改前同值）、minivllm prefix match、
   单测 7/7 + bench harness 17/17。
 
-## 8. 复现命令
+## 8. metadata 去重 + down fp16 直出（2026-08-31 追加）
+
+b4 decode 两项收尾（`results/step_kernel_profile_b4_staged_down_a800_20260831.json`）：
+
+- **metadata 去重**：模型 expert 路径改走 staged 入口（公开的
+  `cutlass_grouped_w4a16_gate_up_swiglu_staged`，带全套校验）——gate/up
+  共享一次 metadata 构建（`launch_metadata` 参数，同流顺序保证 up 读到
+  gate 写的前缀），down 保留自己的（tile 形状不同）。
+  metadata 144 → 96 次/步，683 → 467µs。
+- **down fp16 直出**：down 实例换用 `kOutputHalf`（与 dense 同机制，
+  `__float2half_rn` 逐位等于被替换的 `.to(half)`），模型侧
+  `expert_outputs.to()` 变 no-op。direct_copy 242 → 194 次/步，
+  783 → 610µs。
+- **b4 decode forward 13.51 → 13.13ms**（step wall 13.89ms）；
+  自 v3 起点 75.7 → 13.13ms = **5.76x**，本日 53.4 → 13.13 = 4.07x。
+- 验证：单测 31/31（down/expert 期望按 fp16 舍入对齐）、gate_up 回归
+  逐位不变（67.6µs）、cudagraph 12/12、语义 gate 5/5（NLL/overlap 与
+  改前同值）、minivllm prefix match。
+- **b4 decode 阶段在此收口**：剩余构成为 moe grouped 6.36ms（47%）/
+  dense 2.67 / other 1.61 / router 0.96；下一步按 dense note §8 转向
+  extend 剖析或大 batch 曲线。
+
+## 9. 复现命令
 
 ```bash
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \

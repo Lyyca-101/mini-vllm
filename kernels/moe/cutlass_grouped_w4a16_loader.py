@@ -568,6 +568,74 @@ def cutlass_grouped_w4a16_gate_up_swiglu(
     )
 
 
+def cutlass_grouped_w4a16_gate_up_swiglu_staged(
+    hidden_states: torch.Tensor,
+    gate_weights: tuple[torch.Tensor, ...],
+    up_weights: tuple[torch.Tensor, ...],
+    expert_offsets: torch.Tensor,
+) -> torch.Tensor:
+    """Run gate/up + SwiGLU on the V7 grouped kernels, staged.
+
+    Both projections share one expert-metadata build (identical shapes and
+    offsets), replacing the per-projection metadata kernel the separate-call
+    path pays twice per layer.
+    """
+    if not hidden_states.is_cuda:
+        raise ValueError("hidden_states must be a CUDA tensor")
+    if hidden_states.dtype != torch.float16:
+        raise TypeError(
+            "staged gate/up SwiGLU requires float16 hidden states"
+        )
+    if hidden_states.ndim != 2 or (
+        hidden_states.shape[1] != QWEN3_MOE_HIDDEN_SIZE
+    ):
+        raise ValueError(
+            "staged gate/up SwiGLU requires hidden shape [assignments, 2048]"
+        )
+
+    normalized_weights = []
+    for name, weights in (
+        ("gate_weights", gate_weights),
+        ("up_weights", up_weights),
+    ):
+        if len(weights) != 4:
+            raise ValueError(
+                f"{name} must contain qweight, qzeros, scales, and g_idx"
+            )
+        qweight, qzeros, scales, g_idx = weights
+        _validate_grouped_w4a16_inputs(
+            hidden_states,
+            qweight,
+            qzeros,
+            scales,
+            g_idx,
+            expert_offsets,
+            validate_values=not torch.cuda.is_current_stream_capturing(),
+        )
+        if scales.dtype != torch.float16:
+            raise TypeError(f"{name} requires float16 scales")
+        _validate_canonical_g_idx(
+            g_idx, QWEN3_MOE_HIDDEN_SIZE, QWEN3_MOE_EXPERTS,
+            "staged gate/up SwiGLU requires "
+            "desc_act=false canonical g_idx",
+        )
+        normalized_weights.append(
+            (
+                qweight.contiguous(),
+                qzeros.contiguous(),
+                scales.contiguous(),
+                g_idx.to(torch.int32).contiguous(),
+            )
+        )
+
+    return _launch_cutlass_grouped_w4a16_gate_up_swiglu_staged(
+        hidden_states.contiguous(),
+        normalized_weights[0],
+        normalized_weights[1],
+        expert_offsets.to(torch.int32).contiguous(),
+    )
+
+
 def cutlass_grouped_w4a16_down(
     hidden_states: torch.Tensor,
     qweight: torch.Tensor,
@@ -717,7 +785,11 @@ def cutlass_grouped_w4a16_expert(
     down_weights: tuple[torch.Tensor, ...],
     expert_offsets: torch.Tensor,
 ) -> torch.Tensor:
-    """Run gate/up, SwiGLU, and down for grouped Qwen3-MoE tokens."""
+    """Run gate/up, SwiGLU, and down for grouped Qwen3-MoE tokens.
+
+    The gate/up pair runs through the staged entry (one shared metadata
+    build); down keeps its own because its tile shape differs.
+    """
     for name, weights in (
         ("gate_weights", gate_weights),
         ("up_weights", up_weights),
@@ -728,17 +800,12 @@ def cutlass_grouped_w4a16_expert(
                 f"{name} must contain qweight, qzeros, scales, and g_idx"
             )
 
-    gate = cutlass_grouped_w4a16(
+    intermediate = cutlass_grouped_w4a16_gate_up_swiglu_staged(
         hidden_states,
-        *gate_weights,
+        gate_weights,
+        up_weights,
         expert_offsets,
     )
-    up = cutlass_grouped_w4a16(
-        hidden_states,
-        *up_weights,
-        expert_offsets,
-    )
-    intermediate = cutlass_moe_swiglu(gate, up)
     return cutlass_grouped_w4a16_down(
         intermediate,
         *down_weights,
@@ -752,6 +819,7 @@ __all__ = [
     "cutlass_grouped_w4a16_down",
     "cutlass_grouped_w4a16_expert",
     "cutlass_grouped_w4a16_gate_up_swiglu",
+    "cutlass_grouped_w4a16_gate_up_swiglu_staged",
     "cutlass_grouped_w4a16_indexed",
     "cutlass_moe_swiglu",
 ]

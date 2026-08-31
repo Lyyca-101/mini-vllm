@@ -329,14 +329,16 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
             expert_offsets,
         )
         torch.cuda.synchronize()
+        self.assertEqual(actual.shape, (68, output_size))
+        self.assertEqual(actual.dtype, torch.float16)
+        actual = actual.float()
+        expected = expected.to(torch.float16).float()
         error = (actual - expected).abs()
         print(
             "grouped_w4a16 down sparse experts with M_e=65: "
             f"max_error={error.max().item():.6f}, "
             f"mean_error={error.mean().item():.6f}"
         )
-        self.assertEqual(actual.shape, (68, output_size))
-        self.assertEqual(actual.dtype, torch.float32)
         torch.testing.assert_close(
             actual,
             expected,
@@ -437,17 +439,19 @@ class CutlassGroupedW4A16Test(unittest.TestCase):
             expert_offsets,
         )
         torch.cuda.synchronize()
+        self.assertEqual(
+            actual.shape,
+            (11, QWEN3_MOE_HIDDEN_SIZE),
+        )
+        self.assertEqual(actual.dtype, torch.float16)
+        actual = actual.float()
+        expected = expected.to(torch.float16).float()
         error = (actual - expected).abs()
         print(
             "grouped_w4a16 full expert compute: "
             f"max_error={error.max().item():.6f}, "
             f"mean_error={error.mean().item():.6f}"
         )
-        self.assertEqual(
-            actual.shape,
-            (11, QWEN3_MOE_HIDDEN_SIZE),
-        )
-        self.assertEqual(actual.dtype, torch.float32)
         torch.testing.assert_close(
             actual,
             expected,

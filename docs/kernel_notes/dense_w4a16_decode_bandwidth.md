@@ -191,9 +191,10 @@ direct_copy: 433 → 242 次/步（-191 = 每层 4 次 dense cast），1469 → 
    构成见其 §6，router split-K 见其 §7）。
 2. ~~dense 小 M CTA 饥饿~~：已完成（§6）。
 3. 非 GEMM 开销清理：~~dense fp16 直出~~已完成（§7）；~~router GEMM~~
-   已完成（breakdown note §7，b4 decode forward 至 13.51ms）；剩余
-   expert 路径 cast（242 次/步 direct_copy，~0.8ms）、metadata 去重
-   （~0.68ms）。
+   已完成（breakdown note §7）；~~metadata 去重 + down fp16 直出~~已
+   完成（breakdown note §8，b4 decode forward 至 **13.13ms**）。
+   **b4 decode 阶段收口**；剩余直接看 gate/up 合并（下条）或转向
+   extend/大 batch。
 4. gate/up 两次 grouped 调用合并（moe 块 6.38ms 为现第一大块，41%）。
 5. M64 寄存器压力（255 regs）：若 prefill 成为目标再投入。
 6. `cutlass_grouped_w4a16_gate_up_swiglu.cu` 仍为 V3 内核（bench-only）。

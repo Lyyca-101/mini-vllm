@@ -610,6 +610,11 @@ def run_benchmarks(args):
                 actual_by_phase["predequantized"] = predequantized_actual
             errors = {}
             for phase, actual in actual_by_phase.items():
+                # The grouped (down) kernel stores its epilogue as fp16; the
+                # reference stays fp32, so compare after the matching
+                # round-to-nearest like the dense bench does.
+                if actual.dtype != expected.dtype:
+                    actual = actual.to(expected.dtype)
                 error = (actual - expected).abs()
                 errors[phase] = (error.max().item(), error.mean().item())
                 torch.testing.assert_close(

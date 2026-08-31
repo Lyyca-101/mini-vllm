@@ -439,9 +439,11 @@ torch::Tensor cutlass_grouped_w4a16_down_op(
 
   const int64_t assignments = hidden_states.size(0);
   TORCH_CHECK(assignments > 0, "assignments must be positive");
+  // The down epilogue stores FP16 directly (round-to-nearest of the fp32
+  // accumulator, bit-identical to the .to(half) the model used to issue).
   auto output = torch::empty(
       {assignments, kDownOutputSize},
-      hidden_states.options().dtype(at::kFloat));
+      hidden_states.options().dtype(at::kHalf));
   auto expert_tile_offsets = torch::empty(
       {kNumExperts + 1}, expert_offsets.options());
   void* stream = static_cast<void*>(
@@ -454,7 +456,7 @@ torch::Tensor cutlass_grouped_w4a16_down_op(
       g_idx.data_ptr<int32_t>(),
       expert_offsets.data_ptr<int32_t>(),
       expert_tile_offsets.data_ptr<int32_t>(),
-      output.data_ptr<float>(),
+      static_cast<float*>(output.data_ptr()),
       assignments,
       stream);
   return output;

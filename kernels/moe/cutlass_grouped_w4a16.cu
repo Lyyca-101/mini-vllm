@@ -496,7 +496,8 @@ template <
     bool kIndexed,
     int kInputSize,
     int kOutputSize,
-    int kBlockM>
+    int kBlockM,
+    bool kOutputHalf = false>
 void launch_grouped_w4a16_typed(
     const void* hidden_states_ptr,
     const int32_t* token_indices_ptr,
@@ -508,14 +509,19 @@ void launch_grouped_w4a16_typed(
     int32_t* expert_tile_offsets_ptr,
     float* output_ptr,
     int64_t assignments,
-    cudaStream_t stream) {
+    cudaStream_t stream,
+    bool launch_metadata = true) {
   constexpr int kNTiles = kOutputSize / kBlockN;
-  grouped_w4a16_metadata_kernel<kNTiles, kBlockM><<<1, 1, 0, stream>>>(
-      expert_offsets_ptr, expert_tile_offsets_ptr);
+  // The staged gate/up entry shares one metadata build between both
+  // projections (identical shape and offsets), so the second launch skips it.
+  if (launch_metadata) {
+    grouped_w4a16_metadata_kernel<kNTiles, kBlockM><<<1, 1, 0, stream>>>(
+        expert_offsets_ptr, expert_tile_offsets_ptr);
+  }
 
   constexpr int smem_bytes = grouped_w4a16_smem_bytes<kBlockM>();
   auto kernel = grouped_w4a16_kernel<
-      false, false, kPredequantized, kIndexed, kInputSize, kOutputSize,
+      false, kOutputHalf, kPredequantized, kIndexed, kInputSize, kOutputSize,
       kBlockM>;
   // Idempotent driver call; done per launch because a static initializer
   // cannot capture the template-dependent kernel pointer.
@@ -547,7 +553,8 @@ template <
     bool kIndexed,
     int kInputSize,
     int kOutputSize,
-    int kBlockM>
+    int kBlockM,
+    bool kOutputHalf = false>
 void launch_grouped_w4a16_m(
     const void* hidden_states_ptr,
     const int32_t* token_indices_ptr,
@@ -559,16 +566,23 @@ void launch_grouped_w4a16_m(
     int32_t* expert_tile_offsets_ptr,
     float* output_ptr,
     int64_t assignments,
-    cudaStream_t stream) {
+    cudaStream_t stream,
+    bool launch_metadata = true) {
   launch_grouped_w4a16_typed<
-      kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM>(
+      kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM,
+      kOutputHalf>(
       hidden_states_ptr, token_indices_ptr, qweight_ptr, qzeros_ptr,
       scales_ptr, predequantized_weight_ptr, expert_offsets_ptr,
-      expert_tile_offsets_ptr, output_ptr, assignments, stream);
+      expert_tile_offsets_ptr, output_ptr, assignments, stream,
+      launch_metadata);
 }
 
 template <
-    bool kPredequantized, bool kIndexed, int kInputSize, int kOutputSize>
+    bool kPredequantized,
+    bool kIndexed,
+    int kInputSize,
+    int kOutputSize,
+    bool kOutputHalf = false>
 void launch_grouped_w4a16(
     const void* hidden_states_ptr,
     const int32_t* token_indices_ptr,
@@ -583,13 +597,13 @@ void launch_grouped_w4a16(
     cudaStream_t stream) {
   if (assignments <= kDecodeM16MaxAssignments) {
     launch_grouped_w4a16_m<
-        kPredequantized, kIndexed, kInputSize, kOutputSize, 16>(
+        kPredequantized, kIndexed, kInputSize, kOutputSize, 16, kOutputHalf>(
         hidden_states_ptr, token_indices_ptr, qweight_ptr, qzeros_ptr,
         scales_ptr, predequantized_weight_ptr, expert_offsets_ptr,
         expert_tile_offsets_ptr, output_ptr, assignments, stream);
   } else {
     launch_grouped_w4a16_m<
-        kPredequantized, kIndexed, kInputSize, kOutputSize, 64>(
+        kPredequantized, kIndexed, kInputSize, kOutputSize, 64, kOutputHalf>(
         hidden_states_ptr, token_indices_ptr, qweight_ptr, qzeros_ptr,
         scales_ptr, predequantized_weight_ptr, expert_offsets_ptr,
         expert_tile_offsets_ptr, output_ptr, assignments, stream);
@@ -666,7 +680,10 @@ extern "C" void cutlass_grouped_w4a16_down_launch(
     void* stream_ptr) {
   auto stream = static_cast<cudaStream_t>(stream_ptr);
   static_cast<void>(g_idx_ptr);  // Canonical mapping is validated in Python.
-  launch_grouped_w4a16<false, false, 768, 2048>(
+  // The down epilogue stores FP16 directly: the model consumed
+  // .to(half) of the fp32 output anyway (same round-to-nearest), and the
+  // saved direct_copy showed up in the decode step kernel breakdown.
+  launch_grouped_w4a16<false, false, 768, 2048, true>(
       hidden_states_ptr,
       nullptr,
       qweight_ptr,
@@ -902,28 +919,31 @@ extern "C" void cutlass_grouped_w4a16_gate_up_swiglu_staged_launch(
   auto stream = static_cast<cudaStream_t>(stream_ptr);
   const bool use_m16 = assignments <= kDecodeM16MaxAssignments;
 
-  // Both projections share the M-tile decision; launch_grouped_w4a16_m
-  // re-runs the (idempotent) metadata kernel for each call.
+  // Both projections share the M-tile decision AND one metadata build (the
+  // shapes and expert offsets are identical), so only the gate launch runs
+  // the metadata kernel; the up launch reuses the prefix it wrote.
   auto launch_projection = [&](const int32_t* qweight,
                                const int32_t* qzeros,
                                const void* scales,
-                               float* output) {
+                               float* output,
+                               bool launch_metadata) {
     if (use_m16) {
       launch_grouped_w4a16_m<false, false, kInputSize, kOutputSize, 16>(
           hidden_states_ptr, nullptr, qweight, qzeros, scales, nullptr,
           expert_offsets_ptr, expert_tile_offsets_ptr, output, assignments,
-          stream);
+          stream, launch_metadata);
     } else {
       launch_grouped_w4a16_m<false, false, kInputSize, kOutputSize, 64>(
           hidden_states_ptr, nullptr, qweight, qzeros, scales, nullptr,
           expert_offsets_ptr, expert_tile_offsets_ptr, output, assignments,
-          stream);
+          stream, launch_metadata);
     }
   };
   launch_projection(
-      gate_qweight_ptr, gate_qzeros_ptr, gate_scales_ptr, gate_output_ptr);
+      gate_qweight_ptr, gate_qzeros_ptr, gate_scales_ptr, gate_output_ptr,
+      true);
   launch_projection(
-      up_qweight_ptr, up_qzeros_ptr, up_scales_ptr, up_output_ptr);
+      up_qweight_ptr, up_qzeros_ptr, up_scales_ptr, up_output_ptr, false);
 
   const int64_t vectors = assignments * kOutputSize / 4;
   const int64_t blocks =
