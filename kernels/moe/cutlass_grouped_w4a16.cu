@@ -77,6 +77,7 @@
 #include <cuda_runtime.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <type_traits>
 
 namespace {
@@ -737,7 +738,23 @@ void launch_grouped_w4a16_dense(
     int64_t assignments,
     int64_t splits,
     cudaStream_t stream) {
+  // Decode dense wants the 16-row tile (sparse rows, weights read once),
+  // but prefill row tiles re-stream every weight column strip. The
+  // measured crossover (A800 sweep, 12 points, no contradictions): switch
+  // to the 64-row tile only once it still yields enough CTAs to fill the
+  // SMs — ceil(M/64) * kNTiles >= 48. Wide-N projections (q/o) cross at
+  // M=128/256; kv_proj (4 N-tiles) stays on M16 where its extra row tiles
+  // are the only parallelism. The env forces the legacy flat threshold
+  // for A/B (0 = always M64, huge = always M16).
   constexpr int kNTiles = kOutputSize / kBlockN;
+  const char* m16_env = std::getenv("CUTLASS_GROUPED_W4A16_DENSE_M16_MAX");
+  const int64_t row_tiles_m64 = (assignments + 63) / 64;
+  const bool use_m16 =
+      m16_env != nullptr
+          ? assignments <= (std::atol(m16_env) >= 0
+                                ? std::atol(m16_env)
+                                : static_cast<long>(kDecodeM16MaxAssignments))
+          : row_tiles_m64 * kNTiles < 48;
   constexpr int smem_bytes_m16 = grouped_w4a16_smem_bytes<16>();
   constexpr int smem_bytes_m64 = grouped_w4a16_smem_bytes<64>();
   // The direct kernels store FP16 in the epilogue; the partials kernels
@@ -772,7 +789,7 @@ void launch_grouped_w4a16_dense(
       splits = 1;
     }
   }
-  if (assignments <= kDecodeM16MaxAssignments) {
+  if (use_m16) {
     const int64_t row_tiles = (assignments + 16 - 1) / 16;
     const dim3 grid(
         static_cast<unsigned>(row_tiles * kNTiles),

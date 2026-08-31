@@ -1,0 +1,425 @@
+{
+  "benchmark_kind": "step_kernel_profile",
+  "schema_version": 1,
+  "git_commit": "6b6d88b9f8655decc0296b04dd0c5aec608ea86a",
+  "device_name": "NVIDIA A800 80GB PCIe",
+  "torch_version": "2.5.1+cu124",
+  "cuda_version": "12.4",
+  "config": {
+    "model": "/opt/models/Qwen3-30B-A3B-GPTQ-Int4",
+    "num_seqs": 4,
+    "prompt_len": 128,
+    "max_new_tokens": 32,
+    "enforce_eager": false,
+    "skip_steps": 1,
+    "profile_phase": "extend",
+    "decode_attention_backend": "flash",
+    "kv_cache_write_backend": "cutlass",
+    "rms_norm_backend": "cutlass",
+    "qk_norm_rope_backend": "cutlass",
+    "quant_gemm_backend": "auto"
+  },
+  "note": "us_per_step divides summed device kernel time by the profiled decode steps; the window also contains sampler and glue kernels",
+  "step_count": 1,
+  "total_kernel_us_per_step": 71971.46599999975,
+  "categories": [
+    {
+      "category": "moe_grouped_w4a16",
+      "count_per_step": 144.0,
+      "us_per_step": 36075.38000000005,
+      "pct_of_total": 0.5012455908568011
+    },
+    {
+      "category": "dense_grouped_w4a16",
+      "count_per_step": 192.0,
+      "us_per_step": 17807.264999999887,
+      "pct_of_total": 0.24742117938795283
+    },
+    {
+      "category": "other",
+      "count_per_step": 2075.0,
+      "us_per_step": 11627.006999999656,
+      "pct_of_total": 0.16155023158760856
+    },
+    {
+      "category": "memcpy",
+      "count_per_step": 778.0,
+      "us_per_step": 1461.2079999998969,
+      "pct_of_total": 0.020302601589356286
+    },
+    {
+      "category": "qk_norm_rope",
+      "count_per_step": 48.0,
+      "us_per_step": 1011.3399999999629,
+      "pct_of_total": 0.014051957757814275
+    },
+    {
+      "category": "moe_swiglu",
+      "count_per_step": 48.0,
+      "us_per_step": 880.5160000000278,
+      "pct_of_total": 0.012234237385133032
+    },
+    {
+      "category": "attention",
+      "count_per_step": 48.0,
+      "us_per_step": 812.5139999999988,
+      "pct_of_total": 0.011289390714925851
+    },
+    {
+      "category": "moe_combine",
+      "count_per_step": 48.0,
+      "us_per_step": 712.1940000000541,
+      "pct_of_total": 0.009895504976931504
+    },
+    {
+      "category": "moe_metadata",
+      "count_per_step": 96.0,
+      "us_per_step": 555.4920000000793,
+      "pct_of_total": 0.007718225442289605
+    },
+    {
+      "category": "rms_norm",
+      "count_per_step": 97.0,
+      "us_per_step": 526.2080000000415,
+      "pct_of_total": 0.007311341969886278
+    },
+    {
+      "category": "moe_router",
+      "count_per_step": 48.0,
+      "us_per_step": 349.5360000000701,
+      "pct_of_total": 0.004856591360805007
+    },
+    {
+      "category": "kv_cache_write",
+      "count_per_step": 48.0,
+      "us_per_step": 152.80600000003733,
+      "pct_of_total": 0.0021231469704957495
+    }
+  ],
+  "kernels": [
+    {
+      "name": "void (anonymous namespace)::grouped_w4a16_kernel<false, false, false, false, 2048, 768, 64>(cutlass::half_t const*, int const*, int const*, int const*, cutlass::half_t const*, cutlass::half_t const*, int const*, int const*, float*, long)",
+      "category": "moe_grouped_w4a16",
+      "count_per_step": 96.0,
+      "us_per_step": 23966.708999999995
+    },
+    {
+      "name": "void (anonymous namespace)::grouped_w4a16_kernel<false, true, false, false, 768, 2048, 64>(cutlass::half_t const*, int const*, int const*, int const*, cutlass::half_t const*, cutlass::half_t const*, int const*, int const*, float*, long)",
+      "category": "moe_grouped_w4a16",
+      "count_per_step": 48.0,
+      "us_per_step": 12108.67100000005
+    },
+    {
+      "name": "void (anonymous namespace)::grouped_w4a16_kernel<true, true, false, false, 4096, 2048, 64>(cutlass::half_t const*, int const*, int const*, int const*, cutlass::half_t const*, cutlass::half_t const*, int const*, int const*, float*, long)",
+      "category": "dense_grouped_w4a16",
+      "count_per_step": 48.0,
+      "us_per_step": 6987.955000000027
+    },
+    {
+      "name": "void (anonymous namespace)::grouped_w4a16_kernel<true, true, false, false, 2048, 4096, 64>(cutlass::half_t const*, int const*, int const*, int const*, cutlass::half_t const*, cutlass::half_t const*, int const*, int const*, float*, long)",
+      "category": "dense_grouped_w4a16",
+      "count_per_step": 48.0,
+      "us_per_step": 6279.884999999944
+    },
+    {
+      "name": "void (anonymous namespace)::grouped_w4a16_kernel<true, true, false, false, 2048, 512, 16>(cutlass::half_t const*, int const*, int const*, int const*, cutlass::half_t const*, cutlass::half_t const*, int const*, int const*, float*, long)",
+      "category": "dense_grouped_w4a16",
+      "count_per_step": 96.0,
+      "us_per_step": 4539.4249999999165
+    },
+    {
+      "name": "void at::native::radixSortKVInPlace<-2, -1, 128, 32, long, long, unsigned int>(at::cuda::detail::TensorInfo<long, unsigned int>, unsigned int, unsigned int, unsigned int, at::cuda::detail::TensorInfo<long, unsigned int>, unsigned int, bool)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 2250.8959999999233
+    },
+    {
+      "name": "_ZN7cutlass6KernelINS_4gemm6kernel4GemmINS1_11threadblock13MmaMultistageINS1_9GemmShapeILi64ELi128ELi32EEENS_9transform11threadblock28PredicatedTileAccessIteratorINS_11MatrixShapeILi64ELi32EEENS_6half_tENS_6layout8RowMajorELi1ENS8_29PitchLinearWarpRakedThreadMapINS_16PitchLinearShapeILi32ELi64EEELi128ENSH_ILi4ELi8EEELi8EEENS_5ArrayISD_Li8ELb0EEELb0ENSE_9NoPermuteEEENS9_25RegularTileAccessIteratorISC_SD_NSE_37RowMajorTensorOpMultiplicandCrosswiseILi16ELi32EEELi0ESK_Li16EEELNS_4arch14CacheOperation4KindE1ENSA_INSB_ILi32ELi128EEESD_NSE_11ColumnMajorELi0ENSG_INSH_ILi32ELi128EEELi128ESJ_Li8EEESM_Lb0ESN_EENSP_ISW_SD_NSE_40ColumnMajorTensorOpMultiplicandCrosswiseILi16ELi32EEELi1ESZ_Li16EEELSV_1EfSF_NS4_9MmaPolicyINS1_4warp11MmaTensorOpINS6_ILi32ELi64ELi32EEESD_SR_SD_S12_fSF_NS15_17MmaTensorOpPolicyINST_3MmaINS6_ILi16ELi8ELi16EEELi32ESD_SF_SD_SX_fSF_NST_13OpMultiplyAddEEENSB_ILi1ELi1EEEEELi1ELb0EbEENSB_ILi0ELi0EEES1G_Li1EEELi3ELNS1_23SharedMemoryClearOptionE0EbEENS_8epilogue11threadblock8EpilogueIS7_S1F_Li1ENS1L_22PredicatedTileIteratorINS1L_26OutputTileOptimalThreadMapINS1L_15OutputTileShapeILi128ELi8ELi2ELi1ELi1EEENS1P_ILi1ELi4ELi1ELi1ELi4EEELi128ELi8ELi16EEESD_Lb0ESN_Lb0EEENS1K_4warp24FragmentIteratorTensorOpIS17_S1A_fNSL_IfLi4ELb1EEESF_EENS1U_25TileIteratorTensorOpMixedIS17_S1A_fLi32ELi16ELi8ELi8ELb0EEENS1L_23SharedLoadIteratorMixedINS1S_18CompactedThreadMapEfLi32ELi16ELi8ELi8ELb0EEENS1K_6thread17LinearCombinationISD_Li8EffLNS23_9ScaleType4KindE0ELNS_15FloatRoundStyleE2ESD_EENSB_ILi0ELi8EEELi2ELi1EEENS4_30GemmIdentityThreadblockSwizzleILi1EEELb0EEEEEvNT_6ParamsE",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 1645.4510000000641
+    },
+    {
+      "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<bool, at::native::func_wrapper_t<bool, at::native::or_kernel_cuda(at::TensorIterator&)::{lambda()#1}::operator()() const::{lambda()#12}::operator()() const::{lambda(bool, bool)#1}>, unsigned int, bool, 4> >(at::native::ReduceOp<bool, at::native::func_wrapper_t<bool, at::native::or_kernel_cuda(at::TensorIterator&)::{lambda()#1}::operator()() const::{lambda()#12}::operator()() const::{lambda(bool, bool)#1}>, unsigned int, bool, 4>)",
+      "category": "other",
+      "count_per_step": 288.0,
+      "us_per_step": 1080.6869999999553
+    },
+    {
+      "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, at::detail::Array<char*, 2>, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, at::detail::Array<char*, 2>, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1>)",
+      "category": "other",
+      "count_per_step": 145.0,
+      "us_per_step": 1053.5699999999506
+    },
+    {
+      "name": "(anonymous namespace)::qk_norm_rope_kernel(__half const*, __half const*, __half const*, __half const*, long const*, float const*, __half*, __half*, long, long, long, long, float)",
+      "category": "qk_norm_rope",
+      "count_per_step": 48.0,
+      "us_per_step": 1011.3399999999629
+    },
+    {
+      "name": "Memcpy DtoH (Device -> Pinned)",
+      "category": "memcpy",
+      "count_per_step": 528.0,
+      "us_per_step": 960.1359999998958
+    },
+    {
+      "name": "(anonymous namespace)::moe_swiglu_kernel(float const*, float const*, __half*, long)",
+      "category": "moe_swiglu",
+      "count_per_step": 48.0,
+      "us_per_step": 880.5160000000278
+    },
+    {
+      "name": "void flash::flash_fwd_splitkv_kernel<Flash_fwd_kernel_traits<128, 64, 128, 4, false, false, cutlass::half_t, Flash_kernel_traits<128, 64, 128, 4, cutlass::half_t> >, true, false, false, false, true, false, false, false>(flash::Flash_fwd_params)",
+      "category": "attention",
+      "count_per_step": 48.0,
+      "us_per_step": 812.5139999999988
+    },
+    {
+      "name": "(anonymous namespace)::moe_combine_kernel(__half const*, int const*, float const*, __half*, long)",
+      "category": "moe_combine",
+      "count_per_step": 48.0,
+      "us_per_step": 712.1940000000541
+    },
+    {
+      "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<bool, at::native::func_wrapper_t<bool, at::native::and_kernel_cuda(at::TensorIterator&)::{lambda()#1}::operator()() const::{lambda()#12}::operator()() const::{lambda(bool, bool)#1}>, unsigned int, bool, 4> >(at::native::ReduceOp<bool, at::native::func_wrapper_t<bool, at::native::and_kernel_cuda(at::TensorIterator&)::{lambda()#1}::operator()() const::{lambda()#12}::operator()() const::{lambda(bool, bool)#1}>, unsigned int, bool, 4>)",
+      "category": "other",
+      "count_per_step": 144.0,
+      "us_per_step": 575.2960000000144
+    },
+    {
+      "name": "(anonymous namespace)::hidden_scatter_kernel(uint4 const*, int const*, uint4*, long)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 493.02599999993254
+    },
+    {
+      "name": "Memcpy DtoD (Device -> Device)",
+      "category": "memcpy",
+      "count_per_step": 240.0,
+      "us_per_step": 489.10499999997137
+    },
+    {
+      "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}, at::detail::Array<char*, 2>, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}, at::detail::Array<char*, 2>, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1>)",
+      "category": "other",
+      "count_per_step": 96.0,
+      "us_per_step": 435.07599999993863
+    },
+    {
+      "name": "ampere_fp16_s16816gemm_fp16_64x64_sliced1x2_ldg8_f2f_stages_64x5_tn",
+      "category": "other",
+      "count_per_step": 1.0,
+      "us_per_step": 371.77799999999115
+    },
+    {
+      "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#10}::operator()() const::{lambda(c10::Half)#1}, at::detail::Array<char*, 2>, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#10}::operator()() const::{lambda(c10::Half)#1}, at::detail::Array<char*, 2>, TrivialOffsetCalculator<1, unsigned int>, TrivialOffsetCalculator<1, unsigned int>, at::native::memory::LoadWithCast<1>, at::native::memory::StoreWithCast<1>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 351.2350000000397
+    },
+    {
+      "name": "(anonymous namespace)::router_softmax_topk_kernel(__half*, __half*, int*, float const*, int, long)",
+      "category": "moe_router",
+      "count_per_step": 48.0,
+      "us_per_step": 349.5360000000701
+    },
+    {
+      "name": "void at::native::bitonicSortKVInPlace<2, -1, 16, 16, long, long, at::native::LTOp<long, true>, unsigned int>(at::cuda::detail::TensorInfo<long, unsigned int>, unsigned int, unsigned int, unsigned int, at::cuda::detail::TensorInfo<long, unsigned int>, unsigned int, at::native::LTOp<long, true>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 342.7519999999249
+    },
+    {
+      "name": "void (anonymous namespace)::grouped_w4a16_metadata_kernel<16, 64>(int const*, int*)",
+      "category": "moe_metadata",
+      "count_per_step": 48.0,
+      "us_per_step": 335.5850000000273
+    },
+    {
+      "name": "void (anonymous namespace)::rms_norm_kernel<true, 2048>(__half const*, __half const*, __half const*, __half*, __half*, long, float)",
+      "category": "rms_norm",
+      "count_per_step": 48.0,
+      "us_per_step": 316.89599999997245
+    },
+    {
+      "name": "void (anonymous namespace)::elementwise_kernel_with_index<int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}>(int, at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}, function_traits<at::native::arange_cuda_out(c10::Scalar const&, c10::Scalar const&, c10::Scalar const&, at::Tensor&)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}>::result_type*)",
+      "category": "other",
+      "count_per_step": 144.0,
+      "us_per_step": 239.5239999999685
+    },
+    {
+      "name": "void (anonymous namespace)::route_position_kernel<__half>(int const*, __half const*, int const*, int const*, int*, int*, int*, int*, __half*, long, long)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 231.0410000000311
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunctor_add<float>, at::detail::Array<char*, 3> >(int, at::native::CUDAFunctor_add<float>, at::detail::Array<char*, 3>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 229.98899999991227
+    },
+    {
+      "name": "void (anonymous namespace)::grouped_w4a16_metadata_kernel<6, 64>(int const*, int*)",
+      "category": "moe_metadata",
+      "count_per_step": 48.0,
+      "us_per_step": 219.907000000052
+    },
+    {
+      "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<long, at::native::MinMaxOps<long, long, int>, unsigned int, long, 4> >(at::native::ReduceOp<long, at::native::MinMaxOps<long, long, int>, unsigned int, long, 4>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 218.04999999999063
+    },
+    {
+      "name": "void (anonymous namespace)::rms_norm_kernel<false, 2048>(__half const*, __half const*, __half const*, __half*, __half*, long, float)",
+      "category": "rms_norm",
+      "count_per_step": 49.0,
+      "us_per_step": 209.31200000006902
+    },
+    {
+      "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<long, long, bool, at::native::(anonymous namespace)::CompareEqFunctor<long> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<long, long, bool, at::native::(anonymous namespace)::CompareEqFunctor<long> > const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::BinaryFunctor<long, long, bool, at::native::(anonymous namespace)::CompareEqFunctor<long> > >(at::TensorIteratorBase&, at::native::BinaryFunctor<long, long, bool, at::native::(anonymous namespace)::CompareEqFunctor<long> > const&)::{lambda(int)#1})",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 197.08899999998766
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::compare_scalar_kernel<long>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, long)::{lambda(long)#1}, at::detail::Array<char*, 2> >(int, at::native::compare_scalar_kernel<long>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, long)::{lambda(long)#1}, at::detail::Array<char*, 2>)",
+      "category": "other",
+      "count_per_step": 96.0,
+      "us_per_step": 194.78699999991568
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::compare_scalar_kernel<int>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, int)::{lambda(int)#1}, at::detail::Array<char*, 2> >(int, at::native::compare_scalar_kernel<int>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, int)::{lambda(int)#1}, at::detail::Array<char*, 2>)",
+      "category": "other",
+      "count_per_step": 96.0,
+      "us_per_step": 193.7679999999932
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<bool, bool, bool, at::native::binary_internal::MulFunctor<bool> >, at::detail::Array<char*, 3> >(int, at::native::BinaryFunctor<bool, bool, bool, at::native::binary_internal::MulFunctor<bool> >, at::detail::Array<char*, 3>)",
+      "category": "other",
+      "count_per_step": 96.0,
+      "us_per_step": 186.85100000020157
+    },
+    {
+      "name": "triton_",
+      "category": "other",
+      "count_per_step": 5.0,
+      "us_per_step": 172.5460000000021
+    },
+    {
+      "name": "(anonymous namespace)::kv_cache_write_kernel(__half const*, __half const*, __half*, __half*, int const*, long, long, long, long)",
+      "category": "kv_cache_write",
+      "count_per_step": 48.0,
+      "us_per_step": 152.80600000003733
+    },
+    {
+      "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#4}::operator()() const::{lambda(long)#1} const&)::{lambda(int)#1})",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 141.08700000000317
+    },
+    {
+      "name": "(anonymous namespace)::block_prefix_kernel(int const*, int*, int*, long)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 136.12899999995852
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<long, long, bool, at::native::(anonymous namespace)::CompareEqFunctor<long> >, at::detail::Array<char*, 3> >(int, at::native::BinaryFunctor<long, long, bool, at::native::(anonymous namespace)::CompareEqFunctor<long> >, at::detail::Array<char*, 3>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 105.24400000002424
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<c10::Half>, at::detail::Array<char*, 2> >(int, at::native::AbsFunctor<c10::Half>, at::detail::Array<char*, 2>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 96.2610000000318
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::compare_scalar_kernel<c10::Half>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, c10::Half)::{lambda(c10::Half)#1}, at::detail::Array<char*, 2> >(int, at::native::compare_scalar_kernel<c10::Half>(at::TensorIteratorBase&, at::native::(anonymous namespace)::OpType, c10::Half)::{lambda(c10::Half)#1}, at::detail::Array<char*, 2>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 94.72499999992215
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<float, float, bool, at::native::(anonymous namespace)::CompareEqFunctor<float> >, at::detail::Array<char*, 3> >(int, at::native::BinaryFunctor<float, float, bool, at::native::(anonymous namespace)::CompareEqFunctor<float> >, at::detail::Array<char*, 3>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 94.5329999999949
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFunctor<float, float, bool, at::native::(anonymous namespace)::CompareEqFunctor<float> >, at::detail::Array<char*, 2> >(int, at::native::AUnaryFunctor<float, float, bool, at::native::(anonymous namespace)::CompareEqFunctor<float> >, at::detail::Array<char*, 2>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 93.69199999996908
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFunctor<c10::Half, c10::Half, bool, at::native::(anonymous namespace)::CompareEqFunctor<c10::Half> >, at::detail::Array<char*, 3> >(int, at::native::BinaryFunctor<c10::Half, c10::Half, bool, at::native::(anonymous namespace)::CompareEqFunctor<c10::Half> >, at::detail::Array<char*, 3>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 93.53499999997985
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::AUnaryFunctor<c10::Half, c10::Half, bool, at::native::(anonymous namespace)::CompareEqFunctor<c10::Half> >, at::detail::Array<char*, 2> >(int, at::native::AUnaryFunctor<c10::Half, c10::Half, bool, at::native::(anonymous namespace)::CompareEqFunctor<c10::Half> >, at::detail::Array<char*, 2>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 92.9909999999677
+    },
+    {
+      "name": "(anonymous namespace)::block_histogram_kernel(int const*, int*, long, long)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 92.61200000010376
+    },
+    {
+      "name": "void at::native::vectorized_elementwise_kernel<4, at::native::AbsFunctor<float>, at::detail::Array<char*, 2> >(int, at::native::AbsFunctor<float>, at::detail::Array<char*, 2>)",
+      "category": "other",
+      "count_per_step": 48.0,
+      "us_per_step": 92.51299999994535
+    },
+    {
+      "name": "void at::native::(anonymous namespace)::indexSelectLargeIndex<c10::Half, long, unsigned int, 2, 2, -2, true>(at::cuda::detail::TensorInfo<c10::Half, unsigned int>, at::cuda::detail::TensorInfo<c10::Half const, unsigned int>, at::cuda::detail::TensorInfo<long const, unsigned int>, int, int, unsigned int, unsigned int, long)",
+      "category": "other",
+      "count_per_step": 1.0,
+      "us_per_step": 13.184999999999945
+    },
+    {
+      "name": "Memcpy HtoD (Pinned -> Device)",
+      "category": "memcpy",
+      "count_per_step": 8.0,
+      "us_per_step": 9.280000000024302
+    },
+    {
+      "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&)::{lambda(int)#1}>(long, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<4> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&)::{lambda(int)#1})",
+      "category": "other",
+      "count_per_step": 1.0,
+      "us_per_step": 8.255999999993946
+    },
+    {
+      "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<2> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<2> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&)::{lambda(int)#1}>(long, at::native::gpu_index_kernel<at::native::index_kernel_impl<at::native::OpaqueType<2> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1}>(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>, at::native::index_kernel_impl<at::native::OpaqueType<2> >(at::TensorIteratorBase&, c10::ArrayRef<long>, c10::ArrayRef<long>)::{lambda(char*, char const*, long)#1} const&)::{lambda(int)#1})",
+      "category": "other",
+      "count_per_step": 1.0,
+      "us_per_step": 6.592000000004191
+    },
+    {
+      "name": "void at::native::(anonymous namespace)::distribution_elementwise_grid_stride_kernel<unsigned long, 2, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(curandStatePhilox4_32_10*)#1}, at::native::(anonymous namespace)::distribution_nullary_kernel<long, unsigned long, ulonglong2, at::CUDAGeneratorImpl*, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(curandStatePhilox4_32_10*)#1}, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(unsigned long)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(curandStatePhilox4_32_10*)#1} const&, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(unsigned long)#1})::{lambda(int, unsigned long)#1}>(int, at::PhiloxCudaState, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(curandStatePhilox4_32_10*)#1}, at::native::(anonymous namespace)::distribution_nullary_kernel<long, unsigned long, ulonglong2, at::CUDAGeneratorImpl*, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(curandStatePhilox4_32_10*)#1}, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(unsigned long)#1}>(at::TensorIteratorBase&, at::CUDAGeneratorImpl*, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(curandStatePhilox4_32_10*)#1} const&, at::native::templates::cuda::random_from_to_kernel<at::CUDAGeneratorImpl*>(at::TensorIteratorBase&, unsigned long, long, at::CUDAGeneratorImpl*)::{lambda()#1}::operator()() const::{lambda()#4}::operator()() const::{lambda(unsigned long)#1})::{lambda(int, unsigned long)#1})",
+      "category": "other",
+      "count_per_step": 1.0,
+      "us_per_step": 2.2400000000197906
+    },
+    {
+      "name": "Memcpy DtoH (Device -> Pageable)",
+      "category": "memcpy",
+      "count_per_step": 1.0,
+      "us_per_step": 1.6630000000004657
+    },
+    {
+      "name": "Memcpy HtoD (Pageable -> Device)",
+      "category": "memcpy",
+      "count_per_step": 1.0,
+      "us_per_step": 1.0240000000048894
+    }
+  ]
+}

@@ -49,7 +49,7 @@ GPU / 环境     同 decode 占比表（A800 80GB, torch 2.5.1+cu124）
 
 1. ~~**eager 逐调用校验缓存（~12ms，低风险）**~~：已完成（§4.1），
    实际收益远超 kernel 侧估计。
-2. **dense 的 M16/M64 阈值重估（~10ms 量级，需 bench 先行）**：
+2. ~~**dense 的 M16/M64 阈值重估**~~：已完成（§4.2）。原条目：
    `kDecodeM16MaxAssignments=2048` 是 decode 语义（M_e 小、权重只读
    一次）；dense 的行 tile 随 M 线性增长，M=512 时 32 个行 tile 让每条
    权重列带过 32 次 L2（~5% 带宽）。dense 专属阈值（如 M>64 → M64）
@@ -99,3 +99,26 @@ env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   --json-out docs/kernel_notes/results/step_kernel_profile_b4p128_extend.json \
   /opt/models/Qwen3-30B-A3B-GPTQ-Int4
 ```
+### 4.2 dense M16/M64 形状感知阈值（2026-08-31 追加）
+
+A/B（env 强制 M16 vs M64，12 个测点）显示交叉点是**形状依赖**的：
+q/o（宽 N，32/16 个列 tile）在 M≥128/256 时 M64 胜（q@512 1.47x）；
+kv（4 个列 tile）全场 M16 胜——它的行 tile 是唯一并行度。规则
+`ceil(M/64) × kNTiles ≥ 48` 切 M64，与全部 12 个测点一致，且 decode
+（M≤16）天然全落 M16 侧。`CUTLASS_GROUPED_W4A16_DENSE_M16_MAX` 保留
+为强制 A/B；Python split 策略镜像同一规则。
+
+- **tile 路径本身逐位一致**（M16 vs M64 的 K 累加顺序相同，M=512
+  `torch.equal` 验证）；语义 gate 的 NLL 从 -0.00824 移到 +0.00106
+  的原因是镜像策略在 gate 的中等 M prefill 下对 o_proj 启用了
+  split-K（span 归约顺序不同但等价；容差内，overlap 0.999775 不变）。
+- 结果（`results/step_kernel_profile_b4p128_extend_dense_tile_*.json`）：
+
+```text
+extend forward: 133.9 → 130.2 ms
+dense extend 块: 24.0 → 17.8 ms（q 9.9→6.3、o 9.5→7.0，kv 持平）
+decode forward: 13.13 ms 不变
+```
+
+- gate：cudagraph 12/12、语义 5/5、minivllm prefix match、单测 31/31。
+

@@ -247,6 +247,21 @@ _DENSE_SUPPORTED_SHAPES = frozenset(
 # pairwise-unrolled mainloop needs every span tile-aligned, i.e.
 # K % (splits * 256) == 0.
 _DENSE_SPLIT_ENV = "CUTLASS_GROUPED_W4A16_DENSE_SPLITS"
+_DENSE_M16_ENV = "CUTLASS_GROUPED_W4A16_DENSE_M16_MAX"
+
+
+def _dense_block_m(m: int, n: int) -> int:
+    """Mirror the kernel-side dense M-tile choice (see the .cu note).
+
+    The 64-row tile is used only once ceil(M/64) * (N/128) reaches 48
+    CTAs; CUTLASS_GROUPED_W4A16_DENSE_M16_MAX forces the legacy flat
+    threshold for A/B.
+    """
+    override = os.environ.get(_DENSE_M16_ENV)
+    if override is not None:
+        return 16 if m <= int(override) else 64
+    row_tiles_m64 = (m + 63) // 64
+    return 16 if row_tiles_m64 * (n // 128) < 48 else 64
 
 
 def dense_w4a16_split_count(m: int, k: int, n: int) -> int:
@@ -266,7 +281,7 @@ def dense_w4a16_split_count(m: int, k: int, n: int) -> int:
         if parsed > 0:
             return parsed
 
-    block_m = 16 if m <= 2048 else 64
+    block_m = _dense_block_m(m, n)
     base = ((m + block_m - 1) // block_m) * (n // 128)
     if base >= 96:
         return 1
