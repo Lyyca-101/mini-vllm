@@ -122,6 +122,15 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--warmup-steps", type=int, default=4)
     parser.add_argument("--skip-steps", type=int, default=1,
                         help="Unprofiled leading steps (the extend step).")
+    parser.add_argument(
+        "--profile-phase",
+        choices=("decode", "extend"),
+        default="decode",
+        help=(
+            "decode: profile everything after --skip-steps (default); "
+            "extend: profile only the first step (the prefill forward)"
+        ),
+    )
     parser.add_argument("--top-k", type=int, default=25)
     parser.add_argument("--json-out", type=Path)
     return parser.parse_args(argv)
@@ -196,24 +205,38 @@ def main(argv=None) -> int:
                 max_tokens=measured_tokens,
             ),
         )
-    # Profile only the decode steps: the leading extend step(s) run before
-    # the profiler window opens so their prefill kernels stay out of the
-    # numerator as well as the denominator.
+    # Decode profiling: the leading extend step(s) run before the profiler
+    # window opens so their prefill kernels stay out of the numerator as
+    # well as the denominator. Extend profiling inverts the window: it
+    # covers only the first step (the one-shot prefill forward) and drains
+    # the remaining decode steps unprofiled.
     prof = profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA])
+    start_at = 0 if args.profile_phase == "extend" else args.skip_steps
+    max_window = 1 if args.profile_phase == "extend" else 0  # 0 = unbounded
     steps_done = 0
+    window_steps = 0
     profiler_started = False
     while not llm.is_finished():
-        if steps_done == args.skip_steps:
+        if steps_done == start_at:
             prof.start()
             profiler_started = True
         llm.execute_step()
         torch.cuda.synchronize()
         steps_done += 1
+        if profiler_started:
+            window_steps += 1
+            if max_window != 0 and window_steps >= max_window:
+                prof.stop()
+                profiler_started = False
+                while not llm.is_finished():
+                    llm.execute_step()
+                    torch.cuda.synchronize()
+                break
     if profiler_started:
         prof.stop()
-    profiled_steps = steps_done - args.skip_steps
+    profiled_steps = window_steps
     if profiled_steps <= 0:
-        print("error: no decode steps left after --skip-steps", file=sys.stderr)
+        print("error: no steps left in the profiler window", file=sys.stderr)
         return 2
 
     per_kernel: dict[str, tuple[int, float]] = defaultdict(lambda: [0, 0.0])
@@ -258,6 +281,7 @@ def main(argv=None) -> int:
             "max_new_tokens": args.max_new_tokens,
             "enforce_eager": args.enforce_eager,
             "skip_steps": args.skip_steps,
+            "profile_phase": args.profile_phase,
             "decode_attention_backend": llm.model_runner.decode_attention_backend,
             "kv_cache_write_backend": llm.model_runner.kv_cache_write_backend,
             "rms_norm_backend": llm.model_runner.rms_norm_backend,

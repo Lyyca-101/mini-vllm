@@ -147,8 +147,9 @@ b4 decode 两项收尾（`results/step_kernel_profile_b4_staged_down_a800_202608
   逐位不变（67.6µs）、cudagraph 12/12、语义 gate 5/5（NLL/overlap 与
   改前同值）、minivllm prefix match。
 - **b4 decode 阶段在此收口**：剩余构成为 moe grouped 6.36ms（47%）/
-  dense 2.67 / other 1.61 / router 0.96；下一步按 dense note §8 转向
-  extend 剖析或大 batch 曲线。
+  dense 2.67 / other 1.61 / router 0.96；extend（prefill）侧已开新线
+  `extend_kernel_breakdown.md`（194ms = 88.7ms kernel + 54% 发射间隙），
+  大 batch 曲线另列。
 
 ## 9. 复现命令
 

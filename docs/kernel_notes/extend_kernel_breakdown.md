@@ -1,0 +1,75 @@
+# b4/p128 extend（prefill）per-kernel 占比表
+
+日期：2026-08-31
+任务来源：`decode_step_kernel_breakdown.md` §8 收口后的转向
+工具：`scripts/profile_step_kernels.py --profile-phase extend`（新增：
+profiler 窗口只罩住首步 extend，后续 decode 步不计入；decode 模式
+复测 13.42ms 与收口值一致，零扰动）
+结论状态：**extend 194ms 中只有 88.7ms 是 kernel 执行——54% 是 eager
+发射间隙；kernel 部分中 dense 在 M=512 仍走 M16 tile（decode 阈值误伤
+prefill）。三个可行动方向按性价比排序见 §4。**
+
+## 1. 方法与环境
+
+与 decode 占比表同一工具与口径（torch profiler kernel activity，
+类别映射共用）；b4 × 128-token prompt = 512-token 一步 extend，
+extend 步 kernel 时间不除步数（单步）。
+
+```text
+GPU / 环境     同 decode 占比表（A800 80GB, torch 2.5.1+cu124）
+原始数据       results/step_kernel_profile_b4p128_extend_a800_20260831.json
+交叉对照       step_phase_profile_b4_staged_down（extend forward p50 194.0ms）
+```
+
+## 2. 构成（单步 extend，µs）
+
+| 类别 | µs | 占比 | 说明 |
+| --- | --- | --- | --- |
+| moe_grouped_w4a16 | 36058 | 40.7% | gate/up 23953（×96，249µs/发）+ down 12105（×48，252µs/发），M64 路径 |
+| dense_grouped_w4a16 | 23965 | 27.0% | q 9476 + o 9909 + kv 4579，**全部 M16 tile** |
+| other | 20678 | 23.3% | 见 §3 拆解 |
+| memcpy | 3097 | 3.5% | DtoH pinned 2029（×1152！）+ DtoD 488 |
+| qk_norm_rope | 1010 | 1.1% | |
+| moe_swiglu | 878 | 1.0% | |
+| attention | 812 | 0.9% | flash 512-token 因果注意力，不是矛盾 |
+| combine/rms/metadata/router/kv | 2192 | 2.5% | router GEMM 1653（CUTLASS 路径，T=512>4 ✓） |
+| **kernel 合计** | **88660** | 100% | |
+| **发射间隙** | **~105300** | — | forward 194.0 − kernel 88.7（54%）|
+
+## 3. "other" 与间隙的拆解
+
+| 成分 | 量 | 归因 |
+| --- | --- | --- |
+| bool `reduce_kernel` ×1056 | 7.1ms | 逐调用校验（torch.equal/any：canonical g_idx 等，22 次/层） |
+| `Memcpy DtoH (pinned)` ×1297 | 2.3ms | 校验布尔值回读等 host 同步 |
+| sort/arange/compare/int elementwise ×1728 | 6.2ms | 部分为校验配套、部分为 dispatch 辅助（归因为推断） |
+| 发射间隙 | 105.3ms | extend 无 CUDA graph：48 层 × 每层几十个 eager launch 的提交间隙 |
+
+## 4. 发现与下一步（按性价比排序）
+
+1. **eager 逐调用校验缓存（~12ms，低风险）**：权重静态，canonical
+   g_idx 等校验应按 tensor 身份记忆化（每模型一次），而不是每个
+   eager forward 每层重做 22 次。decode 图内已跳过（capture 分支），
+   只有 eager extend 在付这笔钱。
+2. **dense 的 M16/M64 阈值重估（~10ms 量级，需 bench 先行）**：
+   `kDecodeM16MaxAssignments=2048` 是 decode 语义（M_e 小、权重只读
+   一次）；dense 的行 tile 随 M 线性增长，M=512 时 32 个行 tile 让每条
+   权重列带过 32 次 L2（~5% 带宽）。dense 专属阈值（如 M>64 → M64）
+   先用 bench 验证 M64 路径在 M=256/512 的表现（255 regs 压力在列）。
+3. **extend 图捕获 / launch 削减（105ms 空间的正主，大工程）**：
+   vLLM 的做法是 prefill 分桶 capture；mini 侧对应物是
+   heterogeneous split 的延伸或 chunked-prefill 图。在 1/2 收完后这是
+   prefill 线的主工程项。
+4. **moe grouped M64 带宽（36.1ms @ ~27%）**：与 decode 侧同内核，
+   prefill 时 M_e 较大，V7 的 40%+ 数字正是在 T≥64 测得——需按
+   prefill 形状复查（M64 寄存器压力 255）。
+
+## 5. 复现命令
+
+```bash
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  /root/miniconda3/bin/python -B scripts/profile_step_kernels.py \
+  --profile-phase extend \
+  --json-out docs/kernel_notes/results/step_kernel_profile_b4p128_extend.json \
+  /opt/models/Qwen3-30B-A3B-GPTQ-Int4
+```
