@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest.mock import patch
 
 import torch
 import torch.nn.functional as F
@@ -20,6 +22,7 @@ from kernels.moe import (
     grouped_w4a16_expert_reference,
     grouped_w4a16_reference,
 )
+from kernels.moe.cutlass_grouped_w4a16_loader import dense_w4a16_split_count
 from kernels.quant_gemm import dequantize_gptq_reference
 
 
@@ -628,6 +631,49 @@ class CutlassGroupedW4A16DenseTest(unittest.TestCase):
         # 2049 rows crosses the decode cutoff and exercises the 64-row tile.
         self._assert_dense_matches_reference(20260927, 2048, 4096, 2049)
 
+    def _assert_split_matches_reference(
+        self, seed, input_size, output_size, m, splits
+    ):
+        environment = {"CUTLASS_GROUPED_W4A16_DENSE_SPLITS": str(splits)}
+        with patch.dict(os.environ, environment):
+            self._assert_dense_matches_reference(
+                seed, input_size, output_size, m
+            )
+
+    def test_split_k_matches_reference(self):
+        for splits in (2, 8):
+            self._assert_split_matches_reference(
+                20260930 + splits, 2048, 4096, 4, splits
+            )
+            self._assert_split_matches_reference(
+                20260940 + splits, 2048, 512, 4, splits
+            )
+            self._assert_split_matches_reference(
+                20260950 + splits, 4096, 2048, 4, splits
+            )
+
+    def test_split_k_is_deterministic(self):
+        with patch.dict(
+            os.environ, {"CUTLASS_GROUPED_W4A16_DENSE_SPLITS": "8"}
+        ):
+            qweight, qzeros, scales, g_idx = self._make_dense_weights(
+                20260960, 2048, 4096
+            )
+            hidden_states = torch.randn(
+                (4, 2048), dtype=torch.float16, device="cuda"
+            )
+            first = cutlass_grouped_w4a16_dense(
+                hidden_states, qweight, qzeros, scales, g_idx
+            )
+            second = cutlass_grouped_w4a16_dense(
+                hidden_states, qweight, qzeros, scales, g_idx
+            )
+            torch.cuda.synchronize()
+            self.assertTrue(
+                torch.equal(first, second),
+                "split-K reduction must be bit-deterministic",
+            )
+
     def test_unsupported_shape_is_rejected(self):
         qweight, qzeros, scales, g_idx = self._make_dense_weights(
             20260928, 2048, 768
@@ -653,6 +699,36 @@ class CutlassGroupedW4A16DenseTest(unittest.TestCase):
             cutlass_grouped_w4a16_dense(
                 hidden_states, qweight, qzeros, scales, g_idx
             )
+
+
+class DenseW4A16SplitPolicyTest(unittest.TestCase):
+    """Host-side split policy; no CUDA required."""
+    def test_decode_shapes_split_to_fill_the_sms(self):
+        # q: 32 column tiles -> x4; kv: 4 -> x8; o: 16 -> x8.
+        self.assertEqual(dense_w4a16_split_count(4, 2048, 4096), 4)
+        self.assertEqual(dense_w4a16_split_count(4, 2048, 512), 8)
+        self.assertEqual(dense_w4a16_split_count(4, 4096, 2048), 8)
+
+    def test_large_batches_do_not_split(self):
+        self.assertEqual(dense_w4a16_split_count(512, 2048, 4096), 1)
+        self.assertEqual(dense_w4a16_split_count(512, 4096, 2048), 1)
+
+    def test_environment_override_beats_the_policy(self):
+        with patch.dict(
+            os.environ, {"CUTLASS_GROUPED_W4A16_DENSE_SPLITS": "2"}
+        ):
+            self.assertEqual(dense_w4a16_split_count(512, 2048, 4096), 2)
+        with patch.dict(
+            os.environ, {"CUTLASS_GROUPED_W4A16_DENSE_SPLITS": "1"}
+        ):
+            self.assertEqual(dense_w4a16_split_count(4, 2048, 512), 1)
+
+    def test_negative_override_is_rejected(self):
+        with patch.dict(
+            os.environ, {"CUTLASS_GROUPED_W4A16_DENSE_SPLITS": "-1"}
+        ):
+            with self.assertRaisesRegex(ValueError, "must be >= 0"):
+                dense_w4a16_split_count(4, 2048, 512)
 
 
 if __name__ == "__main__":

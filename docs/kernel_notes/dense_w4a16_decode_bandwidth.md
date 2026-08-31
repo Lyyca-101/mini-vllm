@@ -8,8 +8,8 @@
 结论状态：**decode dense 路径实测仅 0.2–1.4% 可达带宽，为 b4 step 剩余
 最大块（~70%）；把 V7 grouped 内核以 kDense 模板复用为 dense 入口后，
 内核级 4.9–16.1x（对 Triton）/ 5.6–9.1x（对 CUTLASS V0）；接入模型
-默认 auto 路由后 b4 decode forward 53.4 → 21.1ms（2.53x），全部
-gate 通过。**
+默认 auto 路由后 b4 decode forward 53.4 → 21.1ms（2.53x）；split-K
+修复 CTA 饥饿后再至 **15.1ms**（自 v3 起点 5.0x）。全部 gate 通过。**
 
 ## 1. 方法
 
@@ -120,22 +120,60 @@ b4 extend forward p50: 298.9 → 185.7 ms (1.61x)
 - 与 upstream vLLM 的新鲜对照待 AutoDL 环境（本机无 qwen-vllm venv）；
   旧档 `vs_vllm_ab.md` 的比例不外推。
 
-## 6. 下一步（按证据排序）
+## 6. Split-K：dense 小 M 的 CTA 饥饿修复（2026-08-31 追加）
 
-1. ~~**per-kernel 占比表**~~：已完成，见 `decode_step_kernel_breakdown.md`
-   ——21.4ms 逐算子闭合：dense 8.7ms（40.8%，其中 kv 3.5ms CTA 饥饿
-   最深）、moe 6.4ms、router GEMM 1.5ms、dtype 拷贝 1.5ms、metadata
-   冗余 0.68ms。下一优先为 dense K-split/窄 N tile。
-2. **dense 小 M 的 CTA 饥饿**：K-split（split-K + 归约）或更窄 N tile
-  （kBlockN=64/32）把每投影 CTA 数抬到 >108；kv_proj 43µs 仍只有
-  0.9% 带宽（4 CTA），q_proj 44µs 6.7%（32 CTA）。
-3. router GEMM / dtype cast / metadata 去重（见占比表 §4，各 ~1.5ms
-   量级的非 GEMM 开销）。
-4. gate/up 两次 grouped 调用合并（原型在库，需同步 V7 主循环）。
+占比表（§5 后）显示 dense 8.72ms 中 kv 占 3.52ms——N=512 只有 4 个
+CTA，每 CTA 串行流送整个 K。修复：**dense 启动增加 split-K 维**
+（`blockIdx.y`），每个 split 只算 `K/splits` 段并写入 partials
+`[S,M,N]` fp32，新增固定顺序归约 kernel 求和（确定性，保
+exact-replay gate；不用 atomicAdd）。
+
+- 内核：K 循环界变为 `k_begin/k_end`；`kDense==false` 时表达式折叠回
+  编译期全 K 界（moe 实测 67.6/167.9µs 与改前逐位相同，零扰动）。
+  成对展开要求 span 对齐：`K % (splits×256) == 0`（launcher 强制）。
+- 策略（`dense_w4a16_split_count`）：目标 ≥96 CTA，2 的幂递增封顶 8；
+  M=4 时 q×4、kv×8、o×8；M≥256 自动退回不分裂（M=512 时 M16 行 tile
+  已 ≥128 CTA）。env `CUTLASS_GROUPED_W4A16_DENSE_SPLITS` 可强制（A/B
+  与测试用）。
+
+**内核级 A/B（同进程，强制 splits=1 → auto）**：
+
+| case | M=4 | 加速 | 带宽 |
+| --- | --- | --- | --- |
+| q_proj | 49.2 → 33.8µs | 1.45x | 6.0→8.6% |
+| kv_proj | 48.1 → 29.7µs | 1.62x | 0.8→1.3% |
+| o_proj | 78.8 → 33.8µs | **2.33x** | 3.7→8.7% |
+
+M=64 的 q/o 与 M≥256 全部 1.00x（策略判定不分裂）✓。
+
+**step 级**（`results/step_phase_profile_b4_dense_splitk_a800_20260831.json`）：
+
+```text
+b4 decode forward: 21.1 → 15.08 ms (1.40x)
+b4 decode step wall: 21.8 → 15.84 ms
+dense 块（含归约 kernel）: 8.72 → 2.68 ms (3.3x)
+```
+
+- 归约 kernel 开销实测 ~0.48ms/步（192 次启动 × ~2.5µs，graph 内远低于
+  eager 估计）；M≤16 三形状收敛到 ~30–34µs 的 eager 公共地板。
+- 正确性：单测 22/22（splits=2/8 三形状对照 reference、确定性
+  `torch.equal`、策略函数）；cudagraph smoke 12/12；语义 gate 5/5
+  （NLL delta -0.008、overlap 0.9998，阈值内）；minivllm prefix match。
+- **v3 起点累计：75.7 → 15.1ms（5.0x）**。moe grouped（6.37ms / 41.3%）
+  重新成为第一大块。
+
+## 7. 下一步（按证据排序）
+
+1. ~~per-kernel 占比表~~ → `decode_step_kernel_breakdown.md`（split-K 后
+   构成见其 §6）。
+2. ~~dense 小 M CTA 饥饿~~：已完成（§6）。
+3. router GEMM / dtype cast / metadata 去重（各 ~1.5ms 量级非 GEMM
+   开销，见占比表）。
+4. gate/up 两次 grouped 调用合并（moe 块 6.4ms 为现第一大块）。
 5. M64 寄存器压力（255 regs）：若 prefill 成为目标再投入。
 6. `cutlass_grouped_w4a16_gate_up_swiglu.cu` 仍为 V3 内核（bench-only）。
 
-## 7. 复现命令
+## 8. 复现命令
 
 ```bash
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
@@ -160,4 +198,11 @@ env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   /root/miniconda3/bin/python -B scripts/profile_step_phases.py \
   --json-out docs/kernel_notes/results/step_phase_profile_b4_grouped_dense.json \
   /opt/models/Qwen3-30B-A3B-GPTQ-Int4
+
+# split-K A/B（强制不分裂 vs 自动策略）：
+env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 CUTLASS_GROUPED_W4A16_DENSE_SPLITS=1 \
+  /root/miniconda3/bin/python -B benchmarks/kernel_bench/bench_w4a16.py \
+  --case q_proj kv_proj o_proj --m 1 4 16 64 256 512 \
+  --dtype float16 --phase grouped_dense --json-out /tmp/dense_split1.json
+# 同命令去掉 env 即 auto
 ```

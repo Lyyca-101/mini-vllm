@@ -159,9 +159,11 @@ extern "C" void cutlass_grouped_w4a16_dense_launch(
     const int32_t* qzeros_ptr,
     const void* scales_ptr,
     float* output_ptr,
+    float* partials_ptr,
     int64_t assignments,
     int64_t input_size,
     int64_t output_size,
+    int64_t splits,
     void* stream_ptr);
 
 namespace {
@@ -696,7 +698,8 @@ torch::Tensor cutlass_grouped_w4a16_dense_op(
     torch::Tensor qweight,
     torch::Tensor qzeros,
     torch::Tensor scales,
-    torch::Tensor g_idx) {
+    torch::Tensor g_idx,
+    int64_t splits) {
   TORCH_CHECK(
       hidden_states.is_cuda(), "hidden_states must be a CUDA tensor");
   TORCH_CHECK(
@@ -745,10 +748,20 @@ torch::Tensor cutlass_grouped_w4a16_dense_op(
       scales.size(0) == groups && scales.size(1) == output_size,
       "scales must have shape [K/128, N]");
   TORCH_CHECK(g_idx.numel() == input_size, "g_idx must have K entries");
+  TORCH_CHECK(splits >= 1, "splits must be >= 1");
 
   auto output = torch::empty(
       {assignments, output_size},
       hidden_states.options().dtype(at::kFloat));
+  // With splits > 1 each K split accumulates into its own plane and the
+  // deterministic reduction kernel sums them; aliased to the output when
+  // splits == 1 so no buffer is wasted on the unsplit path.
+  auto partials =
+      splits > 1
+          ? torch::empty(
+                 {splits, assignments, output_size},
+                 hidden_states.options().dtype(at::kFloat))
+          : output;
   void* stream = static_cast<void*>(
       c10::cuda::getCurrentCUDAStream().stream());
   cutlass_grouped_w4a16_dense_launch(
@@ -757,9 +770,11 @@ torch::Tensor cutlass_grouped_w4a16_dense_op(
       qzeros.data_ptr<int32_t>(),
       scales.data_ptr(),
       output.data_ptr<float>(),
+      partials.data_ptr<float>(),
       assignments,
       input_size,
       output_size,
+      splits,
       stream);
   return output;
 }

@@ -56,6 +56,14 @@
 // mainloop, staging, and tiling stay shared. The decode dense W4A16 path
 // previously ran a latency-bound Triton kernel at ~0.2-1.4% of achievable
 // bandwidth (see docs/kernel_notes/dense_w4a16_decode_bandwidth.md).
+//
+// Dense launches may also split K across blockIdx.y: each split computes a
+// partial accumulator over its K span into a [splits, M, N] fp32 buffer and
+// a small reduction kernel sums them in fixed split order (deterministic,
+// unlike atomicAdd). The launcher sizes the split count so a decode
+// projection fills the SMs instead of leaving e.g. kv_proj's four column
+// tiles stranded on four CTAs; with kDense == false the split span folds
+// back to the compile-time full-K loop.
 
 #include <cute/tensor.hpp>
 #include <cute/atom/mma_atom.hpp>
@@ -154,7 +162,6 @@ __global__ void grouped_w4a16_kernel(
   using namespace cute;
   constexpr int kGroups = kInputSize / kGroupSize;
   constexpr int kNTiles = kOutputSize / kBlockN;
-  constexpr int kKBlocks = kInputSize / kBlockK;
   constexpr int kValuesPerPackedWord = 8;
   constexpr int kVectorsPerRow = kBlockK / kValuesPerPackedWord;
   constexpr int kPackedRows = kBlockK / kValuesPerPackedWord;
@@ -198,6 +205,15 @@ __global__ void grouped_w4a16_kernel(
   const int64_t bm0 = row_begin + static_cast<int64_t>(row_tile) * kBlockM;
   const int64_t bn0 = static_cast<int64_t>(col_tile) * kBlockN;
   const int tid = threadIdx.x;
+  // Split-K span for dense launches (blockIdx.y); with kDense == false the
+  // expressions fold to the compile-time full-K bounds, so the grouped path
+  // keeps its constant loop trip counts.
+  const int k_span =
+      kDense ? kInputSize / static_cast<int>(gridDim.y) : kInputSize;
+  const int k_begin = kDense ? static_cast<int>(blockIdx.y) * k_span : 0;
+  const int k_end = k_begin + k_span;
+  const int64_t split_row =
+      static_cast<int64_t>(blockIdx.y) * assignments;
 
   auto qweight = make_tensor(
       make_gmem_ptr(qweight_ptr),
@@ -235,7 +251,9 @@ __global__ void grouped_w4a16_kernel(
   auto output = make_tensor(
       make_gmem_ptr(output_ptr),
       make_layout(
-          make_shape(assignments, int64_t(kOutputSize)),
+          make_shape(
+              static_cast<int64_t>(gridDim.y) * assignments,
+              int64_t(kOutputSize)),
           make_stride(int64_t(kOutputSize), int64_t(1))));
 
   // Dynamic shared memory holds one swizzled K-major operand tile pair. The
@@ -358,13 +376,13 @@ __global__ void grouped_w4a16_kernel(
     }
   };
 
-  // Prologue: stage tile 0, then put tile 1's weight loads in flight so
-  // their latency hides behind the first MMA.
-  stage_weight_loads(0, 0);
-  stage_activations(0);
+  // Prologue: stage the split's first tile, then put the second tile's
+  // weight loads in flight so their latency hides behind the first MMA.
+  stage_weight_loads(k_begin, 0);
+  stage_activations(k_begin);
   stage_weight_dequant(0);
-  if (kKBlocks > 1) {
-    stage_weight_loads(kBlockK, 1);
+  if (k_end - k_begin > kBlockK) {
+    stage_weight_loads(k_begin + kBlockK, 1);
   }
   cp_async_wait<0>();
   __syncthreads();
@@ -394,7 +412,7 @@ __global__ void grouped_w4a16_kernel(
   // re-read its words through L1. Both supported K values have an even tile
   // count, so no tail iteration is needed.
   CUTE_NO_UNROLL
-  for (int kb = 0; kb < kInputSize; kb += 2 * kBlockK) {
+  for (int kb = k_begin; kb < k_end; kb += 2 * kBlockK) {
     // Even tile: consume the shared stage, then produce the next tile from
     // buffer 1 while refilling buffer 0 with the tile-after-next's words.
     // The produce-step barrier guards the single smem stage the consume has
@@ -402,11 +420,11 @@ __global__ void grouped_w4a16_kernel(
     cp_async_wait<0>();
     __syncthreads();
     consume_tile();
-    if (kb + kBlockK < kInputSize) {
+    if (kb + kBlockK < k_end) {
       __syncthreads();
       stage_activations(kb + kBlockK);
       stage_weight_dequant(1);
-      if (kb + 2 * kBlockK < kInputSize) {
+      if (kb + 2 * kBlockK < k_end) {
         stage_weight_loads(kb + 2 * kBlockK, 0);
       }
     }
@@ -415,11 +433,11 @@ __global__ void grouped_w4a16_kernel(
     cp_async_wait<0>();
     __syncthreads();
     consume_tile();
-    if (kb + 2 * kBlockK < kInputSize) {
+    if (kb + 2 * kBlockK < k_end) {
       __syncthreads();
       stage_activations(kb + 2 * kBlockK);
       stage_weight_dequant(0);
-      if (kb + 3 * kBlockK < kInputSize) {
+      if (kb + 3 * kBlockK < k_end) {
         stage_weight_loads(kb + 3 * kBlockK, 1);
       }
     }
@@ -431,7 +449,7 @@ __global__ void grouped_w4a16_kernel(
     const int64_t global_m = bm0 + get<0>(coordinate);
     const int64_t global_n_out = bn0 + get<1>(coordinate);
     if (global_m < row_end) {
-      output(global_m, global_n_out) = accumulator(i);
+      output(split_row + global_m, global_n_out) = accumulator(i);
     }
   }
 }
@@ -650,6 +668,32 @@ extern "C" void cutlass_grouped_w4a16_down_launch(
       stream);
 }
 
+__global__ void dense_w4a16_split_reduce_kernel(
+    const float* __restrict__ partials_ptr,
+    float* __restrict__ output_ptr,
+    int64_t vectors_per_split,
+    int splits) {
+  const int64_t vector =
+      static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (vector >= vectors_per_split) {
+    return;
+  }
+  const float4* partial_vectors =
+      reinterpret_cast<const float4*>(partials_ptr);
+  float4 total = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+  // Fixed ascending split order keeps the sum bit-deterministic, which the
+  // CUDA-graph exact-replay gates rely on (atomicAdd would not).
+  for (int split = 0; split < splits; ++split) {
+    const float4 partial =
+        partial_vectors[split * vectors_per_split + vector];
+    total.x += partial.x;
+    total.y += partial.y;
+    total.z += partial.z;
+    total.w += partial.w;
+  }
+  reinterpret_cast<float4*>(output_ptr)[vector] = total;
+}
+
 template <int kInputSize, int kOutputSize>
 void launch_grouped_w4a16_dense(
     const void* hidden_states_ptr,
@@ -657,7 +701,9 @@ void launch_grouped_w4a16_dense(
     const int32_t* qzeros_ptr,
     const void* scales_ptr,
     float* output_ptr,
+    float* partials_ptr,
     int64_t assignments,
+    int64_t splits,
     cudaStream_t stream) {
   constexpr int kNTiles = kOutputSize / kBlockN;
   constexpr int smem_bytes_m16 = grouped_w4a16_smem_bytes<16>();
@@ -673,11 +719,21 @@ void launch_grouped_w4a16_dense(
   cudaFuncSetAttribute(
       kernel_m64, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes_m64);
 
-  const int64_t row_tiles = (assignments + 16 - 1) / 16;
+  if (splits > 1) {
+    // Each K split writes its own [M, N] plane of the partials buffer; the
+    // pairwise-unrolled mainloop needs every span to stay tile-aligned.
+    if (kInputSize % (splits * 2 * kBlockK) != 0) {
+      splits = 1;
+    }
+  }
+  float* const split_target = splits > 1 ? partials_ptr : output_ptr;
+  dim3 grid;
   if (assignments <= kDecodeM16MaxAssignments) {
-    kernel_m16<<<
-        static_cast<unsigned>(row_tiles * kNTiles), kThreads, smem_bytes_m16,
-        stream>>>(
+    const int64_t row_tiles = (assignments + 16 - 1) / 16;
+    grid = dim3(
+        static_cast<unsigned>(row_tiles * kNTiles),
+        static_cast<unsigned>(splits));
+    kernel_m16<<<grid, kThreads, smem_bytes_m16, stream>>>(
         static_cast<const cute::half_t*>(hidden_states_ptr),
         nullptr,
         qweight_ptr,
@@ -686,13 +742,14 @@ void launch_grouped_w4a16_dense(
         nullptr,
         nullptr,
         nullptr,
-        output_ptr,
+        split_target,
         assignments);
   } else {
     const int64_t row_tiles_m64 = (assignments + 64 - 1) / 64;
-    kernel_m64<<<
-        static_cast<unsigned>(row_tiles_m64 * kNTiles), kThreads,
-        smem_bytes_m64, stream>>>(
+    grid = dim3(
+        static_cast<unsigned>(row_tiles_m64 * kNTiles),
+        static_cast<unsigned>(splits));
+    kernel_m64<<<grid, kThreads, smem_bytes_m64, stream>>>(
         static_cast<const cute::half_t*>(hidden_states_ptr),
         nullptr,
         qweight_ptr,
@@ -701,8 +758,17 @@ void launch_grouped_w4a16_dense(
         nullptr,
         nullptr,
         nullptr,
-        output_ptr,
+        split_target,
         assignments);
+  }
+  if (splits > 1) {
+    constexpr int kReduceThreads = 256;
+    const int64_t vectors = assignments * kOutputSize / 4;
+    const int64_t blocks =
+        (vectors + kReduceThreads - 1) / kReduceThreads;
+    dense_w4a16_split_reduce_kernel<<<
+        static_cast<unsigned>(blocks), kReduceThreads, 0, stream>>>(
+        partials_ptr, output_ptr, vectors, static_cast<int>(splits));
   }
 }
 
@@ -712,24 +778,26 @@ extern "C" void cutlass_grouped_w4a16_dense_launch(
     const int32_t* qzeros_ptr,
     const void* scales_ptr,
     float* output_ptr,
+    float* partials_ptr,
     int64_t assignments,
     int64_t input_size,
     int64_t output_size,
+    int64_t splits,
     void* stream_ptr) {
   auto stream = static_cast<cudaStream_t>(stream_ptr);
   // The torch wrapper rejects every other shape before reaching this entry.
   if (input_size == 2048 && output_size == 4096) {
     launch_grouped_w4a16_dense<2048, 4096>(
         hidden_states_ptr, qweight_ptr, qzeros_ptr, scales_ptr, output_ptr,
-        assignments, stream);
+        partials_ptr, assignments, splits, stream);
   } else if (input_size == 2048 && output_size == 512) {
     launch_grouped_w4a16_dense<2048, 512>(
         hidden_states_ptr, qweight_ptr, qzeros_ptr, scales_ptr, output_ptr,
-        assignments, stream);
+        partials_ptr, assignments, splits, stream);
   } else if (input_size == 4096 && output_size == 2048) {
     launch_grouped_w4a16_dense<4096, 2048>(
         hidden_states_ptr, qweight_ptr, qzeros_ptr, scales_ptr, output_ptr,
-        assignments, stream);
+        partials_ptr, assignments, splits, stream);
   }
 }
 

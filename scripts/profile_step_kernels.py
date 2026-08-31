@@ -30,7 +30,10 @@ from typing import Any
 # kineto kernel names, e.g. "(anonymous namespace)::grouped_w4a16_kernel<
 # true, false, false, 2048, 4096, 16>(...)" for the dense entry.
 CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("dense_grouped_w4a16", ("grouped_w4a16_kernel<true",)),
+    ("dense_grouped_w4a16", (
+        "grouped_w4a16_kernel<true",
+        "dense_w4a16_split_reduce",
+    )),
     ("moe_grouped_w4a16", ("grouped_w4a16_kernel<false",)),
     ("moe_metadata", ("grouped_w4a16_metadata",)),
     ("moe_router", ("router",)),

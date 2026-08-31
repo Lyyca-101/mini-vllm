@@ -218,15 +218,52 @@ def _launch_cutlass_grouped_w4a16_dense(
     g_idx: torch.Tensor,
 ) -> torch.Tensor:
     """Launch validated contiguous dense W4A16 tensors."""
+    splits = dense_w4a16_split_count(
+        hidden_states.shape[0], hidden_states.shape[1], qweight.shape[1]
+    )
     with torch.cuda.device(hidden_states.device):
         return _get_module().grouped_w4a16_dense(
-            hidden_states, qweight, qzeros, scales, g_idx
+            hidden_states, qweight, qzeros, scales, g_idx, splits
         )
 
 
 _DENSE_SUPPORTED_SHAPES = frozenset(
     ((2048, 4096), (2048, 512), (4096, 2048))
 )
+
+# Decode dense projections have too few column tiles to fill 108 SMs
+# (kv_proj has four), so the launcher splits K across extra CTAs. The
+# pairwise-unrolled mainloop needs every span tile-aligned, i.e.
+# K % (splits * 256) == 0.
+_DENSE_SPLIT_ENV = "CUTLASS_GROUPED_W4A16_DENSE_SPLITS"
+
+
+def dense_w4a16_split_count(m: int, k: int, n: int) -> int:
+    """Pick the dense split-K factor for an [m, k] x [k, n] projection.
+
+    Targets ~96 CTAs (filling an A800) and stops early once the projection
+    already has enough column/row tiles. ``CUTLASS_GROUPED_W4A16_DENSE_SPLITS``
+    forces a specific count (benchmark A/B and tests); 0 keeps the policy.
+    """
+    override = os.environ.get(_DENSE_SPLIT_ENV)
+    if override is not None:
+        parsed = int(override)
+        if parsed < 0:
+            raise ValueError(
+                f"{_DENSE_SPLIT_ENV} must be >= 0, got {parsed}"
+            )
+        if parsed > 0:
+            return parsed
+
+    block_m = 16 if m <= 2048 else 64
+    base = ((m + block_m - 1) // block_m) * (n // 128)
+    if base >= 96:
+        return 1
+    max_splits = min(8, k // 256)
+    splits = 1
+    while splits * 2 <= max_splits and splits * base < 96:
+        splits *= 2
+    return splits
 
 
 def cutlass_grouped_w4a16_dense(

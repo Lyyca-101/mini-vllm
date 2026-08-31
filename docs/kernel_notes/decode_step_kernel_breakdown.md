@@ -80,7 +80,26 @@ expert ~4.3GB）的 **0.3%**；GQA 又把 KV 头数砍到查询头的 1/8。此�
    3.2%）；staged 入口已支持共享，模型路径尚未使用。
 5. gate/up 两次 grouped 调用合并（moe 块 6.4ms 的主要成分，5.25ms）。
 
-## 5. 复现命令
+## 6. Split-K 后的构成（2026-08-31 追加）
+
+dense split-K 落地后（`dense_w4a16_decode_bandwidth.md` §6），b4
+decode forward 21.1 → 15.08ms，构成重排如下
+（`results/step_kernel_profile_b4_splitk_a800_20260831.json`，归约
+kernel 计入 dense 类）：
+
+| 类别 | µs/步 | 占比 |
+| --- | --- | --- |
+| moe_grouped_w4a16 | 6374 | 41.3% |
+| other | 4072 | 26.4% |
+| dense_grouped_w4a16（含 split 归约） | 2682 | 17.4% |
+| moe_metadata | 683 | 4.4% |
+| attention | 569 | 3.7% |
+| 其余 | ~1030 | ~6.7% |
+
+**moe grouped 重新成为第一大块**；剩余杠杆排序见 dense note §7（非
+GEMM 开销清理 ~2.5ms、gate/up 合并、M64 寄存器）。
+
+## 7. 复现命令
 
 ```bash
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
