@@ -122,16 +122,18 @@ b4 extend forward p50: 298.9 → 185.7 ms (1.61x)
 
 ## 6. 下一步（按证据排序）
 
-1. **per-kernel 占比表**（升为第一优先）：21.1ms 的构成未知——expert
-   GEMM ~9.7ms + dense ~9.7ms 之外还有 attention/norm/router/dispatch/
-   combine/swiglu/lm_head ~2ms 的账对不上，需要 step 级逐算子分解
-   定位下一个最大块。
+1. ~~**per-kernel 占比表**~~：已完成，见 `decode_step_kernel_breakdown.md`
+   ——21.4ms 逐算子闭合：dense 8.7ms（40.8%，其中 kv 3.5ms CTA 饥饿
+   最深）、moe 6.4ms、router GEMM 1.5ms、dtype 拷贝 1.5ms、metadata
+   冗余 0.68ms。下一优先为 dense K-split/窄 N tile。
 2. **dense 小 M 的 CTA 饥饿**：K-split（split-K + 归约）或更窄 N tile
   （kBlockN=64/32）把每投影 CTA 数抬到 >108；kv_proj 43µs 仍只有
   0.9% 带宽（4 CTA），q_proj 44µs 6.7%（32 CTA）。
-3. gate/up 两次 grouped 调用合并（原型在库，需同步 V7 主循环）。
-4. M64 寄存器压力（255 regs）：若 prefill 成为目标再投入。
-5. `cutlass_grouped_w4a16_gate_up_swiglu.cu` 仍为 V3 内核（bench-only）。
+3. router GEMM / dtype cast / metadata 去重（见占比表 §4，各 ~1.5ms
+   量级的非 GEMM 开销）。
+4. gate/up 两次 grouped 调用合并（原型在库，需同步 V7 主循环）。
+5. M64 寄存器压力（255 regs）：若 prefill 成为目标再投入。
+6. `cutlass_grouped_w4a16_gate_up_swiglu.cu` 仍为 V3 内核（bench-only）。
 
 ## 7. 复现命令
 
