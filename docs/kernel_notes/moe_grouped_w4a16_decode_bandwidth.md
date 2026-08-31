@@ -4,8 +4,9 @@
 任务来源：`docs/kernel_notes/qwen3_moe_final_report.md` §5 第 1 项
 对象：`cutlass_grouped_w4a16`（v3）/ `cutlass_grouped_w4a16_down`（v1），
 SM80 CuTe，kBlockM=64、kBlockN=128、kBlockK=128、128 线程/CTA
-结论状态：**确认最终报告的预测——grouped expert GEMM 是 decode step
-最大的单一耗时块；kernel 带宽利用率存在 ~8–10% 的结构性天花板。**
+结论状态：**v3 诊断带宽 7–10%；v5 引入 M16 tile、v6 重写 MMA 主循环、
+v7 修复 local-memory staging 后，decode 区带宽 25–45%，T=64 双投影
+跨过 40% 线；expert GEMM 占 b4 decode step 的比例从 ~43% 降至 ~18%。**
 
 ## 1. 方法
 
@@ -187,16 +188,98 @@ gate 5/5（NLL +0.00341、overlap 0.999743，与历史一致，
 无任何回退（全曲线优于 v5）✓；step 级 56.1ms vs 目标 ≤45ms 未达
 （decode step 其余 ~60% 非 MoE-GEMM 成分未动）。
 
-## 11. 下一步（按 V6 后的证据重排）
+## 11. V7：真寄存器 staging——local memory 修复（2026-08-31 追加）
 
-1. **40% 缺口的下一刀**：B 生产者（反量化）与 MMA 的同迭代重叠
-   （当前 produce 串在 MMA 后）；候选=producer/consumer warp 专门化
-   或 k-atom 粒度交叉调度。先以 S1 数据为基线做 A/B。
-2. **dense W4A16 小 M**（decode 路由 Triton 路径）：decode step 剩余
-   大头之一，用同一 bandwidth 标尺方法测。
-3. gate/up 两次 grouped 调用合并（原型在库，需同步 V6 主循环）。
-4. `cutlass_grouped_w4a16_gate_up_swiglu.cu` 仍为 V3 内核（bench-only），
-   已标注滞后。
+任务来源是旧 §11 第 1 项（B 生产者与 MMA 同迭代重叠），但结论走向了
+另一个方向：**三个重叠变体全部回退，真正的瓶颈是 V4 以来"寄存器暂存"
+从未真正进过寄存器。**
+
+### 11.1 三个阴性尝试（A/B 对 v6 S1）
+
+1. **half-tile(64) 双 pipe + produce 整体前置**：smem 足迹与 V6 相同
+   （两个 64 深 pipe = 一个 128 深 stage），下一 half 的权重 LDG、
+   activation cp.async、dequant 在本 half 的 LDSM/MMA 之前发射且中间
+   无 barrier。全曲线 0.76–1.06x，down 最差 -24%，仅 T=1/4 微升。
+2. **同上 + 3 深寄存器 staging**（LDG 使用距离恢复到 1.5 个 V6 整
+   tile）：与 1 几乎逐点相同 → 排除"LDG 使用距离不足"假设。
+3. **k-atom 粒度 chunk 交错**：下一 half 的反量化按 k-atom 对齐切成
+   4 块，穿插在本 half 的 HMMA 发射之间（每 warp 指令流内混排 FP32
+   与 tensor 指令）。0.74–0.90x，均匀回退且最差。
+
+归因：V6 相位结构下 4 CTA/SM 天然处于不同相位，跨 CTA 已经把 FP32 与
+tensor 两类 pipe 填满；CTA 内重叠的所有变体只增加 2× 循环开销与
+STS/LDSM 争用，而 loop-top barrier 每个 half 都把 warp 重新对齐，
+"produce 前置"并不产生假设中的 warp 间漂移。**旧 §11 第 1 项的两个
+候选机制（warp 专门化除外）被 A/B 证伪。**
+
+### 11.2 转折：ptxas 揭示 staging 一直在 local memory
+
+`nvcc --ptxas-options=-v` 显示 v6 内核带 **144B stack frame**：
+staging 数组用运行时 `tile % 2` 索引，`staged_qwords[2][16]` 被整体
+降级到 local memory——V4 的"寄存器分批预取"自始至终是 L1 读写，每个
+tile 的反量化都要先经 L1 取回 16 个源词。这也解释了 V4/V5 访存侧
+改造收益有限的现象。
+
+### 11.3 V7 实现
+
+- 主循环按 K tile 奇偶**成对展开**，两个 staging buffer 的索引成为
+  编译期字面量，数组留在真寄存器：ptxas stack frame 144B→**0**、
+  0 spill；M16 127 regs（v6 为 122，保住 4 CTA/SM）；M64 255 regs
+  （v6 的 177 已把它限制在 2 CTA/SM，占用不变）。
+- 相位结构、swizzle、LDSM、MMA 与数值路径和 V6 完全一致；移除
+  kStages 模板与 `CUTLASS_MOE_GROUPED_W4A16_STAGES` env override
+  （S=1 消融已定论，成对展开只对单 smem stage 精确）。
+- loader 扩展名 v6→v7 强制干净 JIT 重建。
+
+### 11.4 结果（v6 S1 → v7，p50，`results/moe_grouped_w4a16_v7_decode_*.json`）
+
+| 投影 | T | v6 S1 µs | v7 µs | 加速 | 带宽利用率 |
+| --- | --- | --- | --- | --- | --- |
+| gate_up | 1 | 81 | 59 | 1.36x | 5.4→7.4% |
+| gate_up | 4 | 94 | 63 | 1.48x | 18.0→24.9% |
+| gate_up | 16 | 196 | 137 | 1.43x | 23.0→33.6% |
+| gate_up | 64 | 227 | 155 | 1.47x | 31.3→**44.6%** |
+| gate_up | 256 | 308 | 222 | 1.39x | 24.9→34.7% |
+| gate_up | 512 (M64) | 337 | 291 | 1.16x | 25.1→29.1% |
+| down | 1 | 44 | 37 | 1.19x | 9.8→11.8% |
+| down | 4 | 85 | 57 | 1.48x | 19.9→27.2% |
+| down | 16 | 152 | 117 | 1.30x | 29.4→39.2% |
+| down | 64 | 210 | 157 | 1.34x | 33.8→**44.5%** |
+| down | 256 | 285 | 216 | 1.32x | 27.0→35.4% |
+| down | 512 (M64) | 335 | 297 | 1.13x | 25.1→28.3% |
+
+T=2/8/32/128 见 JSON，趋势相同；v3 起点为 7–10%，v5 为 11–15%。
+
+- **T=64 两个投影带宽均跨过 40% 验收线**；全曲线无回退 ✓；
+  T=1 延迟区（48 CTA）仍只有 7–12%，属延迟受限而非带宽。
+- M64（255 regs）增益最小（1.13–1.16x），寄存器上限压缩调度；
+  decode 主路径 M16 是主要受益者（1.30–1.48x）。
+
+### 11.5 正确性与 step 级影响
+
+- 内核单测 10/10（误差与 v6 同量级）；cudagraph smoke 12/12
+  （含 heterogeneous split）；minivllm 推荐组合 smoke prefix match
+  保持；语义 gate 5/5：NLL +0.00341、overlap 0.999743——与 v6
+  完全一致（数值路径未动，
+  `results/qwen3_moe_dense_accuracy_auto_v7_a800_20260831.json`）。
+- b4 decode forward **56.1 → 53.4ms**
+  （`results/step_phase_profile_b4_grouped_v7_a800_20260831.json`），
+  与内核级换算吻合：T=4 每层 expert GEMM 273→203µs，×48 层预期省
+  ~3.4ms，实测 -2.7ms；extend forward 309.8→298.9ms。
+- **expert GEMM 占 b4 step 的比例从 v3 的 ~43% 降至 ~18%**
+  （9.7/53.4ms），不再是最大单一耗时块。
+
+## 12. 下一步（按 V7 后的证据重排）
+
+1. **dense W4A16 小 M 路径**（decode 走 auto→Triton）：b4 step 剩余
+   ~43.7ms 中最大的可测成分。用同一 bandwidth 标尺 + ptxas 寄存器/
+   local-memory 检查方法测——本次发现的方法论直接迁移。
+2. **per-kernel 占比表**：expert GEMM 只剩 18%，需要 step 级逐算子
+   分解来定位下一个最大块（norm/RoPE/router/dispatch/combine/
+   swiglu/dense 投影）。
+3. gate/up 两次 grouped 调用合并（原型在库，需同步 V7 主循环）。
+4. M64 寄存器压力（255 regs）：若 prefill 成为目标再投入。
+5. `cutlass_grouped_w4a16_gate_up_swiglu.cu` 仍为 V3 内核（bench-only）。
 
 ## 8. 复现命令
 
@@ -206,8 +289,13 @@ env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   --tokens 1 2 4 8 16 32 64 128 256 512 --routing uniform \
   --projection gate_up \
   --json-out docs/kernel_notes/results/moe_grouped_w4a16_decode_gate_up_a800_20260830.json
-# --projection down 同理
+# --projection down 同理；v7 结果文件为 moe_grouped_w4a16_v7_decode_*.json
 
 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   /root/miniconda3/bin/python -m unittest tests.kernels.test_bench_moe_grouped_w4a16
+
+# V7 寄存器验证（stack frame 必须为 0，M16 127 regs / M64 255 regs）：
+nvcc -O3 -std=c++17 -gencode arch=compute_80,code=sm_80 \
+  --ptxas-options=-v -c kernels/moe/cutlass_grouped_w4a16.cu \
+  -I/root/CUTLASS/include -o /tmp/grouped_v7.o
 ```

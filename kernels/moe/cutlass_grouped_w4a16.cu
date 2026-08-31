@@ -39,6 +39,15 @@
 // the current tile (two alternating staging buffers). Per-weight dequant
 // arithmetic is unchanged, but the MMA accumulation order differs from
 // cooperative_gemm, so outputs are tolerance-equal, not bit-equal.
+//
+// V7 fixes a silent codegen defect in that staging: indexing the staged
+// arrays by the runtime tile parity demoted them to local memory (ptxas
+// reported a 144B stack frame), so since V4 every dequant re-read its
+// source words through L1 instead of registers. The mainloop now advances
+// two K tiles per iteration so both staging-buffer indices are compile-time
+// literals and the arrays stay in registers. This also removes the V6
+// stage-count template and its env override: the stage ablation had already
+// fixed S=1, and pair unrolling is only exact for a single smem stage.
 
 #include <cute/tensor.hpp>
 #include <cute/atom/mma_atom.hpp>
@@ -49,7 +58,6 @@
 #include <cuda_runtime.h>
 
 #include <cstdint>
-#include <cstdlib>
 #include <type_traits>
 
 namespace {
@@ -64,7 +72,6 @@ constexpr int kSwiGLUThreads = 256;
 // at 16, where the 16-row tile still reads each sparse expert's weights
 // exactly once while doing 4x less MMA work than the 64-row tile.
 constexpr int64_t kDecodeM16MaxAssignments = 2048;
-constexpr int kDefaultStages = 1;
 
 template <int kBlockM>
 using GroupedTiledMma = std::conditional_t<
@@ -94,9 +101,9 @@ static_assert(
     kBlockN == kThreads, "BlockN=128 dequant requires one thread per column");
 
 // Per-CTA dynamic shared memory bytes for the staged swizzled operands.
-template <int kBlockM, int kStages>
+template <int kBlockM>
 constexpr int grouped_w4a16_smem_bytes() {
-  return (kBlockM * kBlockK + kBlockN * kBlockK) * kStages * 2;
+  return (kBlockM * kBlockK + kBlockN * kBlockK) * 2;
 }
 
 template <int kNTiles, int kBlockM>
@@ -123,8 +130,7 @@ template <
     bool kIndexed,
     int kInputSize,
     int kOutputSize,
-    int kBlockM,
-    int kStages>
+    int kBlockM>
 __global__ void grouped_w4a16_kernel(
     const cute::half_t* __restrict__ hidden_states_ptr,
     const int32_t* __restrict__ token_indices_ptr,
@@ -146,7 +152,9 @@ __global__ void grouped_w4a16_kernel(
   static_assert(kInputSize % kGroupSize == 0, "K must use group size 128");
   static_assert(kOutputSize % kBlockN == 0, "N tile must divide output size");
   static_assert(kBlockM == 64 || kBlockM == 16, "unsupported M tile");
-  static_assert(kStages >= 1 && kStages <= 3, "unsupported stage count");
+  static_assert(
+      kInputSize % (2 * kBlockK) == 0,
+      "pair-unrolled mainloop requires an even K tile count");
   using TiledMma = GroupedTiledMma<kBlockM>;
 
   const int32_t tile = static_cast<int32_t>(blockIdx.x);
@@ -215,8 +223,8 @@ __global__ void grouped_w4a16_kernel(
           make_shape(assignments, int64_t(kOutputSize)),
           make_stride(int64_t(kOutputSize), int64_t(1))));
 
-  // Dynamic shared memory holds kStages swizzled K-major operand tiles.
-  // The Swizzle<3,3,3> atom matches the sgemm_sm80 tutorial: it removes the
+  // Dynamic shared memory holds one swizzled K-major operand tile pair. The
+  // Swizzle<3,3,3> atom matches the sgemm_sm80 tutorial: it removes the
   // LDSM bank conflicts of a plain 128-half (256B) row stride.
   extern __shared__ __align__(16) char dynamic_smem[];
   auto swizzle_atom = composition(
@@ -224,16 +232,12 @@ __global__ void grouped_w4a16_kernel(
       Layout<Shape<_8, Shape<_8, _8>>, Stride<_8, Stride<_1, _64>>>{});
   auto sA = make_tensor(
       make_smem_ptr(reinterpret_cast<cute::half_t*>(dynamic_smem)),
-      tile_to_shape(
-          swizzle_atom,
-          Shape<Int<kBlockM>, _128, Int<kStages>>{}));
+      tile_to_shape(swizzle_atom, Shape<Int<kBlockM>, _128>{}));
   auto sB = make_tensor(
       make_smem_ptr(
           reinterpret_cast<cute::half_t*>(dynamic_smem) +
           cute::cosize_v<decltype(sA.layout())>),
-      tile_to_shape(
-          swizzle_atom,
-          Shape<_128, _128, Int<kStages>>{}));
+      tile_to_shape(swizzle_atom, Shape<_128, _128>{}));
 
   TiledMma tiled_mma;
   auto thr_mma = tiled_mma.get_thread_slice(tid);
@@ -248,10 +252,10 @@ __global__ void grouped_w4a16_kernel(
       Copy_Atom<SM75_U32x2_LDSM_N, cute::half_t>{}, tiled_mma);
   auto s2r_thr_copy_a = s2r_copy_a.get_slice(tid);
   auto s2r_thr_copy_b = s2r_copy_b.get_slice(tid);
-  Tensor tXsA = s2r_thr_copy_a.partition_S(sA);  // (CPY,MMA_M,MMA_K,PIPE)
-  Tensor tXsB = s2r_thr_copy_b.partition_S(sB);  // (CPY,MMA_N,MMA_K,PIPE)
-  Tensor tCrA = thr_mma.partition_fragment_A(sA(_, _, Int<0>{}));
-  Tensor tCrB = thr_mma.partition_fragment_B(sB(_, _, Int<0>{}));
+  Tensor tXsA = s2r_thr_copy_a.partition_S(sA);  // (CPY,MMA_M,MMA_K)
+  Tensor tXsB = s2r_thr_copy_b.partition_S(sB);  // (CPY,MMA_N,MMA_K)
+  Tensor tCrA = thr_mma.partition_fragment_A(sA);
+  Tensor tCrB = thr_mma.partition_fragment_B(sB);
   Tensor tXrA = s2r_thr_copy_a.retile_D(tCrA);   // (CPY,MMA_M,MMA_K)
   Tensor tXrB = s2r_thr_copy_b.retile_D(tCrB);   // (CPY,MMA_N,MMA_K)
 
@@ -264,7 +268,7 @@ __global__ void grouped_w4a16_kernel(
   const int local_n = tid;
   const int global_n = static_cast<int>(bn0) + local_n;
 
-  auto stage_activations = [&](int kb, int pipe) {
+  auto stage_activations = [&](int kb) {
     for (int vector = tid; vector < kBlockM * kVectorsPerRow;
          vector += kThreads) {
       const int local_m = vector / kVectorsPerRow;
@@ -278,7 +282,7 @@ __global__ void grouped_w4a16_kernel(
       }
       const auto source = reinterpret_cast<const uint4*>(
           hidden_states_ptr + source_m * kInputSize + kb + local_k);
-      auto destination = reinterpret_cast<uint4*>(&sA(local_m, local_k, pipe));
+      auto destination = reinterpret_cast<uint4*>(&sA(local_m, local_k));
       cute::SM80_CP_ASYNC_CACHEGLOBAL_ZFILL<uint4>::copy(
           *source, *destination, valid);
     }
@@ -303,7 +307,7 @@ __global__ void grouped_w4a16_kernel(
     sScale[buffer] = static_cast<float>(scales(expert, group, global_n));
   };
 
-  auto stage_weight_dequant = [&](int buffer, int pipe) {
+  auto stage_weight_dequant = [&](int buffer) {
     if constexpr (kPredequantized) {
       // Benchmark-only branch: straight 16B copies of FP16 weights.
       #pragma unroll
@@ -314,7 +318,7 @@ __global__ void grouped_w4a16_kernel(
                 kInputSize +
             sPreK[buffer] + packed_k * kValuesPerPackedWord);
         auto destination =
-            reinterpret_cast<uint4*>(&sB(local_n, packed_k * 8, pipe));
+            reinterpret_cast<uint4*>(&sB(local_n, packed_k * 8));
         *destination = *source;
       }
     } else {
@@ -333,7 +337,7 @@ __global__ void grouped_w4a16_kernel(
               static_cast<float>(qcode - zero) * scale);
         }
         auto destination =
-            reinterpret_cast<uint4*>(&sB(local_n, packed_k * 8, pipe));
+            reinterpret_cast<uint4*>(&sB(local_n, packed_k * 8));
         *destination = packed_weight;
       }
     }
@@ -342,36 +346,24 @@ __global__ void grouped_w4a16_kernel(
   // Prologue: stage tile 0, then put tile 1's weight loads in flight so
   // their latency hides behind the first MMA.
   stage_weight_loads(0, 0);
-  stage_activations(0, 0);
-  stage_weight_dequant(0, 0);
+  stage_activations(0);
+  stage_weight_dequant(0);
   if (kKBlocks > 1) {
     stage_weight_loads(kBlockK, 1);
   }
   cp_async_wait<0>();
   __syncthreads();
 
-  CUTE_NO_UNROLL
-  for (int kb = 0; kb < kInputSize; kb += kBlockK) {
-    const int tile_index = kb / kBlockK;
-    const int pipe = tile_index % kStages;
-    const int next_tile = tile_index + 1;
-    const int next_buffer = next_tile % 2;
-    const int next_pipe = next_tile % kStages;
-
-    cp_async_wait<0>();
-    __syncthreads();
-
+  auto consume_tile = [&]() {
     // Consume: LDSM shared->register with per-k-atom prefetch, then MMA.
-    Tensor tXsA_p = tXsA(_, _, _, pipe);
-    Tensor tXsB_p = tXsB(_, _, _, pipe);
     constexpr int kAtomCount = kBlockK / 16;
-    copy(s2r_copy_a, tXsA_p(_, _, Int<0>{}), tXrA(_, _, Int<0>{}));
-    copy(s2r_copy_b, tXsB_p(_, _, Int<0>{}), tXrB(_, _, Int<0>{}));
+    copy(s2r_copy_a, tXsA(_, _, Int<0>{}), tXrA(_, _, Int<0>{}));
+    copy(s2r_copy_b, tXsB(_, _, Int<0>{}), tXrB(_, _, Int<0>{}));
     CUTE_UNROLL
     for (int k_atom = 0; k_atom < kAtomCount; ++k_atom) {
       if (k_atom + 1 < kAtomCount) {
-        copy(s2r_copy_a, tXsA_p(_, _, k_atom + 1), tXrA(_, _, k_atom + 1));
-        copy(s2r_copy_b, tXsB_p(_, _, k_atom + 1), tXrB(_, _, k_atom + 1));
+        copy(s2r_copy_a, tXsA(_, _, k_atom + 1), tXrA(_, _, k_atom + 1));
+        copy(s2r_copy_b, tXsB(_, _, k_atom + 1), tXrB(_, _, k_atom + 1));
       }
       cute::gemm(
           tiled_mma,
@@ -379,25 +371,41 @@ __global__ void grouped_w4a16_kernel(
           tCrB(_, _, k_atom),
           accumulator);
     }
+  };
 
-    // Produce the next tile. Activations go out via cp.async and the staged
-    // weight registers dequantize into the next stage; both are issued from
-    // the produce step, which every thread reaches only after finishing the
-    // consume above, and the loop-top barrier of the next iteration makes
-    // the writes visible. With kStages >= 2 the next stage was last
-    // consumed kStages-1 tiles ago, so no extra barrier guards the write;
-    // kStages == 1 reuses the stage just read and needs one.
-    if (next_tile < kKBlocks) {
-      if constexpr (kStages == 1) {
-        __syncthreads();
+  // The mainloop advances two tiles per iteration so every staging-buffer
+  // index below is a compile-time literal: with the runtime tile parity of
+  // V4-V6 the staged arrays were demoted to local memory and every dequant
+  // re-read its words through L1. Both supported K values have an even tile
+  // count, so no tail iteration is needed.
+  CUTE_NO_UNROLL
+  for (int kb = 0; kb < kInputSize; kb += 2 * kBlockK) {
+    // Even tile: consume the shared stage, then produce the next tile from
+    // buffer 1 while refilling buffer 0 with the tile-after-next's words.
+    // The produce-step barrier guards the single smem stage the consume has
+    // just emptied (the V6 S=1 rule).
+    cp_async_wait<0>();
+    __syncthreads();
+    consume_tile();
+    if (kb + kBlockK < kInputSize) {
+      __syncthreads();
+      stage_activations(kb + kBlockK);
+      stage_weight_dequant(1);
+      if (kb + 2 * kBlockK < kInputSize) {
+        stage_weight_loads(kb + 2 * kBlockK, 0);
       }
-      stage_activations(next_tile * kBlockK, next_pipe);
-      stage_weight_dequant(next_buffer, next_pipe);
-      // The staging buffer just consumed is free again: put the loads for
-      // the tile after next in flight so their latency hides behind the
-      // upcoming MMA.
-      if (next_tile + 1 < kKBlocks) {
-        stage_weight_loads((next_tile + 1) * kBlockK, tile_index % 2);
+    }
+
+    // Odd tile: the same step with the two staging buffers swapped.
+    cp_async_wait<0>();
+    __syncthreads();
+    consume_tile();
+    if (kb + 2 * kBlockK < kInputSize) {
+      __syncthreads();
+      stage_activations(kb + 2 * kBlockK);
+      stage_weight_dequant(0);
+      if (kb + 3 * kBlockK < kInputSize) {
+        stage_weight_loads(kb + 3 * kBlockK, 1);
       }
     }
   }
@@ -439,25 +447,12 @@ __global__ void moe_swiglu_kernel(
 }
 
 
-int grouped_w4a16_stages() {
-  static int cached = [] {
-    const char* env = std::getenv("CUTLASS_MOE_GROUPED_W4A16_STAGES");
-    if (env == nullptr) {
-      return kDefaultStages;
-    }
-    const int parsed = std::atoi(env);
-    return (parsed >= 1 && parsed <= 3) ? parsed : kDefaultStages;
-  }();
-  return cached;
-}
-
 template <
     bool kPredequantized,
     bool kIndexed,
     int kInputSize,
     int kOutputSize,
-    int kBlockM,
-    int kStages>
+    int kBlockM>
 void launch_grouped_w4a16_typed(
     const void* hidden_states_ptr,
     const int32_t* token_indices_ptr,
@@ -474,10 +469,10 @@ void launch_grouped_w4a16_typed(
   grouped_w4a16_metadata_kernel<kNTiles, kBlockM><<<1, 1, 0, stream>>>(
       expert_offsets_ptr, expert_tile_offsets_ptr);
 
-  constexpr int smem_bytes =
-      grouped_w4a16_smem_bytes<kBlockM, kStages>();
-  auto kernel = grouped_w4a16_kernel<
-      kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM, kStages>;
+  constexpr int smem_bytes = grouped_w4a16_smem_bytes<kBlockM>();
+  auto kernel =
+      grouped_w4a16_kernel<kPredequantized, kIndexed, kInputSize, kOutputSize,
+                           kBlockM>;
   // Idempotent driver call; done per launch because a static initializer
   // cannot capture the template-dependent kernel pointer.
   cudaFuncSetAttribute(
@@ -521,26 +516,11 @@ void launch_grouped_w4a16_m(
     float* output_ptr,
     int64_t assignments,
     cudaStream_t stream) {
-  const int stages = grouped_w4a16_stages();
-  if (stages == 1) {
-    launch_grouped_w4a16_typed<
-        kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM, 1>(
-        hidden_states_ptr, token_indices_ptr, qweight_ptr, qzeros_ptr,
-        scales_ptr, predequantized_weight_ptr, expert_offsets_ptr,
-        expert_tile_offsets_ptr, output_ptr, assignments, stream);
-  } else if (stages == 3) {
-    launch_grouped_w4a16_typed<
-        kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM, 3>(
-        hidden_states_ptr, token_indices_ptr, qweight_ptr, qzeros_ptr,
-        scales_ptr, predequantized_weight_ptr, expert_offsets_ptr,
-        expert_tile_offsets_ptr, output_ptr, assignments, stream);
-  } else {
-    launch_grouped_w4a16_typed<
-        kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM, 2>(
-        hidden_states_ptr, token_indices_ptr, qweight_ptr, qzeros_ptr,
-        scales_ptr, predequantized_weight_ptr, expert_offsets_ptr,
-        expert_tile_offsets_ptr, output_ptr, assignments, stream);
-  }
+  launch_grouped_w4a16_typed<
+      kPredequantized, kIndexed, kInputSize, kOutputSize, kBlockM>(
+      hidden_states_ptr, token_indices_ptr, qweight_ptr, qzeros_ptr,
+      scales_ptr, predequantized_weight_ptr, expert_offsets_ptr,
+      expert_tile_offsets_ptr, output_ptr, assignments, stream);
 }
 
 template <
