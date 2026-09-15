@@ -120,6 +120,10 @@ python benchmarks/kernel_bench/bench_w4a16.py --help
 
 ## Qwen3-MoE Integration
 
+| Architecture | Key parameters |
+| --- | --- |
+| ![Qwen3-30B-A3B architecture: pre-norm decoder layer with GQA attention (QK-Norm + RoPE) and a top-8 MoE feed-forward block, repeated 48 times](assets/qwen3_a3b_architecture.png) | **Type**: decoder-only MoE<br>**Hidden size**: 2048<br>**Layers**: 48<br>**Attention**: GQA, 32 Q / 4 KV heads, head-dim 128<br>**QK-Norm**: per-head RMSNorm<br>**Positions**: RoPE on Q/K<br>**Experts**: 128, top-8 routing<br>**Expert FFN**: SwiGLU, intermediate 768<br>**Vocab**: 151,936<br>**Embeddings**: tied |
+
 The `qwen3_moe` model uses a resident loading path with the CUTLASS
 backend (currently requires `tensor_parallel_size=1`). Engine-side
 experimental switches are defined on `Config`:
